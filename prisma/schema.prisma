@@ -1,4 +1,4 @@
-// Pacekeep schema — Slice 1
+// Pacekeep schema.
 // Multi-tenant: every table except `users` carries a workspace_id.
 // All queries that touch workspace data go through `lib/db/scoped.ts`.
 
@@ -19,8 +19,11 @@ model User {
   createdAt    DateTime @default(now()) @map("created_at")
   updatedAt    DateTime @updatedAt @map("updated_at")
 
-  memberships     WorkspaceMember[]
+  memberships      WorkspaceMember[]
   createdJoinCodes WorkspaceJoinCode[] @relation("JoinCodeCreatedBy")
+  ownedTargets     Target[]            @relation("TargetOwner")
+  createdTargets   Target[]            @relation("TargetCreatedBy")
+  targetActivity   TargetActivity[]
 
   @@map("users")
 }
@@ -32,8 +35,11 @@ model Workspace {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
-  members   WorkspaceMember[]
-  joinCodes WorkspaceJoinCode[]
+  members        WorkspaceMember[]
+  joinCodes      WorkspaceJoinCode[]
+  plans          Plan[]
+  targets        Target[]
+  targetActivity TargetActivity[]
 
   @@map("workspaces")
 }
@@ -76,4 +82,89 @@ model WorkspaceJoinCode {
 
   @@index([workspaceId])
   @@map("workspace_join_codes")
+}
+
+model Plan {
+  id          String    @id @default(cuid())
+  workspaceId String    @map("workspace_id")
+  name        String
+  startsOn    DateTime  @map("starts_on") @db.Date
+  endsOn      DateTime  @map("ends_on") @db.Date
+  archivedAt  DateTime? @map("archived_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  targets   Target[]
+
+  @@index([workspaceId, startsOn])
+  @@index([workspaceId, archivedAt])
+  @@map("plans")
+}
+
+enum TargetStatus {
+  todo
+  in_progress
+  done
+  blocked
+
+  @@map("target_status")
+}
+
+model Target {
+  id              String       @id @default(cuid())
+  planId          String       @map("plan_id")
+  workspaceId     String       @map("workspace_id")
+  title           String
+  notes           String?
+  ownerUserId     String?      @map("owner_user_id")
+  status          TargetStatus @default(todo)
+  dueDate         DateTime?    @map("due_date") @db.Date
+  completedAt     DateTime?    @map("completed_at")
+  carriedOverFrom String?      @map("carried_over_from")
+  createdBy       String?      @map("created_by")
+  createdAt       DateTime     @default(now()) @map("created_at")
+  updatedAt       DateTime     @updatedAt @map("updated_at")
+
+  workspace   Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  plan        Plan             @relation(fields: [planId], references: [id], onDelete: Cascade)
+  owner       User?            @relation("TargetOwner", fields: [ownerUserId], references: [id], onDelete: SetNull)
+  creator     User?            @relation("TargetCreatedBy", fields: [createdBy], references: [id], onDelete: SetNull)
+  carriedFrom Target?          @relation("TargetCarriedOver", fields: [carriedOverFrom], references: [id], onDelete: SetNull)
+  carriedTo   Target[]         @relation("TargetCarriedOver")
+  activity    TargetActivity[]
+
+  @@index([workspaceId])
+  @@index([planId])
+  @@index([planId, status])
+  @@index([ownerUserId])
+  @@map("targets")
+}
+
+enum TargetActivityAction {
+  created
+  updated
+  status_changed
+  assigned
+  note_added
+
+  @@map("target_activity_action")
+}
+
+model TargetActivity {
+  id          String               @id @default(cuid())
+  targetId    String               @map("target_id")
+  workspaceId String               @map("workspace_id")
+  userId      String?              @map("user_id")
+  action      TargetActivityAction
+  payload     Json                 @default("{}") @db.JsonB
+  createdAt   DateTime             @default(now()) @map("created_at")
+
+  target    Target    @relation(fields: [targetId], references: [id], onDelete: Cascade)
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([targetId, createdAt])
+  @@index([workspaceId, createdAt])
+  @@map("target_activity")
 }

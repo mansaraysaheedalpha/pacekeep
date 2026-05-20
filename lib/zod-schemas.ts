@@ -1,5 +1,8 @@
 import { z } from "zod";
 
+export const TARGET_STATUSES = ["todo", "in_progress", "done", "blocked"] as const;
+export type TargetStatusValue = (typeof TARGET_STATUSES)[number];
+
 export const signInSchema = z.object({
   email: z.string().trim().toLowerCase().email("Enter a valid email."),
   password: z.string().min(1, "Enter your password."),
@@ -29,3 +32,99 @@ export const signUpSchema = z.object({
 });
 
 export type SignUpInput = z.infer<typeof signUpSchema>;
+
+// Date-only fields come in over the wire as ISO date strings ("2026-05-19").
+// Coerce to a UTC-midnight Date so it matches Postgres DATE columns.
+const dateOnly = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD.")
+  .transform((s) => new Date(`${s}T00:00:00.000Z`))
+  .refine((d) => !Number.isNaN(d.getTime()), "Invalid date.");
+
+const optionalDateOnly = z
+  .string()
+  .optional()
+  .transform((s) => (s && s.length > 0 ? s : undefined))
+  .pipe(dateOnly.optional());
+
+const optionalCuid = z
+  .string()
+  .optional()
+  .transform((s) => (s && s.length > 0 ? s : undefined));
+
+export const createPlanSchema = z
+  .object({
+    name: z.string().trim().min(1, "Name is required.").max(120, "Name is too long."),
+    startsOn: dateOnly,
+    endsOn: dateOnly,
+  })
+  .refine((v) => v.endsOn.getTime() >= v.startsOn.getTime(), {
+    message: "End date must be on or after start date.",
+    path: ["endsOn"],
+  });
+// "Input" types are the raw shape callers pass (strings for dates). "Output"
+// types are what `schema.parse()` returns (transformed Date objects).
+export type CreatePlanInput = z.input<typeof createPlanSchema>;
+export type CreatePlanOutput = z.output<typeof createPlanSchema>;
+
+export const updatePlanSchema = z
+  .object({
+    id: z.string().min(1),
+    name: z.string().trim().min(1).max(120).optional(),
+    startsOn: dateOnly.optional(),
+    endsOn: dateOnly.optional(),
+  })
+  .refine(
+    (v) =>
+      !v.startsOn ||
+      !v.endsOn ||
+      v.endsOn.getTime() >= v.startsOn.getTime(),
+    { message: "End date must be on or after start date.", path: ["endsOn"] },
+  );
+export type UpdatePlanInput = z.input<typeof updatePlanSchema>;
+export type UpdatePlanOutput = z.output<typeof updatePlanSchema>;
+
+export const createTargetSchema = z.object({
+  planId: z.string().min(1, "Plan is required."),
+  title: z.string().trim().min(1, "Title is required.").max(200, "Title is too long."),
+  notes: z.string().max(5000).optional(),
+  ownerUserId: optionalCuid,
+  dueDate: optionalDateOnly,
+});
+export type CreateTargetInput = z.input<typeof createTargetSchema>;
+export type CreateTargetOutput = z.output<typeof createTargetSchema>;
+
+export const updateTargetSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().trim().min(1).max(200).optional(),
+  notes: z.string().max(5000).nullable().optional(),
+  dueDate: z
+    .union([z.string().regex(/^\d{4}-\d{2}-\d{2}$/), z.null()])
+    .optional()
+    .transform((v) => {
+      if (v === undefined) return undefined;
+      if (v === null) return null;
+      return new Date(`${v}T00:00:00.000Z`);
+    }),
+});
+export type UpdateTargetInput = z.input<typeof updateTargetSchema>;
+export type UpdateTargetOutput = z.output<typeof updateTargetSchema>;
+
+export const updateTargetStatusSchema = z.object({
+  id: z.string().min(1),
+  status: z.enum(TARGET_STATUSES),
+});
+export type UpdateTargetStatusInput = z.input<typeof updateTargetStatusSchema>;
+
+export const assignTargetSchema = z.object({
+  id: z.string().min(1),
+  ownerUserId: z
+    .union([z.string().min(1), z.null()])
+    .transform((v) => (v === "" ? null : v)),
+});
+export type AssignTargetInput = z.input<typeof assignTargetSchema>;
+
+export const deleteTargetSchema = z.object({
+  id: z.string().min(1),
+});
+export type DeleteTargetInput = z.input<typeof deleteTargetSchema>;

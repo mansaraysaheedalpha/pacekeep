@@ -17,8 +17,9 @@ Two initial workspaces seeded at first deploy: **AgriConnect** (an agricultural 
 - **Framework:** Next.js 16 (App Router, server components, server actions)
 - **Language:** TypeScript everywhere, strict mode
 - **Database:** Neon (managed Postgres). Connection via `DATABASE_URL` env var.
-- **ORM:** Prisma. All schema in `prisma/schema.prisma`. All queries go through a tenant-scoped helper (see Multi-Tenant Safety below).
-- **Auth:** NextAuth (Auth.js v5). Credentials provider only (email + password + workspace join code on sign-up). No OAuth providers in v1.
+- **ORM:** Prisma 6 (locked — do not bump to Prisma 7 without a discussion). All schema in `prisma/schema.prisma`. All queries go through a tenant-scoped helper (see Multi-Tenant Safety below). DB columns use `snake_case` via `@map`; Prisma fields use `camelCase`. Seed runner is `tsx`. The seed runs manually (via `vercel env pull` + local seed), not in the build. The build script applies migrations automatically (`prisma migrate deploy && next build`).
+- **Auth:** NextAuth (Auth.js v5 beta — intentional; do not downgrade to v4). Credentials provider only (email + password + workspace join code on sign-up). No OAuth providers in v1. The edge-safe config (`auth.config.ts`) is separate from the node-runtime config (`auth.ts`) because the password hasher cannot run in Edge. The proxy (`proxy.ts`, renamed from `middleware.ts` per Next 16) uses only the edge-safe config.
+- **Password hashing:** `bcryptjs` (pure JS). Not `bcrypt` (native bindings — avoids node-gyp issues on Windows).
 - **Styling:** Tailwind CSS + shadcn/ui components. No custom CSS files. Brand color: green `#2E7D45` for primary actions and emphasis.
 - **State / data fetching:** TanStack Query for client-side; server components and server actions for server-side.
 - **PWA:** manifest.json + service worker. Use the Web Badging API (`navigator.setAppBadge`) where supported.

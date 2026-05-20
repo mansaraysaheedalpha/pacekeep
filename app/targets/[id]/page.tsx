@@ -1,0 +1,62 @@
+import { notFound, redirect } from "next/navigation";
+
+import { getOptionalSession } from "@/lib/auth/session";
+import { prisma } from "@/lib/db/prisma";
+import {
+  getTargetActivity,
+  getTargetById,
+  getWorkspaceMembers,
+} from "@/lib/db/queries/targets";
+import { TargetDetailScreen } from "@/components/target-detail/target-detail-screen";
+import { toClientTarget } from "@/components/current-plan/types";
+
+export default async function TargetDetailPage({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
+  const session = await getOptionalSession();
+  if (!session) redirect("/signin");
+
+  const { id } = await params;
+
+  // getTargetById filters by workspaceId — so a target ID from another
+  // workspace returns null, which we convert into a 404. Critical for
+  // multi-tenant isolation: the URL alone never leaks data.
+  const target = await getTargetById(session.workspaceId, id);
+  if (!target) notFound();
+
+  const [workspace, activity, members] = await Promise.all([
+    prisma.workspace.findUnique({
+      where: { id: session.workspaceId },
+      select: { name: true },
+    }),
+    getTargetActivity(session.workspaceId, target.id),
+    getWorkspaceMembers(session.workspaceId),
+  ]);
+
+  if (!workspace) redirect("/signin");
+
+  return (
+    <TargetDetailScreen
+      workspaceName={workspace.name}
+      initialTarget={toClientTarget(target)}
+      initialActivity={activity.map((row) => ({
+        id: row.id,
+        action: row.action,
+        userId: row.userId,
+        userName: row.user?.name ?? null,
+        createdAt: row.createdAt.toISOString(),
+        payload:
+          row.payload && typeof row.payload === "object" && !Array.isArray(row.payload)
+            ? (row.payload as Record<string, unknown>)
+            : null,
+      }))}
+      members={members.map((m) => ({
+        userId: m.user.id,
+        name: m.user.name,
+        email: m.user.email,
+      }))}
+    />
+  );
+}

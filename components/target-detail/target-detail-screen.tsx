@@ -1,0 +1,474 @@
+"use client";
+
+import { useEffect, useRef, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { ArrowLeft, Calendar, MoreVertical, Trash2 } from "lucide-react";
+
+import {
+  assignTargetAction,
+  deleteTargetAction,
+  updateTargetAction,
+  updateTargetStatusAction,
+} from "@/app/_actions/targets";
+import { Avatar } from "@/components/ui/avatar";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Sheet } from "@/components/ui/sheet";
+import { StatusPill } from "@/components/ui/status-pill";
+import { Textarea } from "@/components/ui/textarea";
+import { targetKeys } from "@/components/current-plan/target-keys";
+import {
+  toClientTarget,
+  type ClientMember,
+  type ClientTarget,
+} from "@/components/current-plan/types";
+import { firstName, formatDueDate } from "@/lib/date";
+import type { TargetStatusValue } from "@/lib/zod-schemas";
+import { ActivityLog } from "./activity-log";
+import { OwnerPicker } from "./owner-picker";
+import { StatusPicker } from "./status-picker";
+import type { ClientActivityRow } from "./types";
+
+function isoDateInput(d: Date | null): string {
+  if (!d) return "";
+  // YYYY-MM-DD in UTC
+  return d.toISOString().slice(0, 10);
+}
+
+export function TargetDetailScreen({
+  workspaceName,
+  initialTarget,
+  initialActivity,
+  members,
+}: {
+  workspaceName: string;
+  initialTarget: ClientTarget;
+  initialActivity: ClientActivityRow[];
+  members: ClientMember[];
+}) {
+  const router = useRouter();
+  const queryClient = useQueryClient();
+
+  const [target, setTarget] = useState<ClientTarget>(initialTarget);
+  const [activity, setActivity] = useState<ClientActivityRow[]>(initialActivity);
+  const [statusOpen, setStatusOpen] = useState(false);
+  const [ownerOpen, setOwnerOpen] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState(initialTarget.title);
+  const [notesDraft, setNotesDraft] = useState(initialTarget.notes ?? "");
+  const [datePickerOpen, setDatePickerOpen] = useState(false);
+  const [dateDraft, setDateDraft] = useState(
+    initialTarget.dueDate ? isoDateInput(new Date(initialTarget.dueDate)) : "",
+  );
+  const [savingTitle, setSavingTitle] = useState(false);
+  const [titleError, setTitleError] = useState<string | null>(null);
+  const [notesSaving, setNotesSaving] = useState(false);
+  const [notesSaved, setNotesSaved] = useState(false);
+  const [deletePending, startDeleteTransition] = useTransition();
+
+  function patchLocalTarget(patch: Partial<ClientTarget>) {
+    setTarget((prev) => {
+      const next = { ...prev, ...patch };
+      queryClient.setQueryData<ClientTarget[] | undefined>(
+        targetKeys.planTargets(prev.planId),
+        (cached) =>
+          cached ? cached.map((t) => (t.id === prev.id ? next : t)) : cached,
+      );
+      return next;
+    });
+  }
+
+  // --- status (optimistic with rollback)
+  const statusMutation = useMutation({
+    mutationFn: async (status: TargetStatusValue) => {
+      const res = await updateTargetStatusAction({ id: target.id, status });
+      if (!res.ok) throw new Error(res.fieldErrors.form ?? "Could not update status.");
+      return toClientTarget(res.data);
+    },
+    onMutate: async (status) => {
+      const previous = target;
+      patchLocalTarget({
+        status,
+        completedAt:
+          status === "done"
+            ? previous.completedAt ?? new Date().toISOString()
+            : null,
+      });
+      return { previous };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.previous) patchLocalTarget(ctx.previous);
+    },
+    onSuccess: (server) => {
+      patchLocalTarget(server);
+      router.refresh();
+    },
+  });
+
+  function onPickStatus(s: TargetStatusValue) {
+    setStatusOpen(false);
+    if (s === target.status) return;
+    statusMutation.mutate(s);
+  }
+
+  // --- owner
+  function onPickOwner(userId: string | null) {
+    setOwnerOpen(false);
+    if (userId === target.ownerUserId) return;
+    const member = userId ? members.find((m) => m.userId === userId) : null;
+    const previous = target;
+    patchLocalTarget({
+      ownerUserId: userId,
+      ownerName: member?.name ?? null,
+    });
+    (async () => {
+      const res = await assignTargetAction({ id: target.id, ownerUserId: userId });
+      if (!res.ok) {
+        patchLocalTarget(previous);
+        return;
+      }
+      patchLocalTarget(toClientTarget(res.data));
+      router.refresh();
+    })();
+  }
+
+  // --- title (inline edit)
+  function startEditTitle() {
+    setTitleDraft(target.title);
+    setTitleError(null);
+    setEditingTitle(true);
+  }
+
+  async function commitTitle() {
+    if (!editingTitle) return;
+    const trimmed = titleDraft.trim();
+    if (trimmed.length === 0) {
+      setTitleError("Title is required.");
+      return;
+    }
+    if (trimmed === target.title) {
+      setEditingTitle(false);
+      return;
+    }
+    setSavingTitle(true);
+    setTitleError(null);
+    const res = await updateTargetAction({ id: target.id, title: trimmed });
+    setSavingTitle(false);
+    if (!res.ok) {
+      setTitleError(res.fieldErrors.title ?? res.fieldErrors.form ?? "Could not save.");
+      return;
+    }
+    patchLocalTarget(toClientTarget(res.data));
+    setEditingTitle(false);
+    router.refresh();
+  }
+
+  // --- notes (debounced auto-save)
+  const notesDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    if (notesDraft === (target.notes ?? "")) return;
+    if (notesDebounceRef.current) clearTimeout(notesDebounceRef.current);
+    setNotesSaving(true);
+    setNotesSaved(false);
+    notesDebounceRef.current = setTimeout(async () => {
+      const res = await updateTargetAction({
+        id: target.id,
+        notes: notesDraft.length === 0 ? null : notesDraft,
+      });
+      setNotesSaving(false);
+      if (res.ok) {
+        patchLocalTarget(toClientTarget(res.data));
+        setNotesSaved(true);
+        router.refresh();
+      }
+    }, 600);
+    return () => {
+      if (notesDebounceRef.current) clearTimeout(notesDebounceRef.current);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [notesDraft]);
+
+  // --- due date
+  async function commitDate() {
+    setDatePickerOpen(false);
+    const previous = target.dueDate;
+    const next =
+      dateDraft.length === 0 ? null : new Date(`${dateDraft}T00:00:00.000Z`).toISOString();
+    if (next === previous) return;
+    patchLocalTarget({ dueDate: next });
+    const res = await updateTargetAction({
+      id: target.id,
+      dueDate: dateDraft.length === 0 ? null : dateDraft,
+    });
+    if (!res.ok) {
+      patchLocalTarget({ dueDate: previous });
+      return;
+    }
+    patchLocalTarget(toClientTarget(res.data));
+    router.refresh();
+  }
+
+  function onDelete() {
+    setConfirmDeleteOpen(false);
+    startDeleteTransition(async () => {
+      const res = await deleteTargetAction({ id: target.id });
+      if (res.ok) {
+        queryClient.setQueryData<ClientTarget[] | undefined>(
+          targetKeys.planTargets(target.planId),
+          (cached) => cached?.filter((t) => t.id !== target.id),
+        );
+        router.replace("/");
+        router.refresh();
+      }
+    });
+  }
+
+  const due = target.dueDate ? formatDueDate(new Date(target.dueDate)) : null;
+
+  return (
+    <main className="flex min-h-screen flex-col bg-gray-50 pb-20">
+      <header className="sticky top-0 z-10 flex items-center justify-between border-b border-gray-200 bg-white px-3 py-3">
+        <Link
+          href="/"
+          aria-label="Back"
+          className="grid h-10 w-10 place-items-center rounded-full text-gray-700 hover:bg-gray-100"
+        >
+          <ArrowLeft className="h-5 w-5" />
+        </Link>
+        <span className="text-sm font-medium text-gray-600">{workspaceName}</span>
+        <button
+          type="button"
+          aria-label="More"
+          onClick={() => setConfirmDeleteOpen(true)}
+          className="grid h-10 w-10 place-items-center rounded-full text-gray-700 hover:bg-gray-100"
+        >
+          <MoreVertical className="h-5 w-5" />
+        </button>
+      </header>
+
+      <section className="px-5 pt-5">
+        {editingTitle ? (
+          <div>
+            <Input
+              autoFocus
+              value={titleDraft}
+              onChange={(e) => setTitleDraft(e.target.value)}
+              onBlur={commitTitle}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  void commitTitle();
+                }
+                if (e.key === "Escape") {
+                  setEditingTitle(false);
+                  setTitleError(null);
+                }
+              }}
+              invalid={!!titleError}
+              disabled={savingTitle}
+              className="h-12 text-lg font-semibold"
+            />
+            {titleError && (
+              <p className="mt-1 text-sm text-red-600">{titleError}</p>
+            )}
+            <p className="mt-1 text-xs text-gray-500">
+              {savingTitle ? "Saving…" : "Press Enter to save · Esc to cancel"}
+            </p>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={startEditTitle}
+            className="block w-full text-left text-2xl font-semibold leading-snug text-gray-900 hover:text-[#2E7D45]"
+          >
+            {target.title}
+          </button>
+        )}
+      </section>
+
+      <section className="mt-4 px-5">
+        <button
+          type="button"
+          onClick={() => setStatusOpen(true)}
+          className="inline-flex items-center gap-2"
+        >
+          <StatusPill status={target.status} size="md" />
+          <span className="text-xs text-gray-500">Tap to change</span>
+        </button>
+      </section>
+
+      <section className="mt-5 space-y-3 px-5">
+        <Field
+          label="Owner"
+          onClick={() => setOwnerOpen(true)}
+          right={
+            target.ownerName
+              ? firstName(target.ownerName)
+              : "Unassigned"
+          }
+          leading={
+            <Avatar
+              name={target.ownerName}
+              unassigned={!target.ownerName}
+              size="sm"
+            />
+          }
+        />
+        <Field
+          label="Due date"
+          onClick={() => {
+            setDateDraft(
+              target.dueDate ? isoDateInput(new Date(target.dueDate)) : "",
+            );
+            setDatePickerOpen(true);
+          }}
+          right={
+            due ? (
+              <span
+                className={
+                  due.tone === "danger"
+                    ? "text-rose-600"
+                    : due.tone === "warn"
+                      ? "text-amber-700"
+                      : "text-gray-700"
+                }
+              >
+                {due.text}
+              </span>
+            ) : (
+              <span className="text-gray-400">No due date</span>
+            )
+          }
+          leading={<Calendar className="h-4 w-4 text-gray-500" />}
+        />
+      </section>
+
+      <section className="mt-5 px-5">
+        <Label htmlFor="notes">Notes</Label>
+        <Textarea
+          id="notes"
+          value={notesDraft}
+          onChange={(e) => setNotesDraft(e.target.value)}
+          placeholder="Anything worth remembering."
+          className="mt-1.5 min-h-[120px]"
+        />
+        <p className="mt-1 text-xs text-gray-500">
+          {notesSaving
+            ? "Saving…"
+            : notesSaved
+              ? "Saved"
+              : "Auto-saves a moment after you stop typing."}
+        </p>
+      </section>
+
+      <section className="mt-6 px-5">
+        <h3 className="text-sm font-semibold text-gray-800">Activity</h3>
+        <div className="mt-3">
+          <ActivityLog rows={activity} />
+        </div>
+      </section>
+
+      <StatusPicker
+        open={statusOpen}
+        current={target.status}
+        onPick={onPickStatus}
+        onClose={() => setStatusOpen(false)}
+      />
+      <OwnerPicker
+        open={ownerOpen}
+        current={target.ownerUserId}
+        members={members}
+        onPick={onPickOwner}
+        onClose={() => setOwnerOpen(false)}
+      />
+
+      <Sheet
+        open={datePickerOpen}
+        onClose={() => setDatePickerOpen(false)}
+        title="Set due date"
+      >
+        <Input
+          type="date"
+          value={dateDraft}
+          onChange={(e) => setDateDraft(e.target.value)}
+        />
+        <div className="mt-4 flex gap-2">
+          <Button
+            type="button"
+            variant="secondary"
+            className="flex-1"
+            onClick={() => {
+              setDateDraft("");
+            }}
+          >
+            Clear
+          </Button>
+          <Button type="button" className="flex-1" onClick={commitDate}>
+            Save
+          </Button>
+        </div>
+      </Sheet>
+
+      <Sheet
+        open={confirmDeleteOpen}
+        onClose={() => setConfirmDeleteOpen(false)}
+        title="Delete target?"
+      >
+        <p className="text-sm text-gray-600">
+          This removes the target and its activity history. This action can&apos;t
+          be undone.
+        </p>
+        <div className="mt-4 flex gap-2">
+          <Button
+            type="button"
+            variant="secondary"
+            className="flex-1"
+            onClick={() => setConfirmDeleteOpen(false)}
+            disabled={deletePending}
+          >
+            Cancel
+          </Button>
+          <button
+            type="button"
+            onClick={onDelete}
+            disabled={deletePending}
+            className="flex h-11 flex-1 items-center justify-center gap-2 rounded-md bg-rose-600 text-sm font-medium text-white hover:bg-rose-700 disabled:opacity-50"
+          >
+            <Trash2 className="h-4 w-4" />
+            {deletePending ? "Deleting…" : "Delete"}
+          </button>
+        </div>
+      </Sheet>
+    </main>
+  );
+}
+
+function Field({
+  label,
+  onClick,
+  right,
+  leading,
+}: {
+  label: string;
+  onClick: () => void;
+  right: React.ReactNode;
+  leading?: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex w-full items-center justify-between rounded-lg border border-gray-200 bg-white px-4 py-3 text-left hover:border-gray-300 active:bg-gray-50"
+    >
+      <span className="flex items-center gap-3">
+        {leading}
+        <span className="text-sm font-medium text-gray-700">{label}</span>
+      </span>
+      <span className="text-sm">{right}</span>
+    </button>
+  );
+}

@@ -1,0 +1,285 @@
+import "server-only";
+
+import { Prisma, TargetStatus } from "@prisma/client";
+import { prisma } from "@/lib/db/prisma";
+
+// Every mutation in this file writes a TargetActivity row in the same
+// transaction. If anything bypasses these helpers (which it shouldn't), the
+// activity log stops being consistent — that's the contract.
+
+const targetSelect = {
+  id: true,
+  planId: true,
+  workspaceId: true,
+  title: true,
+  notes: true,
+  status: true,
+  dueDate: true,
+  completedAt: true,
+  ownerUserId: true,
+  carriedOverFrom: true,
+  createdBy: true,
+  createdAt: true,
+  updatedAt: true,
+  owner: { select: { id: true, name: true, email: true } },
+  creator: { select: { id: true, name: true } },
+} satisfies Prisma.TargetSelect;
+
+export type TargetWithRelations = Prisma.TargetGetPayload<{
+  select: typeof targetSelect;
+}>;
+
+export async function getTargetsForPlan(
+  workspaceId: string,
+  planId: string,
+): Promise<TargetWithRelations[]> {
+  return prisma.target.findMany({
+    where: { workspaceId, planId },
+    select: targetSelect,
+    orderBy: [{ createdAt: "asc" }],
+  });
+}
+
+export async function getTargetById(
+  workspaceId: string,
+  id: string,
+): Promise<TargetWithRelations | null> {
+  return prisma.target.findFirst({
+    where: { id, workspaceId },
+    select: targetSelect,
+  });
+}
+
+export async function getTargetActivity(workspaceId: string, targetId: string) {
+  return prisma.targetActivity.findMany({
+    where: { workspaceId, targetId },
+    include: { user: { select: { id: true, name: true } } },
+    orderBy: { createdAt: "desc" },
+  });
+}
+
+export async function createTarget(params: {
+  workspaceId: string;
+  userId: string;
+  planId: string;
+  title: string;
+  notes?: string | null;
+  ownerUserId?: string | null;
+  dueDate?: Date | null;
+}): Promise<TargetWithRelations | null> {
+  const { workspaceId, userId, planId, ...rest } = params;
+
+  return prisma.$transaction(async (tx) => {
+    // Verify the plan belongs to this workspace before writing the target.
+    const plan = await tx.plan.findFirst({
+      where: { id: planId, workspaceId },
+      select: { id: true },
+    });
+    if (!plan) return null;
+
+    const target = await tx.target.create({
+      data: {
+        workspaceId,
+        planId,
+        title: rest.title,
+        notes: rest.notes ?? null,
+        ownerUserId: rest.ownerUserId ?? null,
+        dueDate: rest.dueDate ?? null,
+        createdBy: userId,
+      },
+      select: targetSelect,
+    });
+
+    await tx.targetActivity.create({
+      data: {
+        workspaceId,
+        targetId: target.id,
+        userId,
+        action: "created",
+        payload: {
+          title: target.title,
+          ownerUserId: target.ownerUserId,
+          dueDate: target.dueDate ? target.dueDate.toISOString() : null,
+        },
+      },
+    });
+
+    return target;
+  });
+}
+
+export async function updateTarget(params: {
+  workspaceId: string;
+  userId: string;
+  id: string;
+  title?: string;
+  notes?: string | null;
+  dueDate?: Date | null;
+}): Promise<TargetWithRelations | null> {
+  const { workspaceId, userId, id, ...patch } = params;
+
+  return prisma.$transaction(async (tx) => {
+    const current = await tx.target.findFirst({
+      where: { id, workspaceId },
+      select: targetSelect,
+    });
+    if (!current) return null;
+
+    const data: Prisma.TargetUpdateInput = {};
+    const changed: Record<string, { from: Prisma.InputJsonValue | null; to: Prisma.InputJsonValue | null }> = {};
+    let didNotesAdd = false;
+
+    if (patch.title !== undefined && patch.title !== current.title) {
+      data.title = patch.title;
+      changed.title = { from: current.title, to: patch.title };
+    }
+    if (patch.notes !== undefined && patch.notes !== current.notes) {
+      data.notes = patch.notes;
+      changed.notes = { from: current.notes, to: patch.notes };
+      didNotesAdd =
+        (current.notes ?? "").trim().length === 0 &&
+        (patch.notes ?? "").trim().length > 0;
+    }
+    if (patch.dueDate !== undefined) {
+      const currentMs = current.dueDate ? current.dueDate.getTime() : null;
+      const nextMs = patch.dueDate ? patch.dueDate.getTime() : null;
+      if (currentMs !== nextMs) {
+        data.dueDate = patch.dueDate;
+        changed.dueDate = {
+          from: current.dueDate ? current.dueDate.toISOString() : null,
+          to: patch.dueDate ? patch.dueDate.toISOString() : null,
+        };
+      }
+    }
+
+    if (Object.keys(changed).length === 0) {
+      return current; // no-op
+    }
+
+    const updated = await tx.target.update({
+      where: { id },
+      data,
+      select: targetSelect,
+    });
+
+    await tx.targetActivity.create({
+      data: {
+        workspaceId,
+        targetId: id,
+        userId,
+        // First time notes are filled in gets its own action — feels meaningful.
+        action: didNotesAdd && Object.keys(changed).length === 1 ? "note_added" : "updated",
+        payload: { changed } as Prisma.InputJsonValue,
+      },
+    });
+
+    return updated;
+  });
+}
+
+export async function updateTargetStatus(params: {
+  workspaceId: string;
+  userId: string;
+  id: string;
+  status: TargetStatus;
+}): Promise<TargetWithRelations | null> {
+  const { workspaceId, userId, id, status } = params;
+
+  return prisma.$transaction(async (tx) => {
+    const current = await tx.target.findFirst({
+      where: { id, workspaceId },
+      select: targetSelect,
+    });
+    if (!current) return null;
+    if (current.status === status) return current;
+
+    const completedAt =
+      status === "done"
+        ? current.completedAt ?? new Date()
+        : null;
+
+    const updated = await tx.target.update({
+      where: { id },
+      data: { status, completedAt },
+      select: targetSelect,
+    });
+
+    await tx.targetActivity.create({
+      data: {
+        workspaceId,
+        targetId: id,
+        userId,
+        action: "status_changed",
+        payload: { from: current.status, to: status },
+      },
+    });
+
+    return updated;
+  });
+}
+
+export async function assignTarget(params: {
+  workspaceId: string;
+  userId: string;
+  id: string;
+  ownerUserId: string | null;
+}): Promise<TargetWithRelations | null> {
+  const { workspaceId, userId, id, ownerUserId } = params;
+
+  return prisma.$transaction(async (tx) => {
+    const current = await tx.target.findFirst({
+      where: { id, workspaceId },
+      select: targetSelect,
+    });
+    if (!current) return null;
+    if (current.ownerUserId === ownerUserId) return current;
+
+    // If assigning to someone, ensure they're a member of the same workspace.
+    if (ownerUserId) {
+      const member = await tx.workspaceMember.findUnique({
+        where: { workspaceId_userId: { workspaceId, userId: ownerUserId } },
+      });
+      if (!member) return null;
+    }
+
+    const updated = await tx.target.update({
+      where: { id },
+      data: { ownerUserId },
+      select: targetSelect,
+    });
+
+    await tx.targetActivity.create({
+      data: {
+        workspaceId,
+        targetId: id,
+        userId,
+        action: "assigned",
+        payload: { from: current.ownerUserId, to: ownerUserId },
+      },
+    });
+
+    return updated;
+  });
+}
+
+export async function deleteTarget(params: {
+  workspaceId: string;
+  id: string;
+}): Promise<boolean> {
+  const { workspaceId, id } = params;
+  // Cascade in the schema removes TargetActivity rows automatically. No
+  // farewell activity row — the target no longer exists to attach it to.
+  const result = await prisma.target.deleteMany({
+    where: { id, workspaceId },
+  });
+  return result.count > 0;
+}
+
+// For the owner-picker sheet on Target Detail.
+export async function getWorkspaceMembers(workspaceId: string) {
+  return prisma.workspaceMember.findMany({
+    where: { workspaceId },
+    include: { user: { select: { id: true, name: true, email: true } } },
+    orderBy: { joinedAt: "asc" },
+  });
+}

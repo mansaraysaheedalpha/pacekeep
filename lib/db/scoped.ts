@@ -2,10 +2,13 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
 
 // Models that carry a workspace_id and therefore must be filtered by workspace.
-// Update this list as the schema grows (plans, targets, target_activities, ...).
+// Update this list as the schema grows.
 const TENANT_MODELS = new Set<string>([
   "WorkspaceMember",
   "WorkspaceJoinCode",
+  "Plan",
+  "Target",
+  "TargetActivity",
 ]);
 
 // scopedDb returns a Prisma client whose reads and writes are automatically
