@@ -10,9 +10,9 @@ const STATUS_LABEL: Record<TargetStatusValue, string> = {
 
 const STATUS_STYLES: Record<TargetStatusValue, string> = {
   todo: "bg-gray-100 text-gray-700 border-gray-200",
-  in_progress: "bg-amber-50 text-amber-800 border-amber-200",
+  in_progress: "bg-sky-50 text-sky-700 border-sky-200",
   done: "bg-emerald-50 text-emerald-800 border-emerald-200",
-  blocked: "bg-rose-50 text-rose-800 border-rose-200",
+  blocked: "bg-amber-50 text-amber-800 border-amber-200",
 };
 
 export function statusLabel(status: TargetStatusValue): string {

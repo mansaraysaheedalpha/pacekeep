@@ -13,18 +13,19 @@ export function TargetCard({ target }: { target: ClientTarget }) {
   return (
     <Link
       href={`/targets/${target.id}`}
-      className="block rounded-xl border border-gray-200 bg-white p-4 transition-colors hover:border-gray-300 active:bg-gray-50"
+      className="block rounded-2xl border border-gray-200 bg-white p-4 transition-colors hover:border-gray-300 active:bg-gray-50"
     >
       <div className="flex items-start justify-between gap-3">
         <p
           className={cn(
-            "text-base font-semibold leading-snug text-gray-900",
-            target.status === "done" && "text-gray-500 line-through decoration-gray-300",
+            "flex-1 text-[17px] font-semibold leading-snug text-gray-900",
+            target.status === "done" &&
+              "text-gray-500 line-through decoration-gray-300",
           )}
         >
           {target.title}
         </p>
-        <StatusPill status={target.status} />
+        <StatusPill status={target.status} className="shrink-0" />
       </div>
       <div className="mt-3 flex items-center justify-between text-sm">
         <div className="flex items-center gap-2 text-gray-600">
@@ -33,7 +34,9 @@ export function TargetCard({ target }: { target: ClientTarget }) {
             size="sm"
             unassigned={!target.ownerName}
           />
-          <span>{target.ownerName ? firstName(target.ownerName) : "Unassigned"}</span>
+          <span>
+            {target.ownerName ? firstName(target.ownerName) : "Unassigned"}
+          </span>
         </div>
         {due ? (
           <span
@@ -46,9 +49,7 @@ export function TargetCard({ target }: { target: ClientTarget }) {
           >
             {due.text}
           </span>
-        ) : (
-          <span className="text-sm text-gray-400">No due date</span>
-        )}
+        ) : null}
       </div>
     </Link>
   );

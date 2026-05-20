@@ -100,11 +100,13 @@ export async function signUpAction(formData: FormData): Promise<AuthActionResult
 
       // Atomically increment uses, but only if maxUses is still available.
       // This makes concurrent signups safe: the second one will fail the where clause.
+      // When maxUses is null we omit the uses check entirely — Postgres' INT4
+      // bind doesn't accept a JS sentinel like Number.MAX_SAFE_INTEGER.
       const claim = await tx.workspaceJoinCode.updateMany({
         where: {
           id: code.id,
           revokedAt: null,
-          OR: [{ maxUses: null }, { uses: { lt: code.maxUses ?? Number.MAX_SAFE_INTEGER } }],
+          ...(code.maxUses !== null ? { uses: { lt: code.maxUses } } : {}),
           ...(code.expiresAt ? { expiresAt: { gt: new Date() } } : {}),
         },
         data: { uses: { increment: 1 } },

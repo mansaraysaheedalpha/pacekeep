@@ -3,11 +3,11 @@
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bell, MoreVertical, Plus } from "lucide-react";
+import { Bell, Menu, Plus } from "lucide-react";
 
-import { Wordmark } from "@/components/wordmark";
-import { StatusSummary } from "./status-summary";
+import { StatCards } from "./stat-cards";
 import { TargetCard } from "./target-card";
+import { WorkspacePill } from "./workspace-pill";
 import {
   FilterChips,
   FILTERS,
@@ -19,11 +19,7 @@ import {
 } from "./plan-empty-state";
 import { NewTargetSheet } from "./new-target-sheet";
 import { targetKeys } from "./target-keys";
-import {
-  daysRemainingInPlan,
-  formatDateRange,
-  isDueThisWeek,
-} from "@/lib/date";
+import { daysRemainingInPlan, isDueThisWeek } from "@/lib/date";
 import type { ClientMember, ClientPlan, ClientTarget } from "./types";
 
 export function CurrentPlanScreen({
@@ -48,25 +44,8 @@ export function CurrentPlanScreen({
     queryKey: targetKeys.planTargets(plan.id),
     queryFn: async () => initialTargets,
     initialData: initialTargets,
-    staleTime: Number.POSITIVE_INFINITY, // server is the source of truth; mutations update cache directly
+    staleTime: Number.POSITIVE_INFINITY,
   });
-
-  const counts = useMemo(() => {
-    const result: Record<FilterKey, number> = {
-      all: targets.length,
-      mine: 0,
-      "due-this-week": 0,
-      blocked: 0,
-      done: 0,
-    };
-    for (const t of targets) {
-      if (t.ownerUserId === currentUserId) result.mine += 1;
-      if (t.dueDate && isDueThisWeek(new Date(t.dueDate))) result["due-this-week"] += 1;
-      if (t.status === "blocked") result.blocked += 1;
-      if (t.status === "done") result.done += 1;
-    }
-    return result;
-  }, [targets, currentUserId]);
 
   const filtered = useMemo(() => {
     return targets.filter((t) => {
@@ -98,56 +77,50 @@ export function CurrentPlanScreen({
       targetKeys.planTargets(plan.id),
       (prev) => (prev ? [...prev, t] : [t]),
     );
-    // Refresh server data so a hard reload sees the same thing.
     router.refresh();
   }
 
   return (
     <main className="flex min-h-screen flex-col bg-gray-50 pb-24">
-      <header className="sticky top-0 z-10 border-b border-gray-200 bg-white">
+      <header className="sticky top-0 z-10 border-b border-gray-100 bg-gray-50/95 backdrop-blur">
         <div className="flex items-center justify-between px-5 py-3">
-          <div className="flex items-center gap-2">
-            <Wordmark className="text-lg" />
-            <span className="text-sm text-gray-400" aria-hidden>
-              ·
-            </span>
-            <span className="text-sm font-medium text-gray-700">
-              {workspaceName}
-            </span>
-          </div>
+          <WorkspacePill name={workspaceName} />
           <div className="flex items-center gap-1">
             <button
               type="button"
               aria-label="Notifications"
-              className="grid h-10 w-10 place-items-center rounded-full text-gray-600 hover:bg-gray-100"
+              className="relative grid h-10 w-10 place-items-center rounded-full text-gray-700 hover:bg-gray-100"
             >
               <Bell className="h-5 w-5" />
+              <span
+                aria-hidden
+                className="absolute right-2 top-2 h-2 w-2 rounded-full bg-rose-500 ring-2 ring-gray-50"
+              />
             </button>
             <button
               type="button"
-              aria-label="More"
-              className="grid h-10 w-10 place-items-center rounded-full text-gray-600 hover:bg-gray-100"
+              aria-label="Menu"
+              className="grid h-10 w-10 place-items-center rounded-full text-gray-700 hover:bg-gray-100"
             >
-              <MoreVertical className="h-5 w-5" />
+              <Menu className="h-5 w-5" />
             </button>
           </div>
         </div>
       </header>
 
-      <section className="px-5 pt-4">
-        <h1 className="text-xl font-semibold text-gray-900">{plan.name}</h1>
-        <p className="mt-0.5 text-sm text-gray-600">
-          {formatDateRange(new Date(plan.startsOn), new Date(plan.endsOn))}
-          <span className="mx-1.5 text-gray-300">·</span>
-          {remainingLabel}
-        </p>
-        <div className="mt-2">
-          <StatusSummary targets={targets} />
-        </div>
+      <section className="px-5 pt-5">
+        <h1 className="text-[26px] font-bold leading-tight tracking-tight text-gray-900">
+          {plan.name}
+        </h1>
+        <p className="mt-1 text-sm text-gray-500">{remainingLabel}</p>
       </section>
 
-      <section className="mt-4 px-5">
-        <FilterChips value={filter} counts={counts} onChange={setFilter} />
+      <section className="mt-5 px-5">
+        <StatCards targets={targets} />
+      </section>
+
+      <section className="mt-5 px-5">
+        <FilterChips value={filter} onChange={setFilter} />
       </section>
 
       <section className="mt-4 flex flex-1 flex-col gap-2.5 px-5">
@@ -168,7 +141,7 @@ export function CurrentPlanScreen({
       <button
         type="button"
         onClick={() => setSheetOpen(true)}
-        className="fixed bottom-6 right-5 z-20 grid h-14 w-14 place-items-center rounded-full bg-[#2E7D45] text-white shadow-lg shadow-emerald-900/20 transition-colors hover:bg-[#266b3a] active:bg-[#1f5a31]"
+        className="fixed bottom-6 right-5 z-20 grid h-14 w-14 place-items-center rounded-full bg-[#2E7D45] text-white shadow-lg shadow-emerald-900/25 transition-colors hover:bg-[#266b3a] active:bg-[#1f5a31]"
         aria-label="New target"
       >
         <Plus className="h-6 w-6" />
@@ -193,5 +166,4 @@ const LABEL_FOR_NO_RESULTS: Record<FilterKey, string> = {
   done: "Done",
 };
 
-// Re-export so consumers don't need to grab both files.
 export { FILTERS };
