@@ -42,9 +42,11 @@ function fromZod<K extends string>(error: ZodError): FieldErrors<K> {
   return out;
 }
 
-function revalidateTarget(id: string) {
+function revalidateTarget(id: string, planId?: string) {
   revalidatePath("/");
+  revalidatePath("/plans");
   revalidatePath(`/targets/${id}`);
+  if (planId) revalidatePath(`/plans/${planId}`);
 }
 
 const READ_ONLY_ERR = "This plan is read-only.";
@@ -89,7 +91,7 @@ export async function createTargetAction(
     return { ok: false, fieldErrors: { form: "Plan not found in this workspace." } };
   }
 
-  revalidateTarget(target.id);
+  revalidateTarget(target.id, target.planId);
   return { ok: true, data: target };
 }
 
@@ -114,7 +116,7 @@ export async function updateTargetAction(
   const target = result.value;
   if (!target) return { ok: false, fieldErrors: { form: "Target not found." } };
 
-  revalidateTarget(target.id);
+  revalidateTarget(target.id, target.planId);
   return { ok: true, data: target };
 }
 
@@ -137,7 +139,7 @@ export async function updateTargetStatusAction(
   const target = result.value;
   if (!target) return { ok: false, fieldErrors: { form: "Target not found." } };
 
-  revalidateTarget(target.id);
+  revalidateTarget(target.id, target.planId);
   return { ok: true, data: target };
 }
 
@@ -165,7 +167,7 @@ export async function assignTargetAction(
     };
   }
 
-  revalidateTarget(target.id);
+  revalidateTarget(target.id, target.planId);
   return { ok: true, data: target };
 }
 

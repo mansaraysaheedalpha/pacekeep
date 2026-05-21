@@ -192,6 +192,43 @@ async function ensureTargets(
   }
 }
 
+// Idempotent backfill: for each workspace that has members but no admins,
+// promote the earliest-joined member to admin. Fixes the chicken-and-egg
+// where the seed creates a workspace but only `member` roles were ever
+// minted, leaving the Settings → admin actions unreachable.
+async function ensureFirstMemberIsAdmin() {
+  const orphaned = await prisma.workspace.findMany({
+    where: {
+      members: {
+        some: {},
+        none: { role: "admin" },
+      },
+    },
+    select: {
+      id: true,
+      name: true,
+      members: {
+        orderBy: { joinedAt: "asc" },
+        take: 1,
+        select: { userId: true },
+      },
+    },
+  });
+  const promoted: { workspace: string; userId: string }[] = [];
+  for (const w of orphaned) {
+    const first = w.members[0];
+    if (!first) continue;
+    await prisma.workspaceMember.update({
+      where: {
+        workspaceId_userId: { workspaceId: w.id, userId: first.userId },
+      },
+      data: { role: "admin" },
+    });
+    promoted.push({ workspace: w.name, userId: first.userId });
+  }
+  return promoted;
+}
+
 async function main() {
   const seeded: { workspace: string; code: string; plan: string; targets: number }[] = [];
 
@@ -210,6 +247,8 @@ async function main() {
     });
   }
 
+  const promoted = await ensureFirstMemberIsAdmin();
+
   console.log("");
   console.log("──────────────────────────────────────────────");
   console.log(" Pacekeep — seeded workspaces & join codes");
@@ -219,6 +258,13 @@ async function main() {
     console.log(`    └─ ${row.plan}  (${row.targets} sample targets)`);
   }
   console.log("──────────────────────────────────────────────");
+  if (promoted.length > 0) {
+    console.log("");
+    console.log(`Promoted ${promoted.length} solo member${promoted.length === 1 ? "" : "s"} to admin:`);
+    for (const p of promoted) {
+      console.log(`  ${p.workspace.padEnd(30)} user=${p.userId}`);
+    }
+  }
   console.log("");
 }
 

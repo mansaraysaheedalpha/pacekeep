@@ -7,24 +7,36 @@ import type { TargetStatusValue } from "@/lib/zod-schemas";
 import type { ClientActivityRow } from "./types";
 
 function describe(row: ClientActivityRow): string {
+  const payload = row.payload ?? null;
   switch (row.action) {
-    case "created":
+    case "created": {
+      // Carry-over rows carry their provenance in the payload.
+      if (payload && "carriedOverFrom" in payload) {
+        return "carried this target forward from a previous plan";
+      }
+      if (payload?.source === "seed") return "seeded this target";
       return "created this target";
+    }
     case "status_changed": {
-      const to = (row.payload?.to as TargetStatusValue | undefined) ?? null;
+      const to = (payload?.to as TargetStatusValue | undefined) ?? null;
       if (to && to in STATUS_LABEL)
         return `changed status to ${STATUS_LABEL[to]}`;
       return "changed status";
     }
     case "assigned": {
-      const to = row.payload?.to;
+      const to = payload?.to;
       if (to === null || to === undefined) return "unassigned this target";
       return "reassigned this target";
     }
     case "note_added":
       return "added notes";
-    case "updated":
+    case "updated": {
+      // Carry-over write on the *source* target.
+      if (payload && "carriedOverTo" in payload) {
+        return "carried this target over to a new plan";
+      }
       return "updated this target";
+    }
     default:
       return "updated this target";
   }

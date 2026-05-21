@@ -38,42 +38,6 @@ export async function getCurrentPlan(workspaceId: string, now: Date = new Date()
   return upcoming ?? null;
 }
 
-export type GroupedPlans = {
-  current: Awaited<ReturnType<typeof getCurrentPlan>> | null;
-  upcoming: Awaited<ReturnType<typeof getCurrentPlan>>[];
-  past: Awaited<ReturnType<typeof getCurrentPlan>>[];
-};
-
-export async function getAllPlans(
-  workspaceId: string,
-  now: Date = new Date(),
-): Promise<GroupedPlans> {
-  const today = todayUtc(now);
-  const plans = await prisma.plan.findMany({
-    where: { workspaceId, archivedAt: null },
-    orderBy: { startsOn: "desc" },
-  });
-
-  const current = plans.find(
-    (p) =>
-      p.startsOn.getTime() <= today.getTime() &&
-      p.endsOn.getTime() >= today.getTime(),
-  );
-  const upcoming = plans.filter((p) => p.startsOn.getTime() > today.getTime());
-  const past = plans.filter((p) => p.endsOn.getTime() < today.getTime());
-
-  return { current: current ?? null, upcoming, past };
-}
-
-export async function createPlan(
-  workspaceId: string,
-  input: { name: string; startsOn: Date; endsOn: Date },
-) {
-  return prisma.plan.create({
-    data: { workspaceId, ...input },
-  });
-}
-
 export async function updatePlan(
   workspaceId: string,
   id: string,

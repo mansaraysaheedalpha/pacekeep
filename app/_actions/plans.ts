@@ -79,5 +79,7 @@ export async function archivePlanAction(
   if (!ok) return { ok: false, fieldErrors: { form: "Plan not found." } };
 
   revalidatePath("/");
+  revalidatePath("/plans");
+  revalidatePath(`/plans/${id}`);
   return { ok: true, data: { id } };
 }

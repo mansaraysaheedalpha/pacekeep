@@ -55,10 +55,21 @@ export async function updateWorkspaceName(workspaceId: string, name: string) {
   });
 }
 
-export async function deleteWorkspace(workspaceId: string) {
+export async function deleteWorkspace(workspaceId: string): Promise<boolean> {
   // Schema cascade handles plans, targets, target_activity, join codes,
-  // workspace_members.
-  await prisma.workspace.delete({ where: { id: workspaceId } });
+  // workspace_members. Tolerate already-deleted (another admin raced us).
+  try {
+    await prisma.workspace.delete({ where: { id: workspaceId } });
+    return true;
+  } catch (err) {
+    if (
+      err instanceof Prisma.PrismaClientKnownRequestError &&
+      err.code === "P2025"
+    ) {
+      return false;
+    }
+    throw err;
+  }
 }
 
 // joinWorkspaceByCode runs the same atomic claim as sign-up, then enrolls the
@@ -70,7 +81,10 @@ export type JoinFailure =
 export async function joinWorkspaceByCode(params: {
   userId: string;
   code: string;
-}): Promise<{ ok: true; workspaceId: string } | { ok: false; failure: JoinFailure }> {
+}): Promise<
+  | { ok: true; workspaceId: string; role: "admin" | "member" }
+  | { ok: false; failure: JoinFailure }
+> {
   const { userId, code } = params;
 
   try {
@@ -114,18 +128,25 @@ export async function joinWorkspaceByCode(params: {
         throw new JoinError({ kind: "code", reason: "exhausted" });
       }
 
+      // First member of a freshly-seeded workspace becomes admin (mirrors
+      // signup). Avoids the no-admin-ever chicken-and-egg.
+      const existingMembers = await tx.workspaceMember.count({
+        where: { workspaceId: codeRow.workspaceId },
+      });
+      const role = existingMembers === 0 ? ("admin" as const) : ("member" as const);
+
       await tx.workspaceMember.create({
         data: {
           workspaceId: codeRow.workspaceId,
           userId,
-          role: "member",
+          role,
         },
       });
 
-      return codeRow.workspaceId;
+      return { workspaceId: codeRow.workspaceId, role };
     });
 
-    return { ok: true, workspaceId: result };
+    return { ok: true, workspaceId: result.workspaceId, role: result.role };
   } catch (err) {
     if (err instanceof JoinError) {
       return { ok: false, failure: err.failure };

@@ -73,7 +73,7 @@ export async function joinWorkspaceAction(
   }
 
   // Switch the session to the freshly-joined workspace.
-  await unstable_update({ workspaceId: result.workspaceId, role: "member" });
+  await unstable_update({ workspaceId: result.workspaceId, role: result.role });
   revalidatePath("/", "layout");
   return { ok: true, data: { workspaceId: result.workspaceId } };
 }

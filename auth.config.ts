@@ -2,6 +2,9 @@ import type { NextAuthConfig } from "next-auth";
 
 // Edge-safe Auth.js config. No database or bcrypt imports here — those live in
 // `auth.ts`, which is only loaded in the Node runtime.
+//
+// `Session` and `JWT` are augmented in `next-auth.d.ts` to carry
+// `userId / workspaceId / role`, so the callbacks below don't need casts.
 export const authConfig = {
   session: { strategy: "jwt" },
   pages: {
@@ -24,36 +27,21 @@ export const authConfig = {
     },
     async jwt({ token, user, trigger, session }) {
       if (user) {
-        const u = user as {
-          id?: string;
-          workspaceId?: string;
-          role?: "admin" | "member";
-        };
-        if (u.id) token.userId = u.id;
-        if (u.workspaceId) token.workspaceId = u.workspaceId;
-        if (u.role) token.role = u.role;
+        // `user` comes from the Credentials provider's `authorize` return.
+        if (user.id) token.userId = user.id;
+        if (user.workspaceId) token.workspaceId = user.workspaceId;
+        if (user.role) token.role = user.role;
       }
       if (trigger === "update" && session) {
-        const s = session as {
-          workspaceId?: string;
-          role?: "admin" | "member";
-        };
-        if (s.workspaceId) token.workspaceId = s.workspaceId;
-        if (s.role) token.role = s.role;
+        if (session.workspaceId) token.workspaceId = session.workspaceId;
+        if (session.role) token.role = session.role;
       }
       return token;
     },
     async session({ session, token }) {
-      if (token.userId) {
-        (session as { userId?: string }).userId = token.userId as string;
-      }
-      if (token.workspaceId) {
-        (session as { workspaceId?: string }).workspaceId =
-          token.workspaceId as string;
-      }
-      if (token.role) {
-        (session as { role?: string }).role = token.role as string;
-      }
+      if (token.userId) session.userId = token.userId;
+      if (token.workspaceId) session.workspaceId = token.workspaceId;
+      if (token.role) session.role = token.role;
       return session;
     },
   },

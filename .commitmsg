@@ -1,51 +1,42 @@
-Slice 3: workspace settings, plans, and switching
+Slice 3.1: review fixes (session freshness, admin reachability, polish)
 
-Adds the management surface around plans/targets: workspace settings
-(members, join codes, danger zone), All Plans with creation + archiving,
-the carry-over flow, Profile, and the ability to belong to multiple
-workspaces and switch between them.
+Self-review of Slice 3 caught a security hole and a UX dead-end, plus a
+few smaller bugs and cleanups.
 
-Data layer:
-- lib/db/queries/{workspaces,members,join-codes,profile}.ts
-- plans.ts grows getAllPlansWithCounts, createPlanWithCarryOver,
-  countUnfinishedTargets, getPlanById, isPlanReadOnly
-- targets.ts adds PlanReadOnlyError + plan-writable guard inside every
-  mutation (server enforces read-only on past/archived plans)
-- joinWorkspaceByCode helper shares the atomic uses-claim with signup
+Critical
+- getCurrentSession() now verifies the live workspace_members row on
+  every call (in lib/auth/session.ts). JWT cookies are stateless, so a
+  removed user would still have a session pinned to the departed
+  workspace — every workspaceId-scoped query would return data they
+  shouldn't see. Now: if the membership is gone we transparently switch
+  the session to another workspace they're a member of, or redirect to
+  /signin. Live role beats stale JWT role too.
+- First member of a workspace with zero existing members becomes admin
+  on signup (app/_actions/auth.ts) and on joinWorkspaceByCode
+  (lib/db/queries/workspaces.ts). Previously the seed created
+  workspaces without admins and signups always assigned 'member', so
+  Settings → Generate Code, Rename, Delete, Make admin were all
+  unreachable forever.
+- Seed gains ensureFirstMemberIsAdmin() — idempotent backfill that
+  promotes the earliest-joined member of any admin-less workspace.
+  Applied to live DB.
 
-Server actions:
-- workspaces.ts (join, switch, rename, delete, leave) using NextAuth v5
-  unstable_update to mutate the session's workspaceId in place
-- members.ts (role change, remove) with last-admin protection
-- join-codes.ts (generate, revoke) with expires-in / max-uses presets
-- profile.ts (name, email-with-password-check, password)
-- plans.ts createPlanAction routes through createPlanWithCarryOver
+Bugs
+- profile-screen dead conditional `field: ... ? 'value' : 'value'`
+  collapsed to plain 'value'.
+- Target mutations and plan archive now revalidate /plans and
+  /plans/[id] in addition to / and /targets/[id].
+- deleteWorkspace tolerates P2025 (already-deleted race).
 
-UI:
-- /plans with Current / Upcoming / Past sections + New Plan sheet
-  (auto-suggested name + dates, optional carry-over checkbox)
-- /plans/[id] reuses CurrentPlanScreen via headerVariant + readOnly;
-  past plans hide + button, kebab archive triggers archivePlanAction
-- /settings with workspace name (admin), members (admin kebab / member
-  leave), join codes (active + show-inactive toggle), generate-code
-  sheet, danger zone (delete-workspace requires typing the name)
-- /profile with name/email/password sheets, workspace list with switch
-  on click, Join another workspace sheet, sign out
-- WorkspacePill is non-interactive when user is in one workspace,
-  becomes a real switcher when in 2+; chevron only shown when actually
-  interactive (fixes Slice 2 confusion)
-- Hamburger in home top bar opens a nav sheet (Plans / Settings /
-  Profile)
-- TargetDetail accepts readOnly: disables title edit, status / owner /
-  due-date pickers, notes textarea, kebab delete; shows a small banner
+Cleanup
+- Removed unused createPlan and getAllPlans (replaced by
+  createPlanWithCarryOver and getAllPlansWithCounts in Slice 3).
+- Dropped obsolete casts in auth.config.ts and session.ts now that
+  next-auth.d.ts augments Session and JWT.
 
-Other:
-- next-auth.d.ts augments Session / JWT with workspaceId + role so
-  unstable_update is properly typed
-- PROJECT.md gains a "Lessons learned" section: INT4 sentinel pitfall,
-  Zod input/output typing, lucide 1.x is correct, PowerShell commit -F
-- TanStack queryClient.clear() is called on every workspace switch (in
-  WorkspaceSwitcher, JoinWorkspaceSheet, DeleteWorkspaceSheet, leave
-  flow) so we never render the previous tenant's data after the swap
+Polish
+- describe() in activity-log.tsx renders carry-over rows specially
+  ("carried this target forward from a previous plan" / "carried this
+  target over to a new plan") and recognises seeded targets.
 
 Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>

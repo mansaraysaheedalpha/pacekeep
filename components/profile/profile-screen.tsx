@@ -153,8 +153,9 @@ export function ProfileScreen({
           }
           return {
             ok: false,
-            field: res.fieldErrors.name ? "value" : "value",
-            message: res.fieldErrors.name ?? res.fieldErrors.form ?? "Could not save.",
+            field: "value",
+            message:
+              res.fieldErrors.name ?? res.fieldErrors.form ?? "Could not save.",
           };
         }}
       />
