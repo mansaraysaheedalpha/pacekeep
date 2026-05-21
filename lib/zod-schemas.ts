@@ -11,7 +11,7 @@ export const signInSchema = z.object({
 export type SignInInput = z.infer<typeof signInSchema>;
 
 // Join code shape: prefix-XXXX-XXXX, all uppercase Crockford-ish alphabet.
-const JOIN_CODE_REGEX = /^[A-Z]{2,8}-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/;
+export const JOIN_CODE_REGEX = /^[A-Z]{2,8}-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/;
 
 export const signUpSchema = z.object({
   name: z
@@ -57,6 +57,7 @@ export const createPlanSchema = z
     name: z.string().trim().min(1, "Name is required.").max(120, "Name is too long."),
     startsOn: dateOnly,
     endsOn: dateOnly,
+    carryOverFromPlanId: z.string().optional(),
   })
   .refine((v) => v.endsOn.getTime() >= v.startsOn.getTime(), {
     message: "End date must be on or after start date.",
@@ -128,3 +129,95 @@ export const deleteTargetSchema = z.object({
   id: z.string().min(1),
 });
 export type DeleteTargetInput = z.input<typeof deleteTargetSchema>;
+
+// ─── Slice 3 schemas ──────────────────────────────────────────────────────
+
+export const joinWorkspaceSchema = z.object({
+  code: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(JOIN_CODE_REGEX, "Join code looks like TEAM-XXXX-XXXX."),
+});
+export type JoinWorkspaceInput = z.input<typeof joinWorkspaceSchema>;
+
+export const switchWorkspaceSchema = z.object({
+  workspaceId: z.string().min(1),
+});
+export type SwitchWorkspaceInput = z.input<typeof switchWorkspaceSchema>;
+
+export const updateWorkspaceNameSchema = z.object({
+  name: z.string().trim().min(1, "Name is required.").max(80, "Name is too long."),
+});
+export type UpdateWorkspaceNameInput = z.input<typeof updateWorkspaceNameSchema>;
+
+export const deleteWorkspaceSchema = z.object({
+  // Server still verifies against the workspace name — this is purely a UX
+  // belt-and-braces "type the name to confirm" check.
+  confirmName: z.string().min(1, "Type the workspace name to confirm."),
+});
+export type DeleteWorkspaceInput = z.input<typeof deleteWorkspaceSchema>;
+
+export const WORKSPACE_ROLES = ["admin", "member"] as const;
+export type WorkspaceRoleValue = (typeof WORKSPACE_ROLES)[number];
+
+export const updateMemberRoleSchema = z.object({
+  userId: z.string().min(1),
+  role: z.enum(WORKSPACE_ROLES),
+});
+export type UpdateMemberRoleInput = z.input<typeof updateMemberRoleSchema>;
+
+export const removeMemberSchema = z.object({
+  userId: z.string().min(1),
+});
+export type RemoveMemberInput = z.input<typeof removeMemberSchema>;
+
+export const JOIN_CODE_EXPIRY_OPTIONS = ["never", "1h", "24h", "7d"] as const;
+export type JoinCodeExpiryOption = (typeof JOIN_CODE_EXPIRY_OPTIONS)[number];
+
+export const JOIN_CODE_MAX_USES_OPTIONS = [
+  "unlimited",
+  "1",
+  "2",
+  "5",
+  "10",
+] as const;
+export type JoinCodeMaxUsesOption = (typeof JOIN_CODE_MAX_USES_OPTIONS)[number];
+
+export const generateJoinCodeSchema = z.object({
+  expiresIn: z.enum(JOIN_CODE_EXPIRY_OPTIONS).default("24h"),
+  maxUses: z.enum(JOIN_CODE_MAX_USES_OPTIONS).default("unlimited"),
+});
+export type GenerateJoinCodeInput = z.input<typeof generateJoinCodeSchema>;
+
+export const revokeJoinCodeSchema = z.object({
+  id: z.string().min(1),
+});
+export type RevokeJoinCodeInput = z.input<typeof revokeJoinCodeSchema>;
+
+// Profile
+
+export const updateNameSchema = z.object({
+  name: z.string().trim().min(1, "Name is required.").max(80, "Name is too long."),
+});
+export type UpdateNameInput = z.input<typeof updateNameSchema>;
+
+export const updateEmailSchema = z.object({
+  email: z.string().trim().toLowerCase().email("Enter a valid email."),
+  currentPassword: z.string().min(1, "Enter your current password."),
+});
+export type UpdateEmailInput = z.input<typeof updateEmailSchema>;
+
+export const updatePasswordSchema = z
+  .object({
+    currentPassword: z.string().min(1, "Enter your current password."),
+    newPassword: z
+      .string()
+      .min(8, "New password must be at least 8 characters.")
+      .max(200, "Password is too long."),
+  })
+  .refine((v) => v.newPassword !== v.currentPassword, {
+    message: "New password must be different from current.",
+    path: ["newPassword"],
+  });
+export type UpdatePasswordInput = z.input<typeof updatePasswordSchema>;

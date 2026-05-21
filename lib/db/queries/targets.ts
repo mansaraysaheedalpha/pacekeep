@@ -2,10 +2,29 @@ import "server-only";
 
 import { Prisma, TargetStatus } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
+import { todayUtc } from "@/lib/date";
 
 // Every mutation in this file writes a TargetActivity row in the same
 // transaction. If anything bypasses these helpers (which it shouldn't), the
 // activity log stops being consistent — that's the contract.
+//
+// Past / archived plans are read-only. Each mutation guard-fetches the parent
+// plan; if it's archived or its endsOn has passed, we throw PlanReadOnlyError,
+// which the action layer translates to a clean field error.
+
+export class PlanReadOnlyError extends Error {
+  constructor() {
+    super("plan is read-only");
+    this.name = "PlanReadOnlyError";
+  }
+}
+
+function assertPlanWritable(plan: { archivedAt: Date | null; endsOn: Date }, now: Date = new Date()) {
+  if (plan.archivedAt) throw new PlanReadOnlyError();
+  if (plan.endsOn.getTime() < todayUtc(now).getTime()) {
+    throw new PlanReadOnlyError();
+  }
+}
 
 const targetSelect = {
   id: true,
@@ -73,9 +92,10 @@ export async function createTarget(params: {
     // Verify the plan belongs to this workspace before writing the target.
     const plan = await tx.plan.findFirst({
       where: { id: planId, workspaceId },
-      select: { id: true },
+      select: { id: true, archivedAt: true, endsOn: true },
     });
     if (!plan) return null;
+    assertPlanWritable(plan);
 
     const target = await tx.target.create({
       data: {
@@ -124,6 +144,11 @@ export async function updateTarget(params: {
       select: targetSelect,
     });
     if (!current) return null;
+    const plan = await tx.plan.findFirst({
+      where: { id: current.planId, workspaceId },
+      select: { archivedAt: true, endsOn: true },
+    });
+    if (plan) assertPlanWritable(plan);
 
     const data: Prisma.TargetUpdateInput = {};
     const changed: Record<string, { from: Prisma.InputJsonValue | null; to: Prisma.InputJsonValue | null }> = {};
@@ -191,6 +216,11 @@ export async function updateTargetStatus(params: {
       select: targetSelect,
     });
     if (!current) return null;
+    const plan = await tx.plan.findFirst({
+      where: { id: current.planId, workspaceId },
+      select: { archivedAt: true, endsOn: true },
+    });
+    if (plan) assertPlanWritable(plan);
     if (current.status === status) return current;
 
     const completedAt =
@@ -232,6 +262,11 @@ export async function assignTarget(params: {
       select: targetSelect,
     });
     if (!current) return null;
+    const plan = await tx.plan.findFirst({
+      where: { id: current.planId, workspaceId },
+      select: { archivedAt: true, endsOn: true },
+    });
+    if (plan) assertPlanWritable(plan);
     if (current.ownerUserId === ownerUserId) return current;
 
     // If assigning to someone, ensure they're a member of the same workspace.
@@ -267,6 +302,18 @@ export async function deleteTarget(params: {
   id: string;
 }): Promise<boolean> {
   const { workspaceId, id } = params;
+  // Look up the parent plan before deleting so read-only enforcement
+  // applies to deletes too.
+  const target = await prisma.target.findFirst({
+    where: { id, workspaceId },
+    select: { id: true, planId: true },
+  });
+  if (!target) return false;
+  const plan = await prisma.plan.findFirst({
+    where: { id: target.planId, workspaceId },
+    select: { archivedAt: true, endsOn: true },
+  });
+  if (plan) assertPlanWritable(plan);
   // Cascade in the schema removes TargetActivity rows automatically. No
   // farewell activity row — the target no longer exists to attach it to.
   const result = await prisma.target.deleteMany({

@@ -1,0 +1,51 @@
+Slice 3: workspace settings, plans, and switching
+
+Adds the management surface around plans/targets: workspace settings
+(members, join codes, danger zone), All Plans with creation + archiving,
+the carry-over flow, Profile, and the ability to belong to multiple
+workspaces and switch between them.
+
+Data layer:
+- lib/db/queries/{workspaces,members,join-codes,profile}.ts
+- plans.ts grows getAllPlansWithCounts, createPlanWithCarryOver,
+  countUnfinishedTargets, getPlanById, isPlanReadOnly
+- targets.ts adds PlanReadOnlyError + plan-writable guard inside every
+  mutation (server enforces read-only on past/archived plans)
+- joinWorkspaceByCode helper shares the atomic uses-claim with signup
+
+Server actions:
+- workspaces.ts (join, switch, rename, delete, leave) using NextAuth v5
+  unstable_update to mutate the session's workspaceId in place
+- members.ts (role change, remove) with last-admin protection
+- join-codes.ts (generate, revoke) with expires-in / max-uses presets
+- profile.ts (name, email-with-password-check, password)
+- plans.ts createPlanAction routes through createPlanWithCarryOver
+
+UI:
+- /plans with Current / Upcoming / Past sections + New Plan sheet
+  (auto-suggested name + dates, optional carry-over checkbox)
+- /plans/[id] reuses CurrentPlanScreen via headerVariant + readOnly;
+  past plans hide + button, kebab archive triggers archivePlanAction
+- /settings with workspace name (admin), members (admin kebab / member
+  leave), join codes (active + show-inactive toggle), generate-code
+  sheet, danger zone (delete-workspace requires typing the name)
+- /profile with name/email/password sheets, workspace list with switch
+  on click, Join another workspace sheet, sign out
+- WorkspacePill is non-interactive when user is in one workspace,
+  becomes a real switcher when in 2+; chevron only shown when actually
+  interactive (fixes Slice 2 confusion)
+- Hamburger in home top bar opens a nav sheet (Plans / Settings /
+  Profile)
+- TargetDetail accepts readOnly: disables title edit, status / owner /
+  due-date pickers, notes textarea, kebab delete; shows a small banner
+
+Other:
+- next-auth.d.ts augments Session / JWT with workspaceId + role so
+  unstable_update is properly typed
+- PROJECT.md gains a "Lessons learned" section: INT4 sentinel pitfall,
+  Zod input/output typing, lucide 1.x is correct, PowerShell commit -F
+- TanStack queryClient.clear() is called on every workspace switch (in
+  WorkspaceSwitcher, JoinWorkspaceSheet, DeleteWorkspaceSheet, leave
+  flow) so we never render the previous tenant's data after the swap
+
+Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>

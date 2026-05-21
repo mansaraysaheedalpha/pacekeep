@@ -2,6 +2,7 @@ import { notFound, redirect } from "next/navigation";
 
 import { getOptionalSession } from "@/lib/auth/session";
 import { prisma } from "@/lib/db/prisma";
+import { getPlanById, isPlanReadOnly } from "@/lib/db/queries/plans";
 import {
   getTargetActivity,
   getTargetById,
@@ -26,16 +27,18 @@ export default async function TargetDetailPage({
   const target = await getTargetById(session.workspaceId, id);
   if (!target) notFound();
 
-  const [workspace, activity, members] = await Promise.all([
+  const [workspace, activity, members, plan] = await Promise.all([
     prisma.workspace.findUnique({
       where: { id: session.workspaceId },
       select: { name: true },
     }),
     getTargetActivity(session.workspaceId, target.id),
     getWorkspaceMembers(session.workspaceId),
+    getPlanById(session.workspaceId, target.planId),
   ]);
 
   if (!workspace) redirect("/signin");
+  const readOnly = plan ? isPlanReadOnly(plan) : false;
 
   return (
     <TargetDetailScreen
@@ -57,6 +60,7 @@ export default async function TargetDetailPage({
         name: m.user.name,
         email: m.user.email,
       }))}
+      readOnly={readOnly}
     />
   );
 }

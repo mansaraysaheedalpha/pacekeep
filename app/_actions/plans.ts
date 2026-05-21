@@ -6,7 +6,7 @@ import { ZodError } from "zod";
 import { getCurrentSession } from "@/lib/auth/session";
 import {
   archivePlan,
-  createPlan,
+  createPlanWithCarryOver,
   updatePlan,
 } from "@/lib/db/queries/plans";
 import {
@@ -34,14 +34,26 @@ function fromZod<K extends string>(error: ZodError): ActionFieldErrors<K> {
 
 export async function createPlanAction(
   raw: CreatePlanInput,
-): Promise<ActionResult<{ id: string }, keyof CreatePlanInput>> {
+): Promise<
+  ActionResult<
+    { id: string; name: string; carriedOverCount: number },
+    keyof CreatePlanInput
+  >
+> {
   const session = await getCurrentSession();
   const parsed = createPlanSchema.safeParse(raw);
   if (!parsed.success) return { ok: false, fieldErrors: fromZod(parsed.error) };
 
-  const plan = await createPlan(session.workspaceId, parsed.data);
-  revalidatePath("/");
-  return { ok: true, data: { id: plan.id } };
+  const created = await createPlanWithCarryOver({
+    workspaceId: session.workspaceId,
+    userId: session.userId,
+    name: parsed.data.name,
+    startsOn: parsed.data.startsOn,
+    endsOn: parsed.data.endsOn,
+    carryOverFromPlanId: parsed.data.carryOverFromPlanId,
+  });
+  revalidatePath("/", "layout");
+  return { ok: true, data: created };
 }
 
 export async function updatePlanAction(

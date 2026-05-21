@@ -44,6 +44,17 @@ export function NoTargetsForFilterState({
   );
 }
 
+export function ReadOnlyEmptyState() {
+  return (
+    <div className="flex flex-1 flex-col items-center justify-center px-6 py-12 text-center">
+      <p className="text-base font-medium text-gray-700">No targets in this plan</p>
+      <p className="mt-1 max-w-xs text-sm text-gray-500">
+        This plan ended without any targets. It&apos;s now read-only.
+      </p>
+    </div>
+  );
+}
+
 export function NoCurrentPlanState() {
   return (
     <div className="flex flex-1 flex-col items-center justify-center px-6 py-12 text-center">

@@ -24,13 +24,20 @@ export const authConfig = {
     },
     async jwt({ token, user, trigger, session }) {
       if (user) {
-        const u = user as { id?: string; workspaceId?: string; role?: string };
+        const u = user as {
+          id?: string;
+          workspaceId?: string;
+          role?: "admin" | "member";
+        };
         if (u.id) token.userId = u.id;
         if (u.workspaceId) token.workspaceId = u.workspaceId;
         if (u.role) token.role = u.role;
       }
       if (trigger === "update" && session) {
-        const s = session as { workspaceId?: string; role?: string };
+        const s = session as {
+          workspaceId?: string;
+          role?: "admin" | "member";
+        };
         if (s.workspaceId) token.workspaceId = s.workspaceId;
         if (s.role) token.role = s.role;
       }

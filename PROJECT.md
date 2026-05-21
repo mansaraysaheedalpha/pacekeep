@@ -40,6 +40,15 @@ Two initial workspaces seeded at first deploy: **AgriConnect** (an agricultural 
 
 ---
 
+## Lessons learned (do not relearn these)
+
+- **Postgres `INTEGER` is 32-bit (max ~2.1 billion).** Never use `Number.MAX_SAFE_INTEGER` as a sentinel value bound to an integer column — the driver will reject it (`Unable to fit integer value '9007199254740991' into an INT4`). Handle nulls explicitly in the query (omit the predicate when the value is null) instead of using sentinels.
+- **Zod input vs output types with `.transform()`.** A schema with `.transform()` has different input and output types. Action parameter types use `z.input<typeof schema>`; the result of `.parse()` inside the action is `z.output<typeof schema>` (a.k.a. `parsed.data`). For form-validation schemas used with react-hook-form's `zodResolver`, omit the `.transform()` and convert at the action boundary instead — RHF's resolver requires input and output to match.
+- **lucide-react version line.** lucide-react jumped from `0.x` to `1.x` in late 2025. The current `latest` is `1.x` and is legitimate (verified maintainer, repo, homepage). Do not downgrade to `0.x` based on stale advice.
+- **Multi-line git commit messages from PowerShell.** Use `git commit -F <file>` instead of `git commit -m "..."` — PowerShell's quoting rules mangle embedded double-quotes in heredocs and split the message on the inner quotes.
+
+---
+
 ## Multi-tenant safety — the most important rule
 
 Every database table except `users` has a `workspace_id` column. Every database query that touches workspace data must filter by the current user's workspace.

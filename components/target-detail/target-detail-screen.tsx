@@ -43,11 +43,13 @@ export function TargetDetailScreen({
   initialTarget,
   initialActivity,
   members,
+  readOnly = false,
 }: {
   workspaceName: string;
   initialTarget: ClientTarget;
   initialActivity: ClientActivityRow[];
   members: ClientMember[];
+  readOnly?: boolean;
 }) {
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -240,15 +242,25 @@ export function TargetDetailScreen({
           <ArrowLeft className="h-5 w-5" />
         </Link>
         <span className="text-sm font-medium text-gray-600">{workspaceName}</span>
-        <button
-          type="button"
-          aria-label="More"
-          onClick={() => setConfirmDeleteOpen(true)}
-          className="grid h-10 w-10 place-items-center rounded-full text-gray-700 hover:bg-gray-100"
-        >
-          <MoreVertical className="h-5 w-5" />
-        </button>
+        {readOnly ? (
+          <div className="w-10" aria-hidden />
+        ) : (
+          <button
+            type="button"
+            aria-label="More"
+            onClick={() => setConfirmDeleteOpen(true)}
+            className="grid h-10 w-10 place-items-center rounded-full text-gray-700 hover:bg-gray-100"
+          >
+            <MoreVertical className="h-5 w-5" />
+          </button>
+        )}
       </header>
+
+      {readOnly ? (
+        <div className="mx-5 mt-4 rounded-md bg-gray-100 px-3 py-2 text-xs font-medium text-gray-600">
+          This plan has ended. Target is read-only.
+        </div>
+      ) : null}
 
       <section className="px-5 pt-5">
         {editingTitle ? (
@@ -279,6 +291,10 @@ export function TargetDetailScreen({
               {savingTitle ? "Saving…" : "Press Enter to save · Esc to cancel"}
             </p>
           </div>
+        ) : readOnly ? (
+          <h1 className="text-2xl font-semibold leading-snug text-gray-900">
+            {target.title}
+          </h1>
         ) : (
           <button
             type="button"
@@ -291,20 +307,24 @@ export function TargetDetailScreen({
       </section>
 
       <section className="mt-4 px-5">
-        <button
-          type="button"
-          onClick={() => setStatusOpen(true)}
-          className="inline-flex items-center gap-2"
-        >
+        {readOnly ? (
           <StatusPill status={target.status} size="md" />
-          <span className="text-xs text-gray-500">Tap to change</span>
-        </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setStatusOpen(true)}
+            className="inline-flex items-center gap-2"
+          >
+            <StatusPill status={target.status} size="md" />
+            <span className="text-xs text-gray-500">Tap to change</span>
+          </button>
+        )}
       </section>
 
       <section className="mt-5 space-y-3 px-5">
         <Field
           label="Owner"
-          onClick={() => setOwnerOpen(true)}
+          onClick={readOnly ? undefined : () => setOwnerOpen(true)}
           right={
             target.ownerName
               ? firstName(target.ownerName)
@@ -320,12 +340,16 @@ export function TargetDetailScreen({
         />
         <Field
           label="Due date"
-          onClick={() => {
-            setDateDraft(
-              target.dueDate ? isoDateInput(new Date(target.dueDate)) : "",
-            );
-            setDatePickerOpen(true);
-          }}
+          onClick={
+            readOnly
+              ? undefined
+              : () => {
+                  setDateDraft(
+                    target.dueDate ? isoDateInput(new Date(target.dueDate)) : "",
+                  );
+                  setDatePickerOpen(true);
+                }
+          }
           right={
             due ? (
               <span
@@ -353,16 +377,20 @@ export function TargetDetailScreen({
           id="notes"
           value={notesDraft}
           onChange={(e) => setNotesDraft(e.target.value)}
-          placeholder="Anything worth remembering."
+          placeholder={readOnly ? "No notes" : "Anything worth remembering."}
           className="mt-1.5 min-h-[120px]"
+          disabled={readOnly}
+          readOnly={readOnly}
         />
-        <p className="mt-1 text-xs text-gray-500">
-          {notesSaving
-            ? "Saving…"
-            : notesSaved
-              ? "Saved"
-              : "Auto-saves a moment after you stop typing."}
-        </p>
+        {readOnly ? null : (
+          <p className="mt-1 text-xs text-gray-500">
+            {notesSaving
+              ? "Saving…"
+              : notesSaved
+                ? "Saved"
+                : "Auto-saves a moment after you stop typing."}
+          </p>
+        )}
       </section>
 
       <section className="mt-6 px-5">
@@ -454,21 +482,31 @@ function Field({
   leading,
 }: {
   label: string;
-  onClick: () => void;
+  onClick?: () => void;
   right: React.ReactNode;
   leading?: React.ReactNode;
 }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="flex w-full items-center justify-between rounded-lg border border-gray-200 bg-white px-4 py-3 text-left hover:border-gray-300 active:bg-gray-50"
-    >
+  const cls =
+    "flex w-full items-center justify-between rounded-lg border border-gray-200 bg-white px-4 py-3 text-left";
+  const inner = (
+    <>
       <span className="flex items-center gap-3">
         {leading}
         <span className="text-sm font-medium text-gray-700">{label}</span>
       </span>
       <span className="text-sm">{right}</span>
+    </>
+  );
+  if (!onClick) {
+    return <div className={cls}>{inner}</div>;
+  }
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`${cls} hover:border-gray-300 active:bg-gray-50`}
+    >
+      {inner}
     </button>
   );
 }

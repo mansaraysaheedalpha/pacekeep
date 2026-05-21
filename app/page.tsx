@@ -2,11 +2,12 @@ import { redirect } from "next/navigation";
 
 import { getOptionalSession } from "@/lib/auth/session";
 import { prisma } from "@/lib/db/prisma";
-import { getCurrentPlan } from "@/lib/db/queries/plans";
+import { getCurrentPlan, isPlanReadOnly } from "@/lib/db/queries/plans";
 import {
   getTargetsForPlan,
   getWorkspaceMembers,
 } from "@/lib/db/queries/targets";
+import { getMembershipsForUser } from "@/lib/db/queries/workspaces";
 import { CurrentPlanScreen } from "@/components/current-plan/current-plan-screen";
 import { NoCurrentPlanState } from "@/components/current-plan/plan-empty-state";
 import { toClientTarget } from "@/components/current-plan/types";
@@ -15,15 +16,22 @@ export default async function HomePage() {
   const session = await getOptionalSession();
   if (!session) redirect("/signin");
 
-  const [workspace, plan] = await Promise.all([
+  const [workspace, plan, memberships] = await Promise.all([
     prisma.workspace.findUnique({
       where: { id: session.workspaceId },
       select: { id: true, name: true },
     }),
     getCurrentPlan(session.workspaceId),
+    getMembershipsForUser(session.userId),
   ]);
 
   if (!workspace) redirect("/signin");
+
+  const workspaceMemberships = memberships.map((m) => ({
+    workspaceId: m.workspaceId,
+    name: m.workspace.name,
+    role: m.role as "admin" | "member",
+  }));
 
   if (!plan) {
     return (
@@ -41,6 +49,7 @@ export default async function HomePage() {
   return (
     <CurrentPlanScreen
       workspaceName={workspace.name}
+      workspaceMemberships={workspaceMemberships}
       plan={{
         id: plan.id,
         workspaceId: plan.workspaceId,
@@ -55,6 +64,8 @@ export default async function HomePage() {
         email: m.user.email,
       }))}
       currentUserId={session.userId}
+      readOnly={isPlanReadOnly(plan)}
+      headerVariant="home"
     />
   );
 }

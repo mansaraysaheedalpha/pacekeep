@@ -1,0 +1,68 @@
+import type { Metadata } from "next";
+
+import { getCurrentSession } from "@/lib/auth/session";
+import {
+  getWorkspaceById,
+  getWorkspaceCounts,
+} from "@/lib/db/queries/workspaces";
+import { listMembers } from "@/lib/db/queries/members";
+import { listJoinCodes } from "@/lib/db/queries/join-codes";
+import { prefixForSlug } from "@/lib/join-code";
+import { SettingsScreen } from "@/components/settings/settings-screen";
+
+export const metadata: Metadata = { title: "Workspace settings" };
+
+export default async function SettingsPage() {
+  const session = await getCurrentSession();
+
+  const [workspace, members, codes, counts] = await Promise.all([
+    getWorkspaceById(session.workspaceId),
+    listMembers(session.workspaceId),
+    listJoinCodes(session.workspaceId),
+    getWorkspaceCounts(session.workspaceId),
+  ]);
+
+  if (!workspace) {
+    return (
+      <main className="grid min-h-screen place-items-center bg-gray-50 px-6 text-center">
+        <p className="text-sm text-gray-600">Workspace not found.</p>
+      </main>
+    );
+  }
+
+  return (
+    <SettingsScreen
+      workspace={{ id: workspace.id, name: workspace.name }}
+      currentUserId={session.userId}
+      myRole={session.role}
+      members={members.map((m) => ({
+        userId: m.userId,
+        name: m.name,
+        email: m.email,
+        role: m.role as "admin" | "member",
+        joinedAt: m.joinedAt.toISOString(),
+      }))}
+      activeCodes={codes.active.map((c) => ({
+        id: c.id,
+        code: c.code,
+        uses: c.uses,
+        maxUses: c.maxUses,
+        expiresAt: c.expiresAt ? c.expiresAt.toISOString() : null,
+        revokedAt: c.revokedAt ? c.revokedAt.toISOString() : null,
+        createdAt: c.createdAt.toISOString(),
+      }))}
+      inactiveCodes={codes.inactive.map((c) => ({
+        id: c.id,
+        code: c.code,
+        uses: c.uses,
+        maxUses: c.maxUses,
+        expiresAt: c.expiresAt ? c.expiresAt.toISOString() : null,
+        revokedAt: c.revokedAt ? c.revokedAt.toISOString() : null,
+        createdAt: c.createdAt.toISOString(),
+      }))}
+      codePrefix={prefixForSlug(workspace.slug)}
+      counts={{ plans: counts.plans, targets: counts.targets, codes: counts.codes }}
+    />
+  );
+}
+

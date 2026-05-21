@@ -6,7 +6,7 @@ import { authConfig } from "./auth.config";
 import { prisma } from "./lib/db/prisma";
 import { signInSchema } from "./lib/zod-schemas";
 
-export const { handlers, auth, signIn, signOut } = NextAuth({
+export const { handlers, auth, signIn, signOut, unstable_update } = NextAuth({
   ...authConfig,
   providers: [
     Credentials({

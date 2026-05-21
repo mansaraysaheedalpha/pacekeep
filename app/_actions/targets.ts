@@ -8,6 +8,7 @@ import {
   assignTarget,
   createTarget,
   deleteTarget,
+  PlanReadOnlyError,
   updateTarget,
   updateTargetStatus,
   type TargetWithRelations,
@@ -46,6 +47,24 @@ function revalidateTarget(id: string) {
   revalidatePath(`/targets/${id}`);
 }
 
+const READ_ONLY_ERR = "This plan is read-only.";
+
+// Wraps a mutation call to translate PlanReadOnlyError into a clean field
+// error rather than crashing the action.
+async function withReadOnlyGuard<T>(fn: () => Promise<T>): Promise<
+  | { ok: true; value: T }
+  | { ok: false; readOnly: true }
+> {
+  try {
+    return { ok: true, value: await fn() };
+  } catch (err) {
+    if (err instanceof PlanReadOnlyError) {
+      return { ok: false, readOnly: true };
+    }
+    throw err;
+  }
+}
+
 export async function createTargetAction(
   raw: CreateTargetInput,
 ): Promise<ActionResult<TargetWithRelations, keyof CreateTargetInput>> {
@@ -53,15 +72,19 @@ export async function createTargetAction(
   const parsed = createTargetSchema.safeParse(raw);
   if (!parsed.success) return { ok: false, fieldErrors: fromZod(parsed.error) };
 
-  const target = await createTarget({
-    workspaceId: session.workspaceId,
-    userId: session.userId,
-    planId: parsed.data.planId,
-    title: parsed.data.title,
-    notes: parsed.data.notes ?? null,
-    ownerUserId: parsed.data.ownerUserId ?? null,
-    dueDate: parsed.data.dueDate ?? null,
-  });
+  const result = await withReadOnlyGuard(() =>
+    createTarget({
+      workspaceId: session.workspaceId,
+      userId: session.userId,
+      planId: parsed.data.planId,
+      title: parsed.data.title,
+      notes: parsed.data.notes ?? null,
+      ownerUserId: parsed.data.ownerUserId ?? null,
+      dueDate: parsed.data.dueDate ?? null,
+    }),
+  );
+  if (!result.ok) return { ok: false, fieldErrors: { form: READ_ONLY_ERR } };
+  const target = result.value;
   if (!target) {
     return { ok: false, fieldErrors: { form: "Plan not found in this workspace." } };
   }
@@ -77,14 +100,18 @@ export async function updateTargetAction(
   const parsed = updateTargetSchema.safeParse(raw);
   if (!parsed.success) return { ok: false, fieldErrors: fromZod(parsed.error) };
 
-  const target = await updateTarget({
-    workspaceId: session.workspaceId,
-    userId: session.userId,
-    id: parsed.data.id,
-    title: parsed.data.title,
-    notes: parsed.data.notes ?? undefined,
-    dueDate: parsed.data.dueDate ?? undefined,
-  });
+  const result = await withReadOnlyGuard(() =>
+    updateTarget({
+      workspaceId: session.workspaceId,
+      userId: session.userId,
+      id: parsed.data.id,
+      title: parsed.data.title,
+      notes: parsed.data.notes ?? undefined,
+      dueDate: parsed.data.dueDate ?? undefined,
+    }),
+  );
+  if (!result.ok) return { ok: false, fieldErrors: { form: READ_ONLY_ERR } };
+  const target = result.value;
   if (!target) return { ok: false, fieldErrors: { form: "Target not found." } };
 
   revalidateTarget(target.id);
@@ -98,12 +125,16 @@ export async function updateTargetStatusAction(
   const parsed = updateTargetStatusSchema.safeParse(raw);
   if (!parsed.success) return { ok: false, fieldErrors: fromZod(parsed.error) };
 
-  const target = await updateTargetStatus({
-    workspaceId: session.workspaceId,
-    userId: session.userId,
-    id: parsed.data.id,
-    status: parsed.data.status,
-  });
+  const result = await withReadOnlyGuard(() =>
+    updateTargetStatus({
+      workspaceId: session.workspaceId,
+      userId: session.userId,
+      id: parsed.data.id,
+      status: parsed.data.status,
+    }),
+  );
+  if (!result.ok) return { ok: false, fieldErrors: { form: READ_ONLY_ERR } };
+  const target = result.value;
   if (!target) return { ok: false, fieldErrors: { form: "Target not found." } };
 
   revalidateTarget(target.id);
@@ -117,12 +148,16 @@ export async function assignTargetAction(
   const parsed = assignTargetSchema.safeParse(raw);
   if (!parsed.success) return { ok: false, fieldErrors: fromZod(parsed.error) };
 
-  const target = await assignTarget({
-    workspaceId: session.workspaceId,
-    userId: session.userId,
-    id: parsed.data.id,
-    ownerUserId: parsed.data.ownerUserId,
-  });
+  const result = await withReadOnlyGuard(() =>
+    assignTarget({
+      workspaceId: session.workspaceId,
+      userId: session.userId,
+      id: parsed.data.id,
+      ownerUserId: parsed.data.ownerUserId,
+    }),
+  );
+  if (!result.ok) return { ok: false, fieldErrors: { form: READ_ONLY_ERR } };
+  const target = result.value;
   if (!target) {
     return {
       ok: false,
@@ -141,11 +176,14 @@ export async function deleteTargetAction(
   const parsed = deleteTargetSchema.safeParse(raw);
   if (!parsed.success) return { ok: false, fieldErrors: fromZod(parsed.error) };
 
-  const ok = await deleteTarget({
-    workspaceId: session.workspaceId,
-    id: parsed.data.id,
-  });
-  if (!ok) return { ok: false, fieldErrors: { form: "Target not found." } };
+  const result = await withReadOnlyGuard(() =>
+    deleteTarget({
+      workspaceId: session.workspaceId,
+      id: parsed.data.id,
+    }),
+  );
+  if (!result.ok) return { ok: false, fieldErrors: { form: READ_ONLY_ERR } };
+  if (!result.value) return { ok: false, fieldErrors: { form: "Target not found." } };
 
   revalidatePath("/");
   return { ok: true, data: { id: parsed.data.id } };

@@ -1,0 +1,195 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { ZodError } from "zod";
+
+import { signOut, unstable_update } from "@/auth";
+import { getCurrentSession } from "@/lib/auth/session";
+import { prisma } from "@/lib/db/prisma";
+import {
+  deleteWorkspace,
+  getMembershipRole,
+  getMembershipsForUser,
+  joinWorkspaceByCode,
+  updateWorkspaceName,
+} from "@/lib/db/queries/workspaces";
+import { leaveWorkspace } from "@/lib/db/queries/members";
+import {
+  deleteWorkspaceSchema,
+  joinWorkspaceSchema,
+  switchWorkspaceSchema,
+  updateWorkspaceNameSchema,
+  type DeleteWorkspaceInput,
+  type JoinWorkspaceInput,
+  type SwitchWorkspaceInput,
+  type UpdateWorkspaceNameInput,
+} from "@/lib/zod-schemas";
+
+type FieldErrors<K extends string> = Partial<Record<K | "form", string>>;
+export type ActionResult<T, K extends string = string> =
+  | { ok: true; data: T }
+  | { ok: false; fieldErrors: FieldErrors<K> };
+
+function fromZod<K extends string>(error: ZodError): FieldErrors<K> {
+  const out: FieldErrors<K> = {};
+  for (const issue of error.issues) {
+    const key = issue.path[0];
+    if (typeof key === "string" && !(key in out)) {
+      (out as Record<string, string>)[key] = issue.message;
+    }
+  }
+  return out;
+}
+
+// ─── Join another workspace ───────────────────────────────────────────────
+
+export async function joinWorkspaceAction(
+  raw: JoinWorkspaceInput,
+): Promise<ActionResult<{ workspaceId: string }, "code">> {
+  const session = await getCurrentSession();
+  const parsed = joinWorkspaceSchema.safeParse(raw);
+  if (!parsed.success) return { ok: false, fieldErrors: fromZod(parsed.error) };
+
+  const result = await joinWorkspaceByCode({
+    userId: session.userId,
+    code: parsed.data.code,
+  });
+
+  if (!result.ok) {
+    const f = result.failure;
+    if (f.kind === "code") {
+      const map: Record<typeof f.reason, string> = {
+        not_found: "Join code not found.",
+        expired: "Join code has expired.",
+        revoked: "Join code has been revoked.",
+        exhausted: "Join code has been used too many times.",
+      };
+      return { ok: false, fieldErrors: { code: map[f.reason] } };
+    }
+    return {
+      ok: false,
+      fieldErrors: { code: "You're already a member of that workspace." },
+    };
+  }
+
+  // Switch the session to the freshly-joined workspace.
+  await unstable_update({ workspaceId: result.workspaceId, role: "member" });
+  revalidatePath("/", "layout");
+  return { ok: true, data: { workspaceId: result.workspaceId } };
+}
+
+// ─── Switch workspace ─────────────────────────────────────────────────────
+
+export async function switchWorkspaceAction(
+  raw: SwitchWorkspaceInput,
+): Promise<ActionResult<{ workspaceId: string; role: "admin" | "member" }>> {
+  const session = await getCurrentSession();
+  const parsed = switchWorkspaceSchema.safeParse(raw);
+  if (!parsed.success) return { ok: false, fieldErrors: fromZod(parsed.error) };
+
+  // Verify the user is actually a member of the target workspace.
+  const role = await getMembershipRole(parsed.data.workspaceId, session.userId);
+  if (!role) {
+    return {
+      ok: false,
+      fieldErrors: { form: "You are not a member of that workspace." },
+    };
+  }
+
+  await unstable_update({ workspaceId: parsed.data.workspaceId, role });
+  revalidatePath("/", "layout");
+  return { ok: true, data: { workspaceId: parsed.data.workspaceId, role } };
+}
+
+// ─── Workspace name ───────────────────────────────────────────────────────
+
+export async function updateWorkspaceNameAction(
+  raw: UpdateWorkspaceNameInput,
+): Promise<ActionResult<{ id: string; name: string }, "name">> {
+  const session = await getCurrentSession();
+  if (session.role !== "admin") {
+    return { ok: false, fieldErrors: { form: "Only admins can rename the workspace." } };
+  }
+  const parsed = updateWorkspaceNameSchema.safeParse(raw);
+  if (!parsed.success) return { ok: false, fieldErrors: fromZod(parsed.error) };
+
+  const updated = await updateWorkspaceName(session.workspaceId, parsed.data.name);
+  if (!updated) return { ok: false, fieldErrors: { form: "Workspace not found." } };
+  revalidatePath("/", "layout");
+  return { ok: true, data: { id: updated.id, name: updated.name } };
+}
+
+// ─── Delete workspace ─────────────────────────────────────────────────────
+
+export async function deleteWorkspaceAction(
+  raw: DeleteWorkspaceInput,
+): Promise<ActionResult<{ nextWorkspaceId: string | null }, "confirmName">> {
+  const session = await getCurrentSession();
+  if (session.role !== "admin") {
+    return { ok: false, fieldErrors: { form: "Only admins can delete the workspace." } };
+  }
+  const parsed = deleteWorkspaceSchema.safeParse(raw);
+  if (!parsed.success) return { ok: false, fieldErrors: fromZod(parsed.error) };
+
+  const ws = await prisma.workspace.findUnique({
+    where: { id: session.workspaceId },
+    select: { name: true },
+  });
+  if (!ws) return { ok: false, fieldErrors: { form: "Workspace not found." } };
+  if (parsed.data.confirmName.trim() !== ws.name) {
+    return {
+      ok: false,
+      fieldErrors: { confirmName: "Name doesn't match. Type it exactly." },
+    };
+  }
+
+  await deleteWorkspace(session.workspaceId);
+
+  // Move the user to another workspace they belong to, if any. Otherwise sign out.
+  const remaining = await getMembershipsForUser(session.userId);
+  if (remaining.length > 0) {
+    const next = remaining[0]!;
+    await unstable_update({ workspaceId: next.workspaceId, role: next.role });
+    revalidatePath("/", "layout");
+    return { ok: true, data: { nextWorkspaceId: next.workspaceId } };
+  }
+
+  // No workspaces left — sign the user out.
+  await signOut({ redirect: false });
+  return { ok: true, data: { nextWorkspaceId: null } };
+}
+
+// ─── Leave workspace ──────────────────────────────────────────────────────
+
+export async function leaveWorkspaceAction(): Promise<
+  ActionResult<{ nextWorkspaceId: string | null }>
+> {
+  const session = await getCurrentSession();
+
+  const result = await leaveWorkspace({
+    workspaceId: session.workspaceId,
+    userId: session.userId,
+  });
+  if (!result.ok) {
+    if (result.reason === "last_admin") {
+      return {
+        ok: false,
+        fieldErrors: {
+          form: "You're the last admin. Promote someone else or delete the workspace first.",
+        },
+      };
+    }
+    return { ok: false, fieldErrors: { form: "Could not leave workspace." } };
+  }
+
+  const remaining = await getMembershipsForUser(session.userId);
+  if (remaining.length > 0) {
+    const next = remaining[0]!;
+    await unstable_update({ workspaceId: next.workspaceId, role: next.role });
+    revalidatePath("/", "layout");
+    return { ok: true, data: { nextWorkspaceId: next.workspaceId } };
+  }
+
+  await signOut({ redirect: false });
+  return { ok: true, data: { nextWorkspaceId: null } };
+}
