@@ -1,0 +1,231 @@
+"use client";
+
+import {
+  deleteMutation,
+  enqueueMutation,
+  getMutation,
+  listMutations,
+  markStatus,
+  newClientOpId,
+  subscribeQueueChanges,
+} from "./queue";
+import { executeMutation, type ServerActionResult } from "./dispatcher";
+import type {
+  EnqueueInput,
+  MutationStatus,
+  QueuedMutation,
+  QueueableAction,
+} from "./types";
+
+// Drain runs at most one at a time. A second concurrent drain call (e.g.
+// from an online event firing while a manual drain is mid-flight) is a
+// no-op — it just returns the in-flight promise.
+let drainInFlight: Promise<void> | null = null;
+
+// Cap retries before a mutation is parked as "conflict". The drain
+// stops on the first network error anyway (no point retrying when
+// offline), so this cap only really fires for transient server errors.
+const MAX_ATTEMPTS = 5;
+
+// How long to keep `applied` entries before purging. Just enough for
+// any UI that wants to render "synced" briefly.
+const APPLIED_GRACE_MS = 30_000;
+
+// Distinguish a transient transport error (network gone, server 5xx) from
+// a "real" failure (4xx, validation error, target deleted). Server actions
+// return structured `{ok: false, fieldErrors}` for the latter; thrown
+// promises for the former.
+type DrainStep =
+  | { kind: "applied"; result: ServerActionResult }
+  | { kind: "conflict"; error: string }
+  | { kind: "retry"; error: string };
+
+async function step(mutation: QueuedMutation): Promise<DrainStep> {
+  let result: ServerActionResult;
+  try {
+    result = await executeMutation({
+      action: mutation.action,
+      args: mutation.args,
+      clientOpId: mutation.clientOpId,
+    });
+  } catch (err) {
+    // Network error / fetch failure — retry later.
+    return {
+      kind: "retry",
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+  if (result.ok) {
+    return { kind: "applied", result };
+  }
+  // Structured failure from the server (Zod / not-found / read-only).
+  // Not worth retrying without user intervention.
+  const message =
+    (result.fieldErrors.form as string | undefined) ??
+    Object.values(result.fieldErrors).find(Boolean) ??
+    "Couldn't save this change.";
+  return { kind: "conflict", error: message };
+}
+
+// Process pending mutations for the given (userId, workspaceId), FIFO,
+// one at a time. Bails the loop on the first transport error so we don't
+// spin against a dead network.
+export async function drainQueue(params: {
+  userId: string;
+  workspaceId: string;
+}): Promise<void> {
+  if (drainInFlight) return drainInFlight;
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+
+  drainInFlight = (async () => {
+    try {
+      while (true) {
+        // Re-read each iteration so we pick up new enqueues during drain.
+        const pending = await listMutations({
+          userId: params.userId,
+          workspaceId: params.workspaceId,
+          status: "pending",
+        });
+        if (pending.length === 0) break;
+
+        const next = pending[0]!;
+        await markStatus(next.clientOpId, "sending");
+        const outcome = await step(next);
+
+        if (outcome.kind === "applied") {
+          await markStatus(next.clientOpId, "applied");
+          // Purge after a grace window so the UI can briefly show "synced".
+          setTimeout(() => {
+            void deleteMutation(next.clientOpId);
+          }, APPLIED_GRACE_MS);
+          continue;
+        }
+
+        if (outcome.kind === "retry") {
+          const nextAttempts = next.attempts + 1;
+          const nextStatus: MutationStatus =
+            nextAttempts >= MAX_ATTEMPTS ? "conflict" : "pending";
+          await markStatus(next.clientOpId, nextStatus, {
+            error: outcome.error,
+            incrementAttempts: true,
+          });
+          // Stop the loop — the next drain trigger (online event or
+          // manual kick) will pick up where we left off.
+          break;
+        }
+
+        // conflict
+        await markStatus(next.clientOpId, "conflict", {
+          error: outcome.error,
+        });
+        // Conflict halts the queue. The user must dismiss the entry
+        // (Slab 4 UI) before later mutations can drain — otherwise we'd
+        // apply later edits to a target whose earlier edit was rejected.
+        break;
+      }
+    } finally {
+      drainInFlight = null;
+    }
+  })();
+
+  return drainInFlight;
+}
+
+// Enqueue a mutation and immediately try to drain it. Returns the queued
+// row's clientOpId so the call site can await its resolution if it
+// wants synchronous-feeling online behavior.
+export async function enqueueAndDispatch(
+  input: Omit<EnqueueInput, "clientOpId"> & { clientOpId?: string },
+): Promise<{ clientOpId: string }> {
+  const clientOpId = input.clientOpId ?? newClientOpId();
+  await enqueueMutation({ ...input, clientOpId });
+  // Fire-and-forget. The caller can subscribe to queue events to await
+  // a specific entry's resolution (see waitForMutation below).
+  void drainQueue({ userId: input.userId, workspaceId: input.workspaceId });
+  return { clientOpId };
+}
+
+export type ResolvedMutation =
+  | { kind: "applied"; clientOpId: string }
+  | { kind: "conflict"; clientOpId: string; error: string };
+
+// Wait for a specific queued mutation to reach a terminal state
+// (`applied` or `conflict`). Resolves never if the mutation is purged
+// or stays `pending` forever — the caller must impose its own timeout
+// (e.g., "if offline after 200ms, treat as queued and return optimistic
+// stub").
+export function waitForMutation(clientOpId: string): Promise<ResolvedMutation> {
+  return new Promise((resolve) => {
+    const unsubscribe = subscribeQueueChanges((event) => {
+      if (event.kind === "status" && event.clientOpId === clientOpId) {
+        void getMutation(clientOpId).then((row) => {
+          if (!row) return;
+          if (row.status === "applied") {
+            unsubscribe();
+            resolve({ kind: "applied", clientOpId });
+          } else if (row.status === "conflict") {
+            unsubscribe();
+            resolve({
+              kind: "conflict",
+              clientOpId,
+              error: row.lastError ?? "Couldn't save this change.",
+            });
+          }
+        });
+      }
+    });
+  });
+}
+
+// The dispatcher entry point used by call sites. Returns synchronously-
+// feeling result when online, or a "queued" signal when offline.
+//
+//   { kind: "applied",  /* server confirmed */ }
+//   { kind: "queued",   /* stored locally, will drain when online */ }
+//   { kind: "conflict", /* server rejected — UI surfaces error */ }
+//
+// Online-but-slow: we wait up to `onlineTimeoutMs` for the queue to
+// drain this entry. If it doesn't finish in time, treat as queued (the
+// drain loop will continue in the background).
+export async function dispatchMutation(params: {
+  action: QueueableAction;
+  args: Record<string, unknown>;
+  userId: string;
+  workspaceId: string;
+  targetId: string | null;
+  planId: string | null;
+  onlineTimeoutMs?: number;
+}): Promise<
+  | { kind: "applied"; clientOpId: string }
+  | { kind: "queued"; clientOpId: string }
+  | { kind: "conflict"; clientOpId: string; error: string }
+> {
+  const offline =
+    typeof navigator !== "undefined" && navigator.onLine === false;
+
+  const { clientOpId } = await enqueueAndDispatch({
+    action: params.action,
+    args: params.args,
+    userId: params.userId,
+    workspaceId: params.workspaceId,
+    targetId: params.targetId,
+    planId: params.planId,
+  });
+
+  if (offline) {
+    return { kind: "queued", clientOpId };
+  }
+
+  const timeoutMs = params.onlineTimeoutMs ?? 8000;
+  const race = await Promise.race<
+    | { kind: "applied"; clientOpId: string }
+    | { kind: "conflict"; clientOpId: string; error: string }
+    | { kind: "timeout" }
+  >([
+    waitForMutation(clientOpId),
+    new Promise((r) => setTimeout(() => r({ kind: "timeout" }), timeoutMs)),
+  ]);
+
+  if (race.kind === "timeout") return { kind: "queued", clientOpId };
+  return race;
+}

@@ -83,6 +83,7 @@ export default async function TargetDetailPage({
       }))}
       readOnly={readOnly}
       unreadCount={unreadCount}
+      currentUserId={session.userId}
     />
   );
 }

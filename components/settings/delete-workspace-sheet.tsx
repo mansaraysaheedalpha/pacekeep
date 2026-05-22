@@ -10,17 +10,22 @@ import { Label } from "@/components/ui/label";
 import { Sheet } from "@/components/ui/sheet";
 import { deleteWorkspaceAction } from "@/app/_actions/workspaces";
 import { flushPageCache } from "@/lib/pwa/offline";
+import { clearMutationsFor } from "@/lib/offline/queue";
 
 export function DeleteWorkspaceSheet({
   open,
   onClose,
   workspaceName,
   counts,
+  currentUserId,
+  workspaceId,
 }: {
   open: boolean;
   onClose: () => void;
   workspaceName: string;
   counts: { plans: number; targets: number; codes: number };
+  currentUserId: string;
+  workspaceId: string;
 }) {
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -46,6 +51,9 @@ export function DeleteWorkspaceSheet({
       }
       queryClient.clear();
       void flushPageCache();
+      // The workspace is gone — any pending offline mutations targeting
+      // it would 404 on the next drain. Purge them.
+      void clearMutationsFor({ userId: currentUserId, workspaceId });
       if (res.data.nextWorkspaceId) {
         router.replace("/");
         router.refresh();

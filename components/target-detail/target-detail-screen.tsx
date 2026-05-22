@@ -10,7 +10,6 @@ import {
   assignTargetAction,
   deleteTargetAction,
   updateTargetAction,
-  updateTargetStatusAction,
 } from "@/app/_actions/targets";
 import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -32,7 +31,8 @@ import { ActivityLog } from "./activity-log";
 import { OwnerPicker } from "./owner-picker";
 import { StatusPicker } from "./status-picker";
 import type { ClientActivityRow } from "./types";
-import { showNetworkErrorToast } from "@/components/ui/toast";
+import { showNetworkErrorToast, showToast } from "@/components/ui/toast";
+import { dispatchMutation } from "@/lib/offline/drain";
 
 function isoDateInput(d: Date | null): string {
   if (!d) return "";
@@ -47,6 +47,7 @@ export function TargetDetailScreen({
   members,
   readOnly = false,
   unreadCount = 0,
+  currentUserId,
 }: {
   workspaceName: string;
   initialTarget: ClientTarget;
@@ -54,6 +55,9 @@ export function TargetDetailScreen({
   members: ClientMember[];
   readOnly?: boolean;
   unreadCount?: number;
+  // Required for offline-queued mutations so each enqueued row knows
+  // which user "owns" it (we never drain another user's queue).
+  currentUserId: string;
 }) {
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -95,12 +99,30 @@ export function TargetDetailScreen({
     });
   }
 
-  // --- status (optimistic with rollback)
+  // --- status (offline-capable; routes through the IndexedDB queue)
+  //
+  // Flow:
+  //   onMutate          → optimistic patch (status pill flips instantly)
+  //   dispatchMutation  → enqueues in IndexedDB + tries to drain now
+  //   - applied         → server confirmed; router.refresh() reconciles
+  //   - queued          → offline; the drain controller will retry on
+  //                       reconnect. The optimistic UI stands; we toast
+  //                       a non-error info so the user knows it's saved
+  //                       locally rather than confirmed.
+  //   - conflict        → server rejected (target gone, plan archived,
+  //                       etc.). Roll back and surface the message.
   const statusMutation = useMutation({
     mutationFn: async (status: TargetStatusValue) => {
-      const res = await updateTargetStatusAction({ id: target.id, status });
-      if (!res.ok) throw new Error(res.fieldErrors.form ?? "Could not update status.");
-      return toClientTarget(res.data);
+      const result = await dispatchMutation({
+        action: "updateTargetStatus",
+        args: { id: target.id, status },
+        userId: currentUserId,
+        workspaceId: target.workspaceId,
+        targetId: target.id,
+        planId: target.planId,
+      });
+      if (result.kind === "conflict") throw new Error(result.error);
+      return result.kind; // "applied" | "queued"
     },
     onMutate: async (status) => {
       const previous = target;
@@ -117,8 +139,17 @@ export function TargetDetailScreen({
       if (ctx?.previous) patchLocalTarget(ctx.previous);
       showNetworkErrorToast();
     },
-    onSuccess: (server) => {
-      patchLocalTarget(server);
+    onSuccess: (kind) => {
+      if (kind === "queued") {
+        showToast({
+          kind: "info",
+          message: "Saved locally — will sync when you reconnect.",
+        });
+        // Don't refresh — server state hasn't changed yet. The drain
+        // controller will route the mutation through and any UI watching
+        // queue events will reconcile.
+        return;
+      }
       router.refresh();
     },
   });

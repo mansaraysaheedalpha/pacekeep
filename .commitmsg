@@ -1,43 +1,60 @@
-feat(l2 slab 2): IndexedDB mutation queue (client-side store)
+feat(l2 slab 3): dispatcher + drain loop + first wired call site
 
-The storage layer for offline writes. No UI yet, no enqueues yet —
-those land in Slab 3. This is a self-contained primitive that can
-be wired in without behavioral risk.
+End-to-end offline writes for status changes. The other four target
+mutations follow in Slab 4 along with the per-row sync UI.
 
-lib/offline/types.ts
-- QUEUEABLE_ACTIONS string union (the five target mutations).
-- MUTATION_STATUSES: pending | sending | applied | failed | conflict.
-  Comments explain the state machine — failed retries, conflict is
-  terminal (user must intervene).
-- QueuedMutation row shape: clientOpId is the PK; userId/workspaceId
-  scope the entry; targetId/planId are denormalised so per-row sync
-  UI in Slab 4 doesn't have to parse `args`.
+Drain engine
+- lib/offline/dispatcher.ts — narrow switch from QueueableAction +
+  args to the corresponding server action. Attaches the clientOpId
+  so the server-side idempotency layer (Slab 1) dedupes replays.
+- lib/offline/drain.ts —
+  - drainQueue(userId, workspaceId): FIFO loop, one mutation at a
+    time, single in-flight via a module-scoped flag. Bails on the
+    first transport error (no point retrying offline; the next
+    online/enqueue event resumes).
+  - Step outcomes: applied → markStatus("applied") + purge after
+    30s; retry → bump attempts, MAX_ATTEMPTS=5 before parking as
+    conflict; conflict → halt loop so later edits don't apply atop
+    a rejected earlier edit.
+  - enqueueAndDispatch(): adds a row + kicks the drain.
+  - waitForMutation(clientOpId): subscribes to queue events,
+    resolves when the entry hits applied / conflict.
+  - dispatchMutation(): the public call-site API. Online → race
+    waitForMutation against an 8s timeout; offline → return
+    "queued" immediately. Three outcomes: applied / queued /
+    conflict.
 
-lib/offline/queue.ts
-- Tiny IndexedDB wrapper (no Dexie — ~250 lines of plain APIs,
-  not worth a dependency). Single object store `mutations` keyed
-  by clientOpId with two compound indexes:
-    - (userId, workspaceId, status, createdAt) for "list pending in
-      this workspace, oldest first" — drain loop's hot path.
-    - (userId, workspaceId, createdAt) for sync-state debug listings.
-- Public ops: enqueueMutation, getMutation, listMutations,
-  markStatus, deleteMutation, clearMutationsFor, newClientOpId.
-- BroadcastChannel "pacekeep:queue" + a same-tab CustomEvent fan-out
-  so React components and other tabs see state transitions in real
-  time. subscribeQueueChanges(handler) returns an unsubscribe fn.
-- SSR-safe: every public op short-circuits when indexedDB is
-  undefined, so server components can import the module without
-  blowing up.
-- newClientOpId() uses crypto.randomUUID() with a Math.random()
-  fallback for ancient browsers. The fallback is "good enough" for
-  uniqueness, not for cryptographic strength.
+Drain controller (app/drain-controller.tsx + drain-controller-server.tsx)
+- Mounted in root layout. Server wrapper reads the active session
+  once per request and hands (userId, workspaceId) to the client
+  controller. Controller fires drainQueue on mount, on `online`
+  event, and on every "enqueue" queue event.
 
-Not wired up yet
-- No call site enqueues. The five target action call sites in
-  current-plan-screen, target-detail-screen, and new-target-sheet
-  still go straight to the server.
-- clearMutationsFor() isn't called on sign-out or workspace-leave
-  yet. Slab 3 wires the policy once the queue actually has content
-  to manage.
+Call site: target-detail-screen.tsx
+- Status mutation no longer calls updateTargetStatusAction directly.
+  Routes through dispatchMutation. Three outcomes:
+    applied  → router.refresh() reconciles server state
+    queued   → "Saved locally — will sync when you reconnect" toast;
+               optimistic UI stands; drain handles persistence
+    conflict → rollback + showNetworkErrorToast
+- New required prop currentUserId so the enqueued row carries the
+  owning user (we never drain another user's queue).
+
+Queue cleanup wired
+- profile-screen sign-out: clearMutationsFor({ userId }).
+- settings-screen leave-workspace: clearMutationsFor({ userId,
+  workspaceId }).
+- delete-workspace-sheet: same (now also takes currentUserId +
+  workspaceId props).
+- Workspace SWITCH deliberately doesn't clear: mutations queued for
+  the source workspace are still valid and should drain.
+
+Notes
+- Other four target mutations (update / assign / create / delete)
+  still take the direct-server-action path until Slab 4 also
+  refactors them and adds per-row sync indicators.
+- The conflict halt is intentionally strict (one bad mutation
+  blocks later ones for the same workspace). Slab 4 surfaces the
+  conflict in the UI so the user can dismiss it and unblock drain.
 
 Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>

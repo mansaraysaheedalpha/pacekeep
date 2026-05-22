@@ -3,6 +3,7 @@ import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import { Providers } from "./providers";
 import { ServiceWorkerRegistrar } from "./sw-registrar";
+import { DrainControllerServer } from "./drain-controller-server";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -64,7 +65,7 @@ export const viewport: Viewport = {
   themeColor: "#2E7D45",
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
@@ -83,6 +84,9 @@ export default function RootLayout({
         </a>
         <Providers>{children}</Providers>
         <ServiceWorkerRegistrar />
+        {/* Drains pending offline mutations on mount + every online event.
+            Renders nothing; pulls the active session server-side. */}
+        <DrainControllerServer />
       </body>
     </html>
   );

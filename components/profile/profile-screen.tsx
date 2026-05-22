@@ -18,6 +18,7 @@ import {
 } from "@/app/_actions/profile";
 import { switchWorkspaceAction } from "@/app/_actions/workspaces";
 import { flushPageCache } from "@/lib/pwa/offline";
+import { clearMutationsFor } from "@/lib/offline/queue";
 import { EditFieldSheet } from "./edit-field-sheet";
 import { JoinWorkspaceSheet } from "./join-workspace-sheet";
 
@@ -156,11 +157,16 @@ export function ProfileScreen({
         <button
           type="button"
           onClick={async () => {
-            // Wipe both client caches before the server-side redirect so the
-            // next signed-in user can't briefly see this user's cached page
-            // HTML during the network round-trip.
+            // Wipe both client caches AND any pending offline mutations
+            // before the server-side redirect so the next signed-in
+            // user can't briefly see this user's cached page HTML and
+            // so a ghost queue from this user can't drain into someone
+            // else's session.
             queryClient.clear();
-            await flushPageCache();
+            await Promise.all([
+              flushPageCache(),
+              clearMutationsFor({ userId: user.id }),
+            ]);
             await signOutAction();
           }}
           className="w-full rounded-xl border border-rose-200 bg-white px-4 py-3 text-sm font-medium text-rose-700 hover:bg-rose-50"
