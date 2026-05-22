@@ -93,7 +93,7 @@ export function NotificationsInbox({
   }
 
   return (
-    <main id="main" className="flex min-h-screen flex-col bg-gray-50 pb-12">
+    <main id="main" tabIndex={-1} className="flex min-h-screen flex-col bg-gray-50 pb-12">
       <header className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-gray-100 bg-gray-50/95 px-3 py-3 backdrop-blur">
         <Link
           href={backHref}

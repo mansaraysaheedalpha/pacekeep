@@ -59,7 +59,14 @@ export function TargetDetailScreen({
   const queryClient = useQueryClient();
 
   const [target, setTarget] = useState<ClientTarget>(initialTarget);
-  const [activity, setActivity] = useState<ClientActivityRow[]>(initialActivity);
+  // Activity is read straight from the prop, not held in state. setState(prop)
+  // only seeds on first mount, so a useState wrapper would freeze the activity
+  // log at whatever was rendered first — every subsequent mutation's
+  // router.refresh() would update the prop but the UI would never see it.
+  // The activity log doesn't have optimistic updates (every row is
+  // server-minted inside the mutation transaction), so reading the prop
+  // directly is the correct shape.
+  const activity = initialActivity;
   const [statusOpen, setStatusOpen] = useState(false);
   const [ownerOpen, setOwnerOpen] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
@@ -256,7 +263,7 @@ export function TargetDetailScreen({
   const due = target.dueDate ? formatDueDate(new Date(target.dueDate)) : null;
 
   return (
-    <main id="main" className="flex min-h-screen flex-col bg-gray-50 pb-20">
+    <main id="main" tabIndex={-1} className="flex min-h-screen flex-col bg-gray-50 pb-20">
       <header className="sticky top-0 z-10 flex items-center justify-between border-b border-gray-200 bg-white px-3 py-3">
         <Link
           href="/"

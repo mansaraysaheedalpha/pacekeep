@@ -131,7 +131,7 @@ export function CurrentPlanScreen({
     !!workspaceMemberships && workspaceMemberships.length > 1;
 
   return (
-    <main id="main" className="flex min-h-screen flex-col bg-gray-50 pb-24">
+    <main id="main" tabIndex={-1} className="flex min-h-screen flex-col bg-gray-50 pb-24">
       <header className="sticky top-0 z-10 border-b border-gray-100 bg-gray-50/95 backdrop-blur">
         {headerVariant === "home" ? (
           <div className="flex items-center justify-between px-5 py-3">
