@@ -7,10 +7,20 @@ import { ZodError } from "zod";
 
 import { signIn, signOut } from "@/auth";
 import { prisma } from "@/lib/db/prisma";
-import { signInSchema, signUpSchema } from "@/lib/zod-schemas";
-import { validateJoinCode } from "@/lib/join-code";
+import {
+  createWorkspaceSignUpSchema,
+  signInSchema,
+  signUpSchema,
+} from "@/lib/zod-schemas";
+import { generateJoinCode, validateJoinCode } from "@/lib/join-code";
+import { baseSlugFromName } from "@/lib/workspace-slug";
 
-type FieldErrors = Partial<Record<"name" | "email" | "password" | "joinCode" | "form", string>>;
+type FieldErrors = Partial<
+  Record<
+    "name" | "email" | "password" | "joinCode" | "workspaceName" | "form",
+    string
+  >
+>;
 
 export type AuthActionResult =
   | { ok: true }
@@ -158,6 +168,133 @@ export async function signUpAction(formData: FormData): Promise<AuthActionResult
         ok: false,
         fieldErrors: {
           form: "Account created, but sign-in failed. Try signing in.",
+        },
+      };
+    }
+    throw err;
+  }
+
+  return { ok: true };
+}
+
+// "Start a new team" sign-up. Mints a brand-new workspace owned by this user
+// (admin role), an initial join code they can hand to teammates, then signs
+// them in. Everything is in one transaction so partial state can't leak: if
+// any step fails the workspace, user, membership, and code all roll back.
+export async function createWorkspaceSignUpAction(
+  formData: FormData,
+): Promise<AuthActionResult> {
+  const parsed = createWorkspaceSignUpSchema.safeParse({
+    name: formData.get("name"),
+    email: formData.get("email"),
+    password: formData.get("password"),
+    workspaceName: formData.get("workspaceName"),
+  });
+  if (!parsed.success) {
+    return { ok: false, fieldErrors: fromZod(parsed.error) };
+  }
+
+  const { name, email, password, workspaceName } = parsed.data;
+
+  // Email-taken short-circuit so we can return a clean field error rather
+  // than relying on the P2002 unique-violation catch below.
+  const existing = await prisma.user.findUnique({ where: { email } });
+  if (existing) {
+    return { ok: false, fieldErrors: { email: "Email already in use." } };
+  }
+
+  const passwordHash = await bcrypt.hash(password, 10);
+
+  try {
+    await prisma.$transaction(async (tx) => {
+      // Pick a unique slug. Worst case 99 sequential SELECTs; in practice 1.
+      // The slug feeds prefixForSlug() so the join code reads as the team's
+      // initials — "ACME-XXXX-XXXX".
+      const base = baseSlugFromName(workspaceName) || "team";
+      let slug = base;
+      let suffix = 1;
+      while (true) {
+        const dupe = await tx.workspace.findUnique({
+          where: { slug },
+          select: { id: true },
+        });
+        if (!dupe) break;
+        suffix += 1;
+        slug = `${base}-${suffix}`;
+        if (suffix > 99) {
+          throw new SignUpError({
+            workspaceName: "Couldn't pick a unique slug — try a different name.",
+          });
+        }
+      }
+
+      const workspace = await tx.workspace.create({
+        data: { name: workspaceName, slug },
+      });
+
+      const user = await tx.user.create({
+        data: { email, name, passwordHash },
+      });
+
+      await tx.workspaceMember.create({
+        data: {
+          userId: user.id,
+          workspaceId: workspace.id,
+          role: "admin",
+        },
+      });
+
+      // First join code — saves the founder one trip to Settings. They'll
+      // see it under Workspace Settings → Join codes immediately after
+      // landing on /.
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const code = generateJoinCode(slug);
+        const dupe = await tx.workspaceJoinCode.findUnique({
+          where: { code },
+          select: { id: true },
+        });
+        if (dupe) continue;
+        await tx.workspaceJoinCode.create({
+          data: {
+            workspaceId: workspace.id,
+            code,
+            createdBy: user.id,
+          },
+        });
+        return;
+      }
+      throw new Error("Could not generate a unique join code after 5 attempts");
+    });
+  } catch (err) {
+    if (err instanceof SignUpError) {
+      return { ok: false, fieldErrors: err.fieldErrors };
+    }
+    if (
+      err instanceof Prisma.PrismaClientKnownRequestError &&
+      err.code === "P2002"
+    ) {
+      const target = (err.meta?.target as string[] | string | undefined) ?? "";
+      if (Array.isArray(target) ? target.includes("email") : target.includes("email")) {
+        return { ok: false, fieldErrors: { email: "Email already in use." } };
+      }
+      if (Array.isArray(target) ? target.includes("slug") : target.includes("slug")) {
+        return {
+          ok: false,
+          fieldErrors: { workspaceName: "That workspace name is taken — try a variation." },
+        };
+      }
+    }
+    throw err;
+  }
+
+  try {
+    await signIn("credentials", { email, password, redirect: false });
+  } catch (err) {
+    if (err instanceof AuthError) {
+      return {
+        ok: false,
+        fieldErrors: {
+          form: "Workspace created, but sign-in failed. Try signing in.",
         },
       };
     }

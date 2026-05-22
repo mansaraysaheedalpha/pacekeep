@@ -50,6 +50,27 @@ Two initial workspaces seeded at first deploy: **AgriConnect** (an agricultural 
 
 ---
 
+## Tenant onboarding
+
+`/signup` has two modes:
+
+- **Join a team** — user enters an existing workspace's join code. They land
+  as a `member` (or `admin` if they're the first member of that workspace —
+  see `lib/db/queries/workspaces.ts`).
+- **Start a team** — user enters a desired workspace name. The app creates
+  the workspace, the user, the admin membership, and a first join code in a
+  single transaction. The founder lands as admin and can immediately share
+  the auto-generated code from Workspace Settings → Join codes.
+
+The "Start a team" path is **public** — anyone on the internet can create a
+workspace. There's no creator gate. Trade-off: maximum self-serve, minimum
+abuse risk (workspaces consume tiny amounts of storage; no email is sent on
+sign-up so spam isn't amplified). If this becomes a problem, the v1.1 path
+is to add an invite-code-to-create gate (call it a "creator code") that the
+operator hands out.
+
+---
+
 ## Known gaps for v1.1
 
 - **Ex-member owned targets are orphaned.** When a workspace member is removed or leaves, their owned targets are not reassigned or surfaced to admins. The cron's `skippedExMember` counter is the only signal that anyone notices. v1.1 should add either auto-unassignment, an admin alert on the Workspace Settings screen, or a "pending reassignment" list.

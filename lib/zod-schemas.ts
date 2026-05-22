@@ -33,6 +33,27 @@ export const signUpSchema = z.object({
 
 export type SignUpInput = z.infer<typeof signUpSchema>;
 
+// "Start a new team" path — no join code; the user creates the workspace
+// and is enrolled as its first admin.
+export const createWorkspaceSignUpSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(1, "Enter your name.")
+    .max(80, "Name is too long."),
+  email: z.string().trim().toLowerCase().email("Enter a valid email."),
+  password: z
+    .string()
+    .min(8, "Password must be at least 8 characters.")
+    .max(200, "Password is too long."),
+  workspaceName: z
+    .string()
+    .trim()
+    .min(1, "Enter a workspace name.")
+    .max(80, "Workspace name is too long."),
+});
+export type CreateWorkspaceSignUpInput = z.infer<typeof createWorkspaceSignUpSchema>;
+
 // Date-only fields come in over the wire as ISO date strings ("2026-05-19").
 // Coerce to a UTC-midnight Date so it matches Postgres DATE columns.
 const dateOnly = z
