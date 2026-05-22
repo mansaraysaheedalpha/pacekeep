@@ -1,47 +1,43 @@
-feat(l2 slab 1): server-side mutation idempotency (applied_mutations)
+feat(l2 slab 2): IndexedDB mutation queue (client-side store)
 
-Foundation for L2 offline writes. Server-side only — no user-facing
-change yet. A client mints a UUID per mutation (`clientOpId`); the
-server records (clientOpId, userId, action, result) on first apply
-and returns the cached result on any retry. Atomic within the
-mutation's own transaction, so the "what if the server crashes
-between the mutation commit and the dedupe commit" race is closed.
+The storage layer for offline writes. No UI yet, no enqueues yet —
+those land in Slab 3. This is a self-contained primitive that can
+be wired in without behavioral risk.
 
-Schema (prisma + migration 20260522000000_add_applied_mutations)
-- applied_mutations: id, client_op_id, user_id, action, result jsonb,
-  created_at. UNIQUE(client_op_id, user_id). Cascade delete with user.
-- Applied to live DB.
+lib/offline/types.ts
+- QUEUEABLE_ACTIONS string union (the five target mutations).
+- MUTATION_STATUSES: pending | sending | applied | failed | conflict.
+  Comments explain the state machine — failed retries, conflict is
+  terminal (user must intervene).
+- QueuedMutation row shape: clientOpId is the PK; userId/workspaceId
+  scope the entry; targetId/planId are denormalised so per-row sync
+  UI in Slab 4 doesn't have to parse `args`.
 
-lib/db/idempotency.ts
-- withIdempotency({userId, clientOpId, action, serialize?}, fn)
-  - clientOpId null/undefined → just runs fn in a fresh transaction
-    (preserves existing online-only behavior).
-  - clientOpId set → opens a transaction, looks for an existing row,
-    returns cached result if found; otherwise runs fn and writes the
-    applied_mutations row inside the same transaction so it commits
-    atomically with the mutation.
-- Returns {value, cached} so callers know whether to fire side
-  effects (push dispatch, revalidatePath); replays must not re-fire.
-- serialize() callback strips non-cacheable parts of the result
-  (e.g. notifications array → []) before storage.
-- IdempotencyMismatch thrown if a client_op_id is reused across
-  different action names — defends against a buggy client.
+lib/offline/queue.ts
+- Tiny IndexedDB wrapper (no Dexie — ~250 lines of plain APIs,
+  not worth a dependency). Single object store `mutations` keyed
+  by clientOpId with two compound indexes:
+    - (userId, workspaceId, status, createdAt) for "list pending in
+      this workspace, oldest first" — drain loop's hot path.
+    - (userId, workspaceId, createdAt) for sync-state debug listings.
+- Public ops: enqueueMutation, getMutation, listMutations,
+  markStatus, deleteMutation, clearMutationsFor, newClientOpId.
+- BroadcastChannel "pacekeep:queue" + a same-tab CustomEvent fan-out
+  so React components and other tabs see state transitions in real
+  time. subscribeQueueChanges(handler) returns an unsubscribe fn.
+- SSR-safe: every public op short-circuits when indexedDB is
+  undefined, so server components can import the module without
+  blowing up.
+- newClientOpId() uses crypto.randomUUID() with a Math.random()
+  fallback for ancient browsers. The fallback is "good enough" for
+  uniqueness, not for cryptographic strength.
 
-lib/db/queries/targets.ts
-- Each mutation helper split into a *InTx(tx, params) core + a
-  transaction-opening wrapper. Existing callers unchanged; the new
-  idempotency path composes the InTx versions inside its own
-  transaction.
-
-lib/zod-schemas.ts
-- Optional clientOpId: z.string().uuid() on all 5 target mutation
-  schemas. Clients still online-only at this slab — Slab 2 wires
-  the queue and starts passing the UUIDs.
-
-app/_actions/targets.ts
-- All 5 target actions composed with withIdempotency.
-- status / assign use serialize=stripNotifications so a replay never
-  re-fires push.
-- Cached-result branches skip dispatchPushForNotifications.
+Not wired up yet
+- No call site enqueues. The five target action call sites in
+  current-plan-screen, target-detail-screen, and new-target-sheet
+  still go straight to the server.
+- clearMutationsFor() isn't called on sign-out or workspace-leave
+  yet. Slab 3 wires the policy once the queue actually has content
+  to manage.
 
 Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>
