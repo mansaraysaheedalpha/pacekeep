@@ -46,6 +46,13 @@ Two initial workspaces seeded at first deploy: **AgriConnect** (an agricultural 
 - **Zod input vs output types with `.transform()`.** A schema with `.transform()` has different input and output types. Action parameter types use `z.input<typeof schema>`; the result of `.parse()` inside the action is `z.output<typeof schema>` (a.k.a. `parsed.data`). For form-validation schemas used with react-hook-form's `zodResolver`, omit the `.transform()` and convert at the action boundary instead — RHF's resolver requires input and output to match.
 - **lucide-react version line.** lucide-react jumped from `0.x` to `1.x` in late 2025. The current `latest` is `1.x` and is legitimate (verified maintainer, repo, homepage). Do not downgrade to `0.x` based on stale advice.
 - **Multi-line git commit messages from PowerShell.** Use `git commit -F <file>` instead of `git commit -m "..."` — PowerShell's quoting rules mangle embedded double-quotes in heredocs and split the message on the inner quotes.
+- **Server/client component split.** When a component is imported by both server and client paths, split into `*-server.tsx` (async server fetcher) and `*.tsx` (presentation). Importing the latter from a client component must not transitively pull `server-only` code — Next 16's bundler will fail the build with a "It should only be used from a Server Component" trace. See `components/notifications/notification-bell*.tsx` for the canonical example.
+
+---
+
+## Known gaps for v1.1
+
+- **Ex-member owned targets are orphaned.** When a workspace member is removed or leaves, their owned targets are not reassigned or surfaced to admins. The cron's `skippedExMember` counter is the only signal that anyone notices. v1.1 should add either auto-unassignment, an admin alert on the Workspace Settings screen, or a "pending reassignment" list.
 
 ---
 

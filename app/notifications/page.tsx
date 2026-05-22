@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 
 import { getCurrentSession } from "@/lib/auth/session";
@@ -5,6 +6,7 @@ import { listNotificationsForUser } from "@/lib/db/queries/notifications";
 import { NotificationsInbox } from "@/components/notifications/notifications-inbox";
 
 export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "Notifications" };
 
 export default async function NotificationsPage() {
   const session = await getCurrentSession();

@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 
 import { getOptionalSession } from "@/lib/auth/session";
@@ -11,6 +12,21 @@ import {
 import { countUnreadForUser } from "@/lib/db/queries/notifications";
 import { TargetDetailScreen } from "@/components/target-detail/target-detail-screen";
 import { toClientTarget } from "@/components/current-plan/types";
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}): Promise<Metadata> {
+  const session = await getOptionalSession();
+  if (!session) return { title: "Target" };
+  const { id } = await params;
+  const target = await getTargetById(session.workspaceId, id);
+  if (!target) return { title: "Target" };
+  // Truncate so the title bar doesn't get unwieldy.
+  const t = target.title.length > 50 ? `${target.title.slice(0, 47)}…` : target.title;
+  return { title: t };
+}
 
 export default async function TargetDetailPage({
   params,

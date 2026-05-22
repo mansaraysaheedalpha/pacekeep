@@ -32,6 +32,7 @@ import { ActivityLog } from "./activity-log";
 import { OwnerPicker } from "./owner-picker";
 import { StatusPicker } from "./status-picker";
 import type { ClientActivityRow } from "./types";
+import { showNetworkErrorToast } from "@/components/ui/toast";
 
 function isoDateInput(d: Date | null): string {
   if (!d) return "";
@@ -107,6 +108,7 @@ export function TargetDetailScreen({
     },
     onError: (_err, _vars, ctx) => {
       if (ctx?.previous) patchLocalTarget(ctx.previous);
+      showNetworkErrorToast();
     },
     onSuccess: (server) => {
       patchLocalTarget(server);
@@ -131,13 +133,19 @@ export function TargetDetailScreen({
       ownerName: member?.name ?? null,
     });
     (async () => {
-      const res = await assignTargetAction({ id: target.id, ownerUserId: userId });
-      if (!res.ok) {
+      try {
+        const res = await assignTargetAction({ id: target.id, ownerUserId: userId });
+        if (!res.ok) {
+          patchLocalTarget(previous);
+          showNetworkErrorToast(res.fieldErrors.form);
+          return;
+        }
+        patchLocalTarget(toClientTarget(res.data));
+        router.refresh();
+      } catch (_err) {
         patchLocalTarget(previous);
-        return;
+        showNetworkErrorToast();
       }
-      patchLocalTarget(toClientTarget(res.data));
-      router.refresh();
     })();
   }
 
@@ -180,15 +188,22 @@ export function TargetDetailScreen({
     setNotesSaving(true);
     setNotesSaved(false);
     notesDebounceRef.current = setTimeout(async () => {
-      const res = await updateTargetAction({
-        id: target.id,
-        notes: notesDraft.length === 0 ? null : notesDraft,
-      });
-      setNotesSaving(false);
-      if (res.ok) {
-        patchLocalTarget(toClientTarget(res.data));
-        setNotesSaved(true);
-        router.refresh();
+      try {
+        const res = await updateTargetAction({
+          id: target.id,
+          notes: notesDraft.length === 0 ? null : notesDraft,
+        });
+        setNotesSaving(false);
+        if (res.ok) {
+          patchLocalTarget(toClientTarget(res.data));
+          setNotesSaved(true);
+          router.refresh();
+        } else {
+          showNetworkErrorToast(res.fieldErrors.form);
+        }
+      } catch (_err) {
+        setNotesSaving(false);
+        showNetworkErrorToast();
       }
     }, 600);
     return () => {
@@ -205,16 +220,22 @@ export function TargetDetailScreen({
       dateDraft.length === 0 ? null : new Date(`${dateDraft}T00:00:00.000Z`).toISOString();
     if (next === previous) return;
     patchLocalTarget({ dueDate: next });
-    const res = await updateTargetAction({
-      id: target.id,
-      dueDate: dateDraft.length === 0 ? null : dateDraft,
-    });
-    if (!res.ok) {
+    try {
+      const res = await updateTargetAction({
+        id: target.id,
+        dueDate: dateDraft.length === 0 ? null : dateDraft,
+      });
+      if (!res.ok) {
+        patchLocalTarget({ dueDate: previous });
+        showNetworkErrorToast(res.fieldErrors.form);
+        return;
+      }
+      patchLocalTarget(toClientTarget(res.data));
+      router.refresh();
+    } catch (_err) {
       patchLocalTarget({ dueDate: previous });
-      return;
+      showNetworkErrorToast();
     }
-    patchLocalTarget(toClientTarget(res.data));
-    router.refresh();
   }
 
   function onDelete() {
@@ -235,7 +256,7 @@ export function TargetDetailScreen({
   const due = target.dueDate ? formatDueDate(new Date(target.dueDate)) : null;
 
   return (
-    <main className="flex min-h-screen flex-col bg-gray-50 pb-20">
+    <main id="main" className="flex min-h-screen flex-col bg-gray-50 pb-20">
       <header className="sticky top-0 z-10 flex items-center justify-between border-b border-gray-200 bg-white px-3 py-3">
         <Link
           href="/"

@@ -8,6 +8,7 @@ import { ArrowLeft, ChevronRight, Plus } from "lucide-react";
 
 import { Avatar } from "@/components/ui/avatar";
 import { NotificationBellPresentation } from "@/components/notifications/notification-bell-presentation";
+import { InstallPrompt } from "@/components/install-prompt";
 import { cn } from "@/lib/utils";
 import { signOutAction } from "@/app/_actions/auth";
 import {
@@ -55,7 +56,7 @@ export function ProfileScreen({
   }
 
   return (
-    <main className="flex min-h-screen flex-col bg-gray-50 pb-20">
+    <main id="main" className="flex min-h-screen flex-col bg-gray-50 pb-20">
       <header className="sticky top-0 z-10 flex items-center justify-between border-b border-gray-100 bg-gray-50/95 px-3 py-3 backdrop-blur">
         <Link
           href="/"
@@ -73,6 +74,9 @@ export function ProfileScreen({
         <p className="mt-3 text-lg font-semibold text-gray-900">{user.name}</p>
         <p className="text-sm text-gray-500">{user.email}</p>
       </section>
+
+      {/* Install affordance — renders nothing if already standalone. */}
+      <InstallPrompt />
 
       <SettingsBlock title="Account">
         <Row label="Change name" value={user.name} onClick={() => setEditingName(true)} />

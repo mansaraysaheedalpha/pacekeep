@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 
 import { getOptionalSession } from "@/lib/auth/session";
@@ -12,6 +13,8 @@ import { countUnreadForUser } from "@/lib/db/queries/notifications";
 import { CurrentPlanScreen } from "@/components/current-plan/current-plan-screen";
 import { NoCurrentPlanState } from "@/components/current-plan/plan-empty-state";
 import { toClientTarget } from "@/components/current-plan/types";
+
+export const metadata: Metadata = { title: "Current Plan" };
 
 export default async function HomePage() {
   const session = await getOptionalSession();

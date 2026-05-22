@@ -1,34 +1,72 @@
-Slice 4.1: review fixes (cron scoping, race tolerance, push hardening)
+Slice 5: PWA polish, install, and design alignment
 
-Self-review of Slice 4 caught five issues, none catastrophic but each
-worth fixing before the slice is final.
+The final slice. Turns Pacekeep into an installable PWA with an offline
+shell and tightens the remaining design + a11y gaps.
 
-Critical
-- Cron filters out targets whose parent plan is archived (we shouldn't
-  ping people about dead plans).
-- Cron filters out targets whose owner has since left the workspace.
-  An explicit membership check inside the cron loop — the join
-  doesn't compose cleanly in Prisma 6's `where`. Reports
-  `skippedExMember` in the response for visibility.
+PWA
+- public/manifest.json with theme + background colours and both any +
+  maskable icon entries.
+- Six icons + OG image generated programmatically from an SVG
+  template via scripts/generate-icons.mjs (uses sharp, already a
+  Next peer dep). Re-runnable; idempotent.
+- Service worker (public/sw.js) extended with a v1 shell cache:
+  precaches /offline + manifest + icons, network-first for
+  navigations falling back to /offline, cache-first for shell assets.
+  Push handlers (Slice 4) preserved. CACHE_VERSION lets future
+  shell changes invalidate cleanly.
+- app/sw-registrar.tsx — production-only global SW registration so
+  the shell is alive on every page, not just after push opt-in.
+- app/offline/page.tsx — bare "you're offline" + retry.
 
-Bugs
-- Notification.permission "default" wasn't mapped to our "prompt"
-  PushState — the toggle would think permission was a literal
-  "default" string. Added readPermissionState() that translates.
-- Fan-out tolerates P2003 (target/plan deleted concurrently) and
-  P2025 (lost relation) in addition to P2002 (dedupe collision).
-  Cron is now race-safe against target/plan deletion between findMany
-  and create.
-- VAPID setup wrapped in try/catch with a stateful guard — malformed
-  keys log once and disable push for the process instead of throwing
-  on every send.
+Install
+- lib/pwa/platform.ts — isIOS / isIOSSafari / isStandalone /
+  supportsBeforeInstallPrompt + the BeforeInstallPromptEvent type
+  Next's TS libdom doesn't ship.
+- components/install-prompt.tsx on the Profile screen. Three branches:
+    - already standalone → render nothing
+    - iOS Safari → static "Add to Home Screen" instructions
+    - Chrome/Edge/Android → "Install" button enabled only after we
+      caught a beforeinstallprompt event (single-use per spec).
+- components/install-hint-banner.tsx — inline non-blocking banner on
+  Current Plan ("install for the best experience"). localStorage
+  dismiss; documented in PROJECT.md.
+- components/notifications/onboarding-banner.tsx — one-time inbox
+  banner pointing users at preferences (since
+  notify_target_completed_by_other defaults off). localStorage
+  dismiss — no migration.
 
-Polish
-- Document the deliberate semantic difference: push payload
-  `unreadCount` is *device-global* (matches setAppBadge's scope) while
-  the in-app bell is *workspace-scoped*. Comment added at the
-  dispatch site.
-- Dropped unused `_pending` destructuring in the inbox and preferences
-  screens.
+Loading + error states
+- Seven loading.tsx skeletons (/, /plans, /plans/[id], /targets/[id],
+  /notifications, /settings, /profile) built from a shared
+  components/ui/skeleton.tsx (SkeletonBar / HeaderSkeleton /
+  CardSkeleton).
+- app/error.tsx — friendly "Something went wrong" with retry.
+- app/not-found.tsx — global 404 (per-route not-found from Slice 2
+  still in place for /targets/[id]).
+- components/ui/toast.tsx — window-event-driven toast host mounted
+  globally in Providers. showNetworkErrorToast() called from
+  target-detail's status / owner / notes / due-date paths when a
+  mutation throws or returns ok=false.
+
+Metadata + a11y + SEO
+- robots: noindex, nofollow (internal tool).
+- openGraph image at /og-image.png; metadataBase resolves from
+  NEXT_PUBLIC_SITE_URL / VERCEL_URL / localhost.
+- appleWebApp config + manual <link rel="apple-touch-icon">.
+- Per-page <title> metadata on every page (Current Plan, Plans, Plan
+  detail, Target detail — dynamic, derives from the row, truncated to
+  50 chars — Notifications, Preferences, Profile, Settings, Offline,
+  Not Found).
+- Skip link in root layout pointing at #main; id="main" added to every
+  page's <main> element.
+- Per-action color dot in the target activity log matching the
+  inbox treatment (created emerald, status_changed → tone of the
+  destination status, assigned sky, note_added gray).
+
+PROJECT.md
+- New convention documenting the server/client component split
+  pattern (Slice 4 footgun).
+- New "Known gaps for v1.1" section calling out ex-member owned
+  targets staying orphaned.
 
 Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>

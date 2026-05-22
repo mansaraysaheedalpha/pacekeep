@@ -18,6 +18,7 @@ import {
 import { Sheet } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { NotificationBellPresentation } from "@/components/notifications/notification-bell-presentation";
+import { InstallHintBanner } from "@/components/install-hint-banner";
 import { StatCards } from "./stat-cards";
 import { TargetCard } from "./target-card";
 import { WorkspacePill } from "./workspace-pill";
@@ -130,7 +131,7 @@ export function CurrentPlanScreen({
     !!workspaceMemberships && workspaceMemberships.length > 1;
 
   return (
-    <main className="flex min-h-screen flex-col bg-gray-50 pb-24">
+    <main id="main" className="flex min-h-screen flex-col bg-gray-50 pb-24">
       <header className="sticky top-0 z-10 border-b border-gray-100 bg-gray-50/95 backdrop-blur">
         {headerVariant === "home" ? (
           <div className="flex items-center justify-between px-5 py-3">
@@ -187,6 +188,8 @@ export function CurrentPlanScreen({
           ) : null}
         </p>
       </section>
+
+      {headerVariant === "home" ? <InstallHintBanner /> : null}
 
       <section className="mt-5 px-5">
         <StatCards targets={targets} />

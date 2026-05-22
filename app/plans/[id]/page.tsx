@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
 import { getCurrentSession } from "@/lib/auth/session";
@@ -9,6 +10,18 @@ import {
 } from "@/lib/db/queries/targets";
 import { CurrentPlanScreen } from "@/components/current-plan/current-plan-screen";
 import { toClientTarget } from "@/components/current-plan/types";
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}): Promise<Metadata> {
+  const session = await getCurrentSession();
+  const { id } = await params;
+  const plan = await getPlanById(session.workspaceId, id);
+  if (!plan) return { title: "Plan" };
+  return { title: plan.name };
+}
 
 export default async function PlanDetailPage({
   params,

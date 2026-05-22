@@ -1,8 +1,11 @@
+import type { Metadata } from "next";
+
 import { getCurrentSession } from "@/lib/auth/session";
 import { getOrCreatePreferences } from "@/lib/db/queries/notifications";
 import { PreferencesScreen } from "@/components/notifications/preferences-screen";
 
 export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "Notification preferences" };
 
 export default async function PreferencesPage() {
   const session = await getCurrentSession();

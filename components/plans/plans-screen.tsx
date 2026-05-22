@@ -34,7 +34,7 @@ export function PlansScreen({
   const empty = !current && upcoming.length === 0 && past.length === 0;
 
   return (
-    <main className="flex min-h-screen flex-col bg-gray-50 pb-24">
+    <main id="main" className="flex min-h-screen flex-col bg-gray-50 pb-24">
       <header className="sticky top-0 z-10 flex items-center justify-between border-b border-gray-100 bg-gray-50/95 px-3 py-3 backdrop-blur">
         <Link
           href="/"
