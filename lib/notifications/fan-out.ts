@@ -126,6 +126,20 @@ export async function notifyTargetCompletedByOther(
   });
 }
 
+// Errors we treat as "expected" for cron inserts:
+//   P2002 — partial unique index collision (already notified today)
+//   P2003 — foreign key violation (target or plan was deleted between the
+//           cron's findMany and our create — fine to skip)
+//   P2025 — record not found via a relation lookup (similar race)
+const RACE_ERRORS = new Set(["P2002", "P2003", "P2025"]);
+
+function isExpectedCronError(err: unknown): boolean {
+  return (
+    err instanceof Prisma.PrismaClientKnownRequestError &&
+    RACE_ERRORS.has(err.code)
+  );
+}
+
 // Cron-triggered. The partial unique index on (user_id, target_id) WHERE
 // kind = 'target_due_soon' makes re-runs idempotent: duplicate inserts hit
 // P2002 and we treat that as "already notified — nothing to do".
@@ -152,12 +166,7 @@ export async function notifyTargetDueSoon(params: {
       },
     });
   } catch (err) {
-    if (
-      err instanceof Prisma.PrismaClientKnownRequestError &&
-      err.code === "P2002"
-    ) {
-      return null;
-    }
+    if (isExpectedCronError(err)) return null;
     throw err;
   }
 }
@@ -185,12 +194,7 @@ export async function notifyTargetOverdue(params: {
       },
     });
   } catch (err) {
-    if (
-      err instanceof Prisma.PrismaClientKnownRequestError &&
-      err.code === "P2002"
-    ) {
-      return null;
-    }
+    if (isExpectedCronError(err)) return null;
     throw err;
   }
 }

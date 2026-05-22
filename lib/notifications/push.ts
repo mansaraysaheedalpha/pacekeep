@@ -23,13 +23,30 @@ const PUBLIC = process.env.VAPID_PUBLIC_KEY;
 const PRIVATE = process.env.VAPID_PRIVATE_KEY;
 const SUBJECT = process.env.VAPID_SUBJECT;
 
-let vapidConfigured = false;
+// "unknown" — haven't tried yet
+// "ready"   — keys parsed, push is live
+// "absent"  — env vars missing (push silently no-ops; inbox still works)
+// "invalid" — env vars present but webpush couldn't parse them; we log once
+//             and stop trying so we don't spam the logs on every push.
+type VapidState = "unknown" | "ready" | "absent" | "invalid";
+let vapidState: VapidState = "unknown";
+
 function ensureVapidConfigured(): boolean {
-  if (vapidConfigured) return true;
-  if (!PUBLIC || !PRIVATE || !SUBJECT) return false;
-  webpush.setVapidDetails(SUBJECT, PUBLIC, PRIVATE);
-  vapidConfigured = true;
-  return true;
+  if (vapidState === "ready") return true;
+  if (vapidState === "absent" || vapidState === "invalid") return false;
+  if (!PUBLIC || !PRIVATE || !SUBJECT) {
+    vapidState = "absent";
+    return false;
+  }
+  try {
+    webpush.setVapidDetails(SUBJECT, PUBLIC, PRIVATE);
+    vapidState = "ready";
+    return true;
+  } catch (err) {
+    console.error("[push] VAPID setup failed — push disabled this process", err);
+    vapidState = "invalid";
+    return false;
+  }
 }
 
 export type PushPayload = {
@@ -122,6 +139,10 @@ export async function dispatchPushForNotifications(
 
   await Promise.allSettled(
     Array.from(byUser.entries()).map(async ([userId, rows]) => {
+      // Device-global count — the home-screen badge is one number across all
+      // the user's workspaces. The bell badge inside the app is per-workspace
+      // by design (you only see notifications for the workspace you're in);
+      // they're intentionally different numbers.
       const unreadCount = await prisma.notification.count({
         where: { userId, readAt: null },
       });

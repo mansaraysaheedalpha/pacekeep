@@ -10,6 +10,7 @@ import { todayUtc } from "@/lib/date";
 import {
   findTargetsDueOn,
   findTargetsOverdue,
+  isMemberOfWorkspace,
 } from "@/lib/db/queries/notifications";
 import {
   notifyTargetDueSoon,
@@ -48,9 +49,18 @@ export async function GET(req: NextRequest) {
   const overdue = await findTargetsOverdue(today);
 
   const minted = [];
+  let skippedExMember = 0;
 
   for (const t of dueTomorrow) {
     if (!t.ownerUserId) continue;
+    const stillMember = await isMemberOfWorkspace({
+      workspaceId: t.workspaceId,
+      userId: t.ownerUserId,
+    });
+    if (!stillMember) {
+      skippedExMember++;
+      continue;
+    }
     const n = await notifyTargetDueSoon({
       workspaceId: t.workspaceId,
       targetId: t.id,
@@ -63,6 +73,14 @@ export async function GET(req: NextRequest) {
 
   for (const t of overdue) {
     if (!t.ownerUserId) continue;
+    const stillMember = await isMemberOfWorkspace({
+      workspaceId: t.workspaceId,
+      userId: t.ownerUserId,
+    });
+    if (!stillMember) {
+      skippedExMember++;
+      continue;
+    }
     const n = await notifyTargetOverdue({
       workspaceId: t.workspaceId,
       targetId: t.id,
@@ -82,5 +100,6 @@ export async function GET(req: NextRequest) {
     ok: true,
     scanned: { dueTomorrow: dueTomorrow.length, overdue: overdue.length },
     minted: minted.length,
+    skippedExMember,
   });
 }

@@ -144,7 +144,10 @@ export async function clearPushSubscription(userId: string) {
     });
 }
 
-// For the cron route. Returns recipients with the relevant target loaded.
+// For the cron route. Returns candidates; the cron itself filters out any
+// whose owner has since left the workspace (we can't express that join in a
+// single Prisma `where` without a correlated subquery). Archived plans are
+// excluded here directly.
 export async function findTargetsDueOn(date: Date) {
   // Date-only comparison — the target.dueDate column is @db.Date.
   return prisma.target.findMany({
@@ -152,6 +155,7 @@ export async function findTargetsDueOn(date: Date) {
       dueDate: { equals: date },
       status: { not: "done" },
       ownerUserId: { not: null },
+      plan: { archivedAt: null },
     },
     include: {
       owner: { select: { id: true, name: true } },
@@ -166,12 +170,31 @@ export async function findTargetsOverdue(before: Date) {
       dueDate: { lt: before },
       status: { not: "done" },
       ownerUserId: { not: null },
+      plan: { archivedAt: null },
     },
     include: {
       owner: { select: { id: true, name: true } },
       plan: { select: { id: true, name: true } },
     },
   });
+}
+
+// True if userId is a member of workspaceId. Used by the cron to filter out
+// targets owned by ex-members.
+export async function isMemberOfWorkspace(params: {
+  workspaceId: string;
+  userId: string;
+}): Promise<boolean> {
+  const row = await prisma.workspaceMember.findUnique({
+    where: {
+      workspaceId_userId: {
+        workspaceId: params.workspaceId,
+        userId: params.userId,
+      },
+    },
+    select: { workspaceId: true },
+  });
+  return row !== null;
 }
 
 export type { NotificationKind };

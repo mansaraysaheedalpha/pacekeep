@@ -51,7 +51,7 @@ export function NotificationsInbox({
 }) {
   const router = useRouter();
   const [rows, setRows] = useState(initialRows);
-  const [_pending, startTransition] = useTransition();
+  const [, startTransition] = useTransition();
 
   const unreadCount = useMemo(
     () => rows.filter((r) => !r.readAt).length,

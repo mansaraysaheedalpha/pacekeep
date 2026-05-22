@@ -51,6 +51,14 @@ function urlBase64ToApplicationServerKey(base64: string): ArrayBuffer {
 
 type PushState = "unknown" | "unsupported" | "denied" | "prompt" | "granted";
 
+// Notification.permission returns "default" — the browser's spelling of "not
+// asked yet". Translate to our internal "prompt" so the union stays tidy.
+function readPermissionState(): PushState {
+  if (typeof Notification === "undefined") return "unsupported";
+  const p = Notification.permission;
+  return p === "default" ? "prompt" : p;
+}
+
 export function PreferencesScreen({
   initialPrefs,
   vapidPublicKey,
@@ -60,7 +68,7 @@ export function PreferencesScreen({
 }) {
   const router = useRouter();
   const [prefs, setPrefs] = useState(initialPrefs);
-  const [_pending, startTransition] = useTransition();
+  const [, startTransition] = useTransition();
   const [pushState, setPushState] = useState<PushState>("unknown");
   const [pushError, setPushError] = useState<string | null>(null);
 
@@ -74,7 +82,7 @@ export function PreferencesScreen({
       setPushState("unsupported");
       return;
     }
-    setPushState(Notification.permission as PushState);
+    setPushState(readPermissionState());
   }, []);
 
   function patch(part: Partial<Prefs>) {
@@ -101,7 +109,7 @@ export function PreferencesScreen({
     }
 
     const permission = await Notification.requestPermission();
-    setPushState(permission as PushState);
+    setPushState(permission === "default" ? "prompt" : permission);
     if (permission !== "granted") {
       setPushError(
         permission === "denied"
