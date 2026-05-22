@@ -106,12 +106,19 @@ export const updatePlanSchema = z
 export type UpdatePlanInput = z.input<typeof updatePlanSchema>;
 export type UpdatePlanOutput = z.output<typeof updatePlanSchema>;
 
+// L2 mutation idempotency. The client mints a UUID per mutation and passes
+// it here; the server replays cached results on retry. Optional so the
+// existing online-only sites work without changes; required when L2
+// queueing fires the action from the drain loop.
+const clientOpId = z.string().uuid().optional();
+
 export const createTargetSchema = z.object({
   planId: z.string().min(1, "Plan is required."),
   title: z.string().trim().min(1, "Title is required.").max(200, "Title is too long."),
   notes: z.string().max(5000).optional(),
   ownerUserId: optionalCuid,
   dueDate: optionalDateOnly,
+  clientOpId,
 });
 export type CreateTargetInput = z.input<typeof createTargetSchema>;
 export type CreateTargetOutput = z.output<typeof createTargetSchema>;
@@ -128,6 +135,7 @@ export const updateTargetSchema = z.object({
       if (v === null) return null;
       return new Date(`${v}T00:00:00.000Z`);
     }),
+  clientOpId,
 });
 export type UpdateTargetInput = z.input<typeof updateTargetSchema>;
 export type UpdateTargetOutput = z.output<typeof updateTargetSchema>;
@@ -135,6 +143,7 @@ export type UpdateTargetOutput = z.output<typeof updateTargetSchema>;
 export const updateTargetStatusSchema = z.object({
   id: z.string().min(1),
   status: z.enum(TARGET_STATUSES),
+  clientOpId,
 });
 export type UpdateTargetStatusInput = z.input<typeof updateTargetStatusSchema>;
 
@@ -143,11 +152,13 @@ export const assignTargetSchema = z.object({
   ownerUserId: z
     .union([z.string().min(1), z.null()])
     .transform((v) => (v === "" ? null : v)),
+  clientOpId,
 });
 export type AssignTargetInput = z.input<typeof assignTargetSchema>;
 
 export const deleteTargetSchema = z.object({
   id: z.string().min(1),
+  clientOpId,
 });
 export type DeleteTargetInput = z.input<typeof deleteTargetSchema>;
 

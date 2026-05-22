@@ -27,6 +27,7 @@ model User {
   notifications           Notification[]           @relation("NotificationRecipient")
   triggeredNotifications  Notification[]           @relation("NotificationActor")
   notificationPreferences NotificationPreferences?
+  appliedMutations        AppliedMutation[]
 
   @@map("users")
 }
@@ -228,4 +229,31 @@ model NotificationPreferences {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@map("notification_preferences")
+}
+
+// L2 offline-mutation idempotency. The client mints a UUID (`clientOpId`)
+// per mutation and stores it in the local queue. The server records
+// every accepted op here; on retry, the row is looked up and the cached
+// `result` is returned without re-running the mutation.
+//
+// `result` stores the action's full return shape — both ok and !ok forms
+// — so a replay returns exactly what the first call returned (including
+// validation errors). `userId` scopes the lookup so two clients can't
+// collide on the same UUID.
+//
+// Old rows can be garbage-collected by a cron after a generous TTL (e.g.
+// 30 days). Not implemented in v1; documented in PROJECT.md.
+model AppliedMutation {
+  id         String   @id @default(cuid())
+  clientOpId String   @map("client_op_id")
+  userId     String   @map("user_id")
+  action     String
+  result     Json     @default("{}") @db.JsonB
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([clientOpId, userId])
+  @@index([userId, createdAt])
+  @@map("applied_mutations")
 }

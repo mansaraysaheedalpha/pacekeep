@@ -5,14 +5,16 @@ import { ZodError } from "zod";
 
 import { getCurrentSession } from "@/lib/auth/session";
 import {
-  assignTarget,
-  createTarget,
-  deleteTarget,
+  assignTargetInTx,
+  createTargetInTx,
+  deleteTargetInTx,
   PlanReadOnlyError,
-  updateTarget,
-  updateTargetStatus,
+  updateTargetInTx,
+  updateTargetStatusInTx,
+  type TargetMutationResult,
   type TargetWithRelations,
 } from "@/lib/db/queries/targets";
+import { withIdempotency } from "@/lib/db/idempotency";
 import { dispatchPushForNotifications } from "@/lib/notifications/push";
 import {
   assignTargetSchema,
@@ -68,6 +70,13 @@ async function withReadOnlyGuard<T>(fn: () => Promise<T>): Promise<
   }
 }
 
+// Strip notifications before caching idempotent results — replays of a
+// queued mutation must never re-fire push.
+function stripNotifications(r: TargetMutationResult | null): TargetMutationResult | null {
+  if (!r) return r;
+  return { target: r.target, notifications: [] };
+}
+
 export async function createTargetAction(
   raw: CreateTargetInput,
 ): Promise<ActionResult<TargetWithRelations, keyof CreateTargetInput>> {
@@ -76,18 +85,26 @@ export async function createTargetAction(
   if (!parsed.success) return { ok: false, fieldErrors: fromZod(parsed.error) };
 
   const result = await withReadOnlyGuard(() =>
-    createTarget({
-      workspaceId: session.workspaceId,
-      userId: session.userId,
-      planId: parsed.data.planId,
-      title: parsed.data.title,
-      notes: parsed.data.notes ?? null,
-      ownerUserId: parsed.data.ownerUserId ?? null,
-      dueDate: parsed.data.dueDate ?? null,
-    }),
+    withIdempotency(
+      {
+        userId: session.userId,
+        clientOpId: parsed.data.clientOpId,
+        action: "createTarget",
+      },
+      (tx) =>
+        createTargetInTx(tx, {
+          workspaceId: session.workspaceId,
+          userId: session.userId,
+          planId: parsed.data.planId,
+          title: parsed.data.title,
+          notes: parsed.data.notes ?? null,
+          ownerUserId: parsed.data.ownerUserId ?? null,
+          dueDate: parsed.data.dueDate ?? null,
+        }),
+    ),
   );
   if (!result.ok) return { ok: false, fieldErrors: { form: READ_ONLY_ERR } };
-  const target = result.value;
+  const target = result.value.value;
   if (!target) {
     return { ok: false, fieldErrors: { form: "Plan not found in this workspace." } };
   }
@@ -104,17 +121,25 @@ export async function updateTargetAction(
   if (!parsed.success) return { ok: false, fieldErrors: fromZod(parsed.error) };
 
   const result = await withReadOnlyGuard(() =>
-    updateTarget({
-      workspaceId: session.workspaceId,
-      userId: session.userId,
-      id: parsed.data.id,
-      title: parsed.data.title,
-      notes: parsed.data.notes ?? undefined,
-      dueDate: parsed.data.dueDate ?? undefined,
-    }),
+    withIdempotency(
+      {
+        userId: session.userId,
+        clientOpId: parsed.data.clientOpId,
+        action: "updateTarget",
+      },
+      (tx) =>
+        updateTargetInTx(tx, {
+          workspaceId: session.workspaceId,
+          userId: session.userId,
+          id: parsed.data.id,
+          title: parsed.data.title,
+          notes: parsed.data.notes ?? undefined,
+          dueDate: parsed.data.dueDate ?? undefined,
+        }),
+    ),
   );
   if (!result.ok) return { ok: false, fieldErrors: { form: READ_ONLY_ERR } };
-  const target = result.value;
+  const target = result.value.value;
   if (!target) return { ok: false, fieldErrors: { form: "Target not found." } };
 
   revalidateTarget(target.id, target.planId);
@@ -129,20 +154,31 @@ export async function updateTargetStatusAction(
   if (!parsed.success) return { ok: false, fieldErrors: fromZod(parsed.error) };
 
   const result = await withReadOnlyGuard(() =>
-    updateTargetStatus({
-      workspaceId: session.workspaceId,
-      userId: session.userId,
-      id: parsed.data.id,
-      status: parsed.data.status,
-    }),
+    withIdempotency<TargetMutationResult | null>(
+      {
+        userId: session.userId,
+        clientOpId: parsed.data.clientOpId,
+        action: "updateTargetStatus",
+        serialize: stripNotifications,
+      },
+      (tx) =>
+        updateTargetStatusInTx(tx, {
+          workspaceId: session.workspaceId,
+          userId: session.userId,
+          id: parsed.data.id,
+          status: parsed.data.status,
+        }),
+    ),
   );
   if (!result.ok) return { ok: false, fieldErrors: { form: READ_ONLY_ERR } };
-  if (!result.value) return { ok: false, fieldErrors: { form: "Target not found." } };
+  if (!result.value.value) return { ok: false, fieldErrors: { form: "Target not found." } };
 
-  const { target, notifications } = result.value;
+  const { target, notifications } = result.value.value;
   revalidateTarget(target.id, target.planId);
-  // Fire-and-forget — push failures must not affect the action result.
-  void dispatchPushForNotifications(notifications);
+  // Only first apply dispatches push — replays return the cached (stripped) row.
+  if (!result.value.cached) {
+    void dispatchPushForNotifications(notifications);
+  }
   return { ok: true, data: target };
 }
 
@@ -154,24 +190,35 @@ export async function assignTargetAction(
   if (!parsed.success) return { ok: false, fieldErrors: fromZod(parsed.error) };
 
   const result = await withReadOnlyGuard(() =>
-    assignTarget({
-      workspaceId: session.workspaceId,
-      userId: session.userId,
-      id: parsed.data.id,
-      ownerUserId: parsed.data.ownerUserId,
-    }),
+    withIdempotency<TargetMutationResult | null>(
+      {
+        userId: session.userId,
+        clientOpId: parsed.data.clientOpId,
+        action: "assignTarget",
+        serialize: stripNotifications,
+      },
+      (tx) =>
+        assignTargetInTx(tx, {
+          workspaceId: session.workspaceId,
+          userId: session.userId,
+          id: parsed.data.id,
+          ownerUserId: parsed.data.ownerUserId,
+        }),
+    ),
   );
   if (!result.ok) return { ok: false, fieldErrors: { form: READ_ONLY_ERR } };
-  if (!result.value) {
+  if (!result.value.value) {
     return {
       ok: false,
       fieldErrors: { form: "Target or owner not found in this workspace." },
     };
   }
 
-  const { target, notifications } = result.value;
+  const { target, notifications } = result.value.value;
   revalidateTarget(target.id, target.planId);
-  void dispatchPushForNotifications(notifications);
+  if (!result.value.cached) {
+    void dispatchPushForNotifications(notifications);
+  }
   return { ok: true, data: target };
 }
 
@@ -183,13 +230,23 @@ export async function deleteTargetAction(
   if (!parsed.success) return { ok: false, fieldErrors: fromZod(parsed.error) };
 
   const result = await withReadOnlyGuard(() =>
-    deleteTarget({
-      workspaceId: session.workspaceId,
-      id: parsed.data.id,
-    }),
+    withIdempotency<boolean>(
+      {
+        userId: session.userId,
+        clientOpId: parsed.data.clientOpId,
+        action: "deleteTarget",
+      },
+      (tx) =>
+        deleteTargetInTx(tx, {
+          workspaceId: session.workspaceId,
+          id: parsed.data.id,
+        }),
+    ),
   );
   if (!result.ok) return { ok: false, fieldErrors: { form: READ_ONLY_ERR } };
-  if (!result.value) return { ok: false, fieldErrors: { form: "Target not found." } };
+  if (!result.value.value) {
+    return { ok: false, fieldErrors: { form: "Target not found." } };
+  }
 
   revalidatePath("/");
   return { ok: true, data: { id: parsed.data.id } };
