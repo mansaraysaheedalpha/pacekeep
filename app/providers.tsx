@@ -3,6 +3,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState } from "react";
 import { ToastHost } from "@/components/ui/toast";
+import { OfflineIndicator } from "@/components/offline-indicator";
 
 export function Providers({ children }: { children: React.ReactNode }) {
   const [client] = useState(
@@ -20,6 +21,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
 
   return (
     <QueryClientProvider client={client}>
+      <OfflineIndicator />
       {children}
       <ToastHost />
     </QueryClientProvider>

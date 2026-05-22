@@ -1,32 +1,58 @@
-feat: welcome code banner on Current Plan for admins
+feat: L1 read-only offline (stale-but-readable)
 
-Surfaces the workspace's active join code on the home screen for
-admin users so a brand-new founder can copy + share without
-navigating to Workspace Settings on their first visit.
+The service worker now caches authenticated pages on every successful
+navigation. When the network is gone, navigations serve the last
+cached HTML for that route instead of redirecting to /offline. The
+client paints a thin "you're offline — showing cached data" banner
+above the page header. Mutations still require the network and surface
+a clearer offline-aware toast on failure.
 
-UI (components/current-plan/welcome-code-banner.tsx)
-- Subtle brand-green card slotted between the plan title and the
-  install hint on the home variant.
-- Code is displayed monospace, large, and is its own copy button —
-  tap anywhere on the code box → navigator.clipboard.writeText →
-  brief "Copied" affordance, reverts after 1.8s.
-- Dismiss X in the corner; dismissal persisted per-(device,
-  workspace) in localStorage under
-  `pacekeep:welcome-code-dismissed:<workspaceId>` so dismissing in
-  one workspace doesn't dismiss for others if the user is admin of
-  multiple.
+Service worker (public/sw.js)
+- CACHE_VERSION bumped to v2 (forces a clean install on the next
+  load).
+- Three named caches: shell, pages, static. Activate handler purges
+  any other "pacekeep-*" cache it doesn't recognise.
+- Navigation handler: network-first with cache fallback for any GET
+  page request that isn't /api/* or an auth page. /signin and /signup
+  are never cached (no risk of showing the login form to a still-
+  signed-in user on stale revalidation). /api/* and /_next/data/* are
+  never cached either — server actions and RSC payloads must always
+  hit the network.
+- /_next/static/* (content-hashed) gets cache-first so the cached
+  HTML's JS bundles work offline.
+- Page cache capped at 40 entries (best-effort FIFO trim).
+- New message channel: { type: "FLUSH_PAGE_CACHE" } from the client
+  deletes the pages cache. The client triggers this on session-
+  changing events.
 
-Server (app/page.tsx)
-- When session.role === "admin", call listJoinCodes(workspaceId)
-  and pass the newest active code into CurrentPlanScreen via the
-  new `welcomeCode: string | null` prop. The listJoinCodes helper
-  already orders DESC and filters out revoked/expired/exhausted, so
-  active[0] is what we want.
-- Non-admins skip the fetch entirely — no extra DB hit for them.
+Client
+- lib/pwa/offline.ts — useOnlineStatus() hook + flushPageCache()
+  helper that posts FLUSH_PAGE_CACHE to the active SW.
+- components/offline-indicator.tsx — fixed banner pinned above the
+  sticky page header; visible only when navigator.onLine is false;
+  250ms debounce on the initial paint to avoid load-time flicker.
+  Mounted globally from app/providers.tsx so every authenticated
+  page picks it up.
+- components/ui/toast.tsx — showNetworkErrorToast now reads
+  navigator.onLine and prefers a clearer offline-aware message
+  ("You're offline. Your change wasn't saved — try again when you
+  reconnect.") instead of the generic retry copy.
 
-Wiring (components/current-plan/current-plan-screen.tsx)
-- New optional prop, gated on `headerVariant === "home"`. Plan
-  detail screens never show this. Banner renders only when both
-  conditions are met AND the client-side localStorage check passes.
+Cache invalidation on session changes
+Anywhere the app currently calls queryClient.clear() we also
+flushPageCache():
+- workspace-switcher (workspace switch)
+- profile-screen (workspace switch from profile, sign-out)
+- join-workspace-sheet (joined new workspace)
+- delete-workspace-sheet (deleted current workspace)
+- settings-screen (leave workspace)
+Sign-out was a server-redirecting form-action — converted to a
+client-handled button so we can flush both caches before the
+server-side redirect lands.
+
+Not in scope here
+- Offline writes — L2 will queue mutations locally and drain on
+  reconnect.
+- Local-first reads from a client store — L3.
 
 Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>

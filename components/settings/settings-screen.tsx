@@ -20,6 +20,7 @@ import { Input } from "@/components/ui/input";
 import { Sheet } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
 import { firstName, formatActivityTime } from "@/lib/date";
+import { flushPageCache } from "@/lib/pwa/offline";
 import {
   removeMemberAction,
   updateMemberRoleAction,
@@ -156,6 +157,7 @@ export function SettingsScreen({
         return;
       }
       queryClient.clear();
+      void flushPageCache();
       if (res.data.nextWorkspaceId) {
         router.replace("/");
         router.refresh();

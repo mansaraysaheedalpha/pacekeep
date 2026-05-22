@@ -17,6 +17,7 @@ import {
   updatePasswordAction,
 } from "@/app/_actions/profile";
 import { switchWorkspaceAction } from "@/app/_actions/workspaces";
+import { flushPageCache } from "@/lib/pwa/offline";
 import { EditFieldSheet } from "./edit-field-sheet";
 import { JoinWorkspaceSheet } from "./join-workspace-sheet";
 
@@ -50,6 +51,7 @@ export function ProfileScreen({
     const res = await switchWorkspaceAction({ workspaceId });
     if (res.ok) {
       queryClient.clear();
+      void flushPageCache();
       router.replace("/");
       router.refresh();
     }
@@ -151,14 +153,20 @@ export function ProfileScreen({
       </SettingsBlock>
 
       <section className="mt-6 px-5">
-        <form action={signOutAction}>
-          <button
-            type="submit"
-            className="w-full rounded-xl border border-rose-200 bg-white px-4 py-3 text-sm font-medium text-rose-700 hover:bg-rose-50"
-          >
-            Sign out
-          </button>
-        </form>
+        <button
+          type="button"
+          onClick={async () => {
+            // Wipe both client caches before the server-side redirect so the
+            // next signed-in user can't briefly see this user's cached page
+            // HTML during the network round-trip.
+            queryClient.clear();
+            await flushPageCache();
+            await signOutAction();
+          }}
+          className="w-full rounded-xl border border-rose-200 bg-white px-4 py-3 text-sm font-medium text-rose-700 hover:bg-rose-50"
+        >
+          Sign out
+        </button>
       </section>
 
       <EditFieldSheet

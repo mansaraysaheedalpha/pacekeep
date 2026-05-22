@@ -101,15 +101,23 @@ export function ToastHost() {
   );
 }
 
-// Convenience wrapper used by the network-error path. We treat any thrown or
-// rejected promise inside a mutation as a "couldn't save" — the user should
-// retry. The action's discriminated-union failure path (zod error etc.) does
-// NOT go through this; it shows inline field errors instead.
+// Convenience wrapper used by the network-error path. Treat thrown promises
+// from a mutation as a "couldn't save" event. The action's discriminated-
+// union failure path (zod error etc.) does NOT go through this — it shows
+// inline field errors instead.
+//
+// When the browser thinks we're offline, we give a slightly clearer
+// message so the user understands the change wasn't lost in the void —
+// it's waiting on their connection.
 export function showNetworkErrorToast(message?: string): void {
+  const offline =
+    typeof navigator !== "undefined" && navigator.onLine === false;
   showToast({
     kind: "error",
     message:
       message ??
-      "Couldn't save. Check your connection and try again.",
+      (offline
+        ? "You're offline. Your change wasn't saved — try again when you reconnect."
+        : "Couldn't save. Check your connection and try again."),
   });
 }

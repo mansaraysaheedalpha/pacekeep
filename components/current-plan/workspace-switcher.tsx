@@ -8,6 +8,7 @@ import { Check } from "lucide-react";
 import { Sheet } from "@/components/ui/sheet";
 import { Avatar } from "@/components/ui/avatar";
 import { switchWorkspaceAction } from "@/app/_actions/workspaces";
+import { flushPageCache } from "@/lib/pwa/offline";
 
 export type WorkspaceMembership = {
   workspaceId: string;
@@ -42,6 +43,7 @@ export function WorkspaceSwitcher({
         // tenant's targets / activity for the briefly-stale moment before
         // the server re-renders the page.
         queryClient.clear();
+        void flushPageCache();
         router.replace("/");
         router.refresh();
       }

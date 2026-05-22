@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Sheet } from "@/components/ui/sheet";
 import { joinWorkspaceAction } from "@/app/_actions/workspaces";
+import { flushPageCache } from "@/lib/pwa/offline";
 
 export function JoinWorkspaceSheet({
   open,
@@ -35,6 +36,7 @@ export function JoinWorkspaceSheet({
       const res = await joinWorkspaceAction({ code });
       if (res.ok) {
         queryClient.clear();
+        void flushPageCache();
         router.replace("/");
         router.refresh();
         close();

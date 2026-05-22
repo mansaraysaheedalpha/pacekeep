@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Sheet } from "@/components/ui/sheet";
 import { deleteWorkspaceAction } from "@/app/_actions/workspaces";
+import { flushPageCache } from "@/lib/pwa/offline";
 
 export function DeleteWorkspaceSheet({
   open,
@@ -44,6 +45,7 @@ export function DeleteWorkspaceSheet({
         return;
       }
       queryClient.clear();
+      void flushPageCache();
       if (res.data.nextWorkspaceId) {
         router.replace("/");
         router.refresh();
