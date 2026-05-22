@@ -1,39 +1,32 @@
-feat: self-serve workspace creation at /signup
+feat: welcome code banner on Current Plan for admins
 
-Adds a "Start a team" path to /signup alongside the existing "Join a
-team" path. New tenants can now provision themselves without operator
-intervention — the chicken-and-egg of "you need a join code to sign
-up but only admins can mint codes" is broken by minting the founder
-as admin + their first join code in the same transaction as the
-account.
+Surfaces the workspace's active join code on the home screen for
+admin users so a brand-new founder can copy + share without
+navigating to Workspace Settings on their first visit.
 
-UI
-- /signup now has a Join a team / Start a team tab toggle. The Join
-  path is the previous form. The Start path replaces the join-code
-  field with a workspace-name field.
+UI (components/current-plan/welcome-code-banner.tsx)
+- Subtle brand-green card slotted between the plan title and the
+  install hint on the home variant.
+- Code is displayed monospace, large, and is its own copy button —
+  tap anywhere on the code box → navigator.clipboard.writeText →
+  brief "Copied" affordance, reverts after 1.8s.
+- Dismiss X in the corner; dismissal persisted per-(device,
+  workspace) in localStorage under
+  `pacekeep:welcome-code-dismissed:<workspaceId>` so dismissing in
+  one workspace doesn't dismiss for others if the user is admin of
+  multiple.
 
-Server (app/_actions/auth.ts)
-- createWorkspaceSignUpAction:
-    1) zod-validates the four inputs (name, email, password,
-       workspaceName);
-    2) short-circuits email-taken with a clean field error;
-    3) inside a transaction: derives a unique slug from the workspace
-       name (suffixes -2, -3, ... on collision, up to -99 before
-       giving up), creates workspace + user + admin membership +
-       initial join code;
-    4) signs the user in via Credentials.
-- P2002 catches on (email) and (slug) translated to the right field
-  errors so the form surfaces them inline.
+Server (app/page.tsx)
+- When session.role === "admin", call listJoinCodes(workspaceId)
+  and pass the newest active code into CurrentPlanScreen via the
+  new `welcomeCode: string | null` prop. The listJoinCodes helper
+  already orders DESC and filters out revoked/expired/exhausted, so
+  active[0] is what we want.
+- Non-admins skip the fetch entirely — no extra DB hit for them.
 
-Helpers
-- lib/workspace-slug.ts — pure baseSlugFromName() with NFKD
-  normalisation, diacritic stripping (via a RegExp built from \u
-  escapes to keep source ASCII), kebab-case collapsing.
-
-PROJECT.md
-- New "Tenant onboarding" section explaining both paths and noting
-  that "Start a team" is intentionally public — no creator gate. The
-  v1.1 path is documented in case the no-gate decision needs
-  revisiting.
+Wiring (components/current-plan/current-plan-screen.tsx)
+- New optional prop, gated on `headerVariant === "home"`. Plan
+  detail screens never show this. Banner renders only when both
+  conditions are met AND the client-side localStorage check passes.
 
 Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>

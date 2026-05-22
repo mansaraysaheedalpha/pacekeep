@@ -9,6 +9,7 @@ import {
   getWorkspaceMembers,
 } from "@/lib/db/queries/targets";
 import { getMembershipsForUser } from "@/lib/db/queries/workspaces";
+import { listJoinCodes } from "@/lib/db/queries/join-codes";
 import { countUnreadForUser } from "@/lib/db/queries/notifications";
 import { CurrentPlanScreen } from "@/components/current-plan/current-plan-screen";
 import { NoCurrentPlanState } from "@/components/current-plan/plan-empty-state";
@@ -40,6 +41,16 @@ export default async function HomePage() {
     name: m.workspace.name,
     role: m.role as "admin" | "member",
   }));
+
+  // Admins get a copy-friendly invite code on the home screen so a fresh
+  // founder doesn't have to dig through Settings on their first visit.
+  // Dismissed per (device, workspace) via localStorage on the client side.
+  let welcomeCode: string | null = null;
+  if (session.role === "admin") {
+    const { active } = await listJoinCodes(session.workspaceId);
+    // listJoinCodes orders by createdAt DESC — pick the newest active code.
+    welcomeCode = active[0]?.code ?? null;
+  }
 
   if (!plan) {
     return (
@@ -75,6 +86,7 @@ export default async function HomePage() {
       readOnly={isPlanReadOnly(plan)}
       headerVariant="home"
       unreadCount={unreadCount}
+      welcomeCode={welcomeCode}
     />
   );
 }

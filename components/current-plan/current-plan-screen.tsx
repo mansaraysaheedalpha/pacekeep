@@ -19,6 +19,7 @@ import { Sheet } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { NotificationBellPresentation } from "@/components/notifications/notification-bell-presentation";
 import { InstallHintBanner } from "@/components/install-hint-banner";
+import { WelcomeCodeBanner } from "./welcome-code-banner";
 import { StatCards } from "./stat-cards";
 import { TargetCard } from "./target-card";
 import { WorkspacePill } from "./workspace-pill";
@@ -55,6 +56,8 @@ export type CurrentPlanScreenProps = {
   headerVariant?: "home" | "detail";
   backHref?: string;
   unreadCount?: number;
+  // Admin-only, home-variant-only. Shown until dismissed (localStorage).
+  welcomeCode?: string | null;
 };
 
 export function CurrentPlanScreen({
@@ -68,6 +71,7 @@ export function CurrentPlanScreen({
   headerVariant = "home",
   backHref = "/plans",
   unreadCount = 0,
+  welcomeCode = null,
 }: CurrentPlanScreenProps) {
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -188,6 +192,10 @@ export function CurrentPlanScreen({
           ) : null}
         </p>
       </section>
+
+      {headerVariant === "home" && welcomeCode ? (
+        <WelcomeCodeBanner workspaceId={plan.workspaceId} code={welcomeCode} />
+      ) : null}
 
       {headerVariant === "home" ? <InstallHintBanner /> : null}
 
