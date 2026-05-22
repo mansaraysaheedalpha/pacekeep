@@ -19,6 +19,7 @@ import { Label } from "@/components/ui/label";
 import { Sheet } from "@/components/ui/sheet";
 import { StatusPill } from "@/components/ui/status-pill";
 import { Textarea } from "@/components/ui/textarea";
+import { NotificationBellPresentation } from "@/components/notifications/notification-bell-presentation";
 import { targetKeys } from "@/components/current-plan/target-keys";
 import {
   toClientTarget,
@@ -44,12 +45,14 @@ export function TargetDetailScreen({
   initialActivity,
   members,
   readOnly = false,
+  unreadCount = 0,
 }: {
   workspaceName: string;
   initialTarget: ClientTarget;
   initialActivity: ClientActivityRow[];
   members: ClientMember[];
   readOnly?: boolean;
+  unreadCount?: number;
 }) {
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -242,18 +245,21 @@ export function TargetDetailScreen({
           <ArrowLeft className="h-5 w-5" />
         </Link>
         <span className="text-sm font-medium text-gray-600">{workspaceName}</span>
-        {readOnly ? (
-          <div className="w-10" aria-hidden />
-        ) : (
-          <button
-            type="button"
-            aria-label="More"
-            onClick={() => setConfirmDeleteOpen(true)}
-            className="grid h-10 w-10 place-items-center rounded-full text-gray-700 hover:bg-gray-100"
-          >
-            <MoreVertical className="h-5 w-5" />
-          </button>
-        )}
+        <div className="flex items-center gap-1">
+          <NotificationBellPresentation unread={unreadCount} />
+          {readOnly ? (
+            <div className="w-10" aria-hidden />
+          ) : (
+            <button
+              type="button"
+              aria-label="More"
+              onClick={() => setConfirmDeleteOpen(true)}
+              className="grid h-10 w-10 place-items-center rounded-full text-gray-700 hover:bg-gray-100"
+            >
+              <MoreVertical className="h-5 w-5" />
+            </button>
+          )}
+        </div>
       </header>
 
       {readOnly ? (
@@ -378,7 +384,7 @@ export function TargetDetailScreen({
           value={notesDraft}
           onChange={(e) => setNotesDraft(e.target.value)}
           placeholder={readOnly ? "No notes" : "Anything worth remembering."}
-          className="mt-1.5 min-h-[120px]"
+          className="mt-1.5 min-h-30"
           disabled={readOnly}
           readOnly={readOnly}
         />

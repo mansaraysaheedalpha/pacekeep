@@ -9,6 +9,7 @@ const TENANT_MODELS = new Set<string>([
   "Plan",
   "Target",
   "TargetActivity",
+  "Notification",
 ]);
 
 // scopedDb returns a Prisma client whose reads and writes are automatically

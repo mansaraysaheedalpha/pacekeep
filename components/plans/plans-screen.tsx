@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ArrowLeft, ListPlus, Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { NotificationBellPresentation } from "@/components/notifications/notification-bell-presentation";
 import { PlanCard, type PlanCardData } from "./plan-card";
 import { NewPlanSheet } from "./new-plan-sheet";
 
@@ -12,6 +13,7 @@ export function PlansScreen({
   current,
   upcoming,
   past,
+  unreadCount = 0,
   // Used by the New Plan sheet to auto-suggest dates and decide whether to
   // show the carry-over checkbox.
   carryOverSource,
@@ -19,6 +21,7 @@ export function PlansScreen({
   current: PlanCardData | null;
   upcoming: PlanCardData[];
   past: PlanCardData[];
+  unreadCount?: number;
   carryOverSource: {
     id: string;
     name: string;
@@ -41,7 +44,7 @@ export function PlansScreen({
           <ArrowLeft className="h-5 w-5" />
         </Link>
         <h1 className="text-base font-semibold text-gray-900">Plans</h1>
-        <div className="w-10" />
+        <NotificationBellPresentation unread={unreadCount} />
       </header>
 
       {empty ? (

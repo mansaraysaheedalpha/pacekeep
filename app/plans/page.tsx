@@ -5,6 +5,7 @@ import {
   countUnfinishedTargets,
   getAllPlansWithCounts,
 } from "@/lib/db/queries/plans";
+import { countUnreadForUser } from "@/lib/db/queries/notifications";
 import { PlansScreen } from "@/components/plans/plans-screen";
 import type { PlanCardData } from "@/components/plans/plan-card";
 
@@ -32,7 +33,13 @@ function toCard(p: {
 
 export default async function PlansPage() {
   const session = await getCurrentSession();
-  const { current, upcoming, past } = await getAllPlansWithCounts(session.workspaceId);
+  const [{ current, upcoming, past }, unreadCount] = await Promise.all([
+    getAllPlansWithCounts(session.workspaceId),
+    countUnreadForUser({
+      workspaceId: session.workspaceId,
+      userId: session.userId,
+    }),
+  ]);
 
   // The "carry-over source" for the New Plan sheet is whichever plan most
   // recently ended (current first, otherwise the latest past plan).
@@ -47,6 +54,7 @@ export default async function PlansPage() {
       current={current ? toCard(current) : null}
       upcoming={upcoming.map(toCard)}
       past={past.map(toCard)}
+      unreadCount={unreadCount}
       carryOverSource={
         carrySource
           ? {

@@ -8,6 +8,7 @@ import {
   getTargetById,
   getWorkspaceMembers,
 } from "@/lib/db/queries/targets";
+import { countUnreadForUser } from "@/lib/db/queries/notifications";
 import { TargetDetailScreen } from "@/components/target-detail/target-detail-screen";
 import { toClientTarget } from "@/components/current-plan/types";
 
@@ -27,7 +28,7 @@ export default async function TargetDetailPage({
   const target = await getTargetById(session.workspaceId, id);
   if (!target) notFound();
 
-  const [workspace, activity, members, plan] = await Promise.all([
+  const [workspace, activity, members, plan, unreadCount] = await Promise.all([
     prisma.workspace.findUnique({
       where: { id: session.workspaceId },
       select: { name: true },
@@ -35,6 +36,10 @@ export default async function TargetDetailPage({
     getTargetActivity(session.workspaceId, target.id),
     getWorkspaceMembers(session.workspaceId),
     getPlanById(session.workspaceId, target.planId),
+    countUnreadForUser({
+      workspaceId: session.workspaceId,
+      userId: session.userId,
+    }),
   ]);
 
   if (!workspace) redirect("/signin");
@@ -61,6 +66,7 @@ export default async function TargetDetailPage({
         email: m.user.email,
       }))}
       readOnly={readOnly}
+      unreadCount={unreadCount}
     />
   );
 }

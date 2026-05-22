@@ -8,6 +8,7 @@ import {
   getWorkspaceMembers,
 } from "@/lib/db/queries/targets";
 import { getMembershipsForUser } from "@/lib/db/queries/workspaces";
+import { countUnreadForUser } from "@/lib/db/queries/notifications";
 import { CurrentPlanScreen } from "@/components/current-plan/current-plan-screen";
 import { NoCurrentPlanState } from "@/components/current-plan/plan-empty-state";
 import { toClientTarget } from "@/components/current-plan/types";
@@ -16,13 +17,17 @@ export default async function HomePage() {
   const session = await getOptionalSession();
   if (!session) redirect("/signin");
 
-  const [workspace, plan, memberships] = await Promise.all([
+  const [workspace, plan, memberships, unreadCount] = await Promise.all([
     prisma.workspace.findUnique({
       where: { id: session.workspaceId },
       select: { id: true, name: true },
     }),
     getCurrentPlan(session.workspaceId),
     getMembershipsForUser(session.userId),
+    countUnreadForUser({
+      workspaceId: session.workspaceId,
+      userId: session.userId,
+    }),
   ]);
 
   if (!workspace) redirect("/signin");
@@ -66,6 +71,7 @@ export default async function HomePage() {
       currentUserId={session.userId}
       readOnly={isPlanReadOnly(plan)}
       headerVariant="home"
+      unreadCount={unreadCount}
     />
   );
 }

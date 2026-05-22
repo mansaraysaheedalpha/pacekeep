@@ -19,11 +19,14 @@ model User {
   createdAt    DateTime @default(now()) @map("created_at")
   updatedAt    DateTime @updatedAt @map("updated_at")
 
-  memberships      WorkspaceMember[]
-  createdJoinCodes WorkspaceJoinCode[] @relation("JoinCodeCreatedBy")
-  ownedTargets     Target[]            @relation("TargetOwner")
-  createdTargets   Target[]            @relation("TargetCreatedBy")
-  targetActivity   TargetActivity[]
+  memberships             WorkspaceMember[]
+  createdJoinCodes        WorkspaceJoinCode[]      @relation("JoinCodeCreatedBy")
+  ownedTargets            Target[]                 @relation("TargetOwner")
+  createdTargets          Target[]                 @relation("TargetCreatedBy")
+  targetActivity          TargetActivity[]
+  notifications           Notification[]           @relation("NotificationRecipient")
+  triggeredNotifications  Notification[]           @relation("NotificationActor")
+  notificationPreferences NotificationPreferences?
 
   @@map("users")
 }
@@ -40,6 +43,7 @@ model Workspace {
   plans          Plan[]
   targets        Target[]
   targetActivity TargetActivity[]
+  notifications  Notification[]
 
   @@map("workspaces")
 }
@@ -94,8 +98,9 @@ model Plan {
   createdAt   DateTime  @default(now()) @map("created_at")
   updatedAt   DateTime  @updatedAt @map("updated_at")
 
-  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  targets   Target[]
+  workspace     Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  targets       Target[]
+  notifications Notification[]
 
   @@index([workspaceId, startsOn])
   @@index([workspaceId, archivedAt])
@@ -126,13 +131,14 @@ model Target {
   createdAt       DateTime     @default(now()) @map("created_at")
   updatedAt       DateTime     @updatedAt @map("updated_at")
 
-  workspace   Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  plan        Plan             @relation(fields: [planId], references: [id], onDelete: Cascade)
-  owner       User?            @relation("TargetOwner", fields: [ownerUserId], references: [id], onDelete: SetNull)
-  creator     User?            @relation("TargetCreatedBy", fields: [createdBy], references: [id], onDelete: SetNull)
-  carriedFrom Target?          @relation("TargetCarriedOver", fields: [carriedOverFrom], references: [id], onDelete: SetNull)
-  carriedTo   Target[]         @relation("TargetCarriedOver")
-  activity    TargetActivity[]
+  workspace     Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  plan          Plan             @relation(fields: [planId], references: [id], onDelete: Cascade)
+  owner         User?            @relation("TargetOwner", fields: [ownerUserId], references: [id], onDelete: SetNull)
+  creator       User?            @relation("TargetCreatedBy", fields: [createdBy], references: [id], onDelete: SetNull)
+  carriedFrom   Target?          @relation("TargetCarriedOver", fields: [carriedOverFrom], references: [id], onDelete: SetNull)
+  carriedTo     Target[]         @relation("TargetCarriedOver")
+  activity      TargetActivity[]
+  notifications Notification[]
 
   @@index([workspaceId])
   @@index([planId])
@@ -167,4 +173,59 @@ model TargetActivity {
   @@index([targetId, createdAt])
   @@index([workspaceId, createdAt])
   @@map("target_activity")
+}
+
+enum NotificationKind {
+  target_assigned
+  target_due_soon
+  target_overdue
+  target_completed_by_other
+  plan_activity
+
+  @@map("notification_kind")
+}
+
+model Notification {
+  id          String           @id @default(cuid())
+  workspaceId String           @map("workspace_id")
+  userId      String           @map("user_id")
+  kind        NotificationKind
+  targetId    String?          @map("target_id")
+  planId      String?          @map("plan_id")
+  actorUserId String?          @map("actor_user_id")
+  payload     Json             @default("{}") @db.JsonB
+  readAt      DateTime?        @map("read_at")
+  createdAt   DateTime         @default(now()) @map("created_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User      @relation("NotificationRecipient", fields: [userId], references: [id], onDelete: Cascade)
+  target    Target?   @relation(fields: [targetId], references: [id], onDelete: SetNull)
+  plan      Plan?     @relation(fields: [planId], references: [id], onDelete: SetNull)
+  actor     User?     @relation("NotificationActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([userId, workspaceId, createdAt(sort: Desc)])
+  // Per-target dedupe for due-soon / overdue is enforced by PARTIAL UNIQUE
+  // INDEXES added in the migration SQL — Prisma's schema language doesn't
+  // model partial indexes yet (v6). See migration for the WHERE clauses.
+  @@map("notifications")
+}
+
+model NotificationPreferences {
+  id                           String    @id @default(cuid())
+  userId                       String    @unique @map("user_id")
+  pushEnabled                  Boolean   @default(true) @map("push_enabled")
+  notifyTargetAssigned         Boolean   @default(true) @map("notify_target_assigned")
+  notifyTargetDueSoon          Boolean   @default(true) @map("notify_target_due_soon")
+  notifyTargetOverdue          Boolean   @default(true) @map("notify_target_overdue")
+  notifyTargetCompletedByOther Boolean   @default(false) @map("notify_target_completed_by_other")
+  notifyPlanActivity           Boolean   @default(false) @map("notify_plan_activity")
+  pushSubscription             Json?     @map("push_subscription") @db.JsonB
+  pushSubscriptionUpdatedAt    DateTime? @map("push_subscription_updated_at")
+  createdAt                    DateTime  @default(now()) @map("created_at")
+  updatedAt                    DateTime  @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("notification_preferences")
 }

@@ -13,6 +13,7 @@ import {
   updateTargetStatus,
   type TargetWithRelations,
 } from "@/lib/db/queries/targets";
+import { dispatchPushForNotifications } from "@/lib/notifications/push";
 import {
   assignTargetSchema,
   createTargetSchema,
@@ -136,10 +137,12 @@ export async function updateTargetStatusAction(
     }),
   );
   if (!result.ok) return { ok: false, fieldErrors: { form: READ_ONLY_ERR } };
-  const target = result.value;
-  if (!target) return { ok: false, fieldErrors: { form: "Target not found." } };
+  if (!result.value) return { ok: false, fieldErrors: { form: "Target not found." } };
 
+  const { target, notifications } = result.value;
   revalidateTarget(target.id, target.planId);
+  // Fire-and-forget — push failures must not affect the action result.
+  void dispatchPushForNotifications(notifications);
   return { ok: true, data: target };
 }
 
@@ -159,15 +162,16 @@ export async function assignTargetAction(
     }),
   );
   if (!result.ok) return { ok: false, fieldErrors: { form: READ_ONLY_ERR } };
-  const target = result.value;
-  if (!target) {
+  if (!result.value) {
     return {
       ok: false,
       fieldErrors: { form: "Target or owner not found in this workspace." },
     };
   }
 
+  const { target, notifications } = result.value;
   revalidateTarget(target.id, target.planId);
+  void dispatchPushForNotifications(notifications);
   return { ok: true, data: target };
 }
 

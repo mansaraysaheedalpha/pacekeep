@@ -1,0 +1,177 @@
+import "server-only";
+
+import { Prisma, type NotificationKind } from "@prisma/client";
+import { prisma } from "@/lib/db/prisma";
+
+// Inbox window: anything older than 30 days is hidden. Cleanup of the actual
+// rows is a future concern; the index covers the query either way.
+const INBOX_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+
+const notificationInclude = {
+  actor: { select: { id: true, name: true } },
+  target: { select: { id: true, title: true } },
+  plan: { select: { id: true, name: true } },
+} satisfies Prisma.NotificationInclude;
+
+export type NotificationRow = Prisma.NotificationGetPayload<{
+  include: typeof notificationInclude;
+}>;
+
+export async function listNotificationsForUser(params: {
+  workspaceId: string;
+  userId: string;
+  limit?: number;
+}): Promise<NotificationRow[]> {
+  const limit = Math.min(params.limit ?? 50, 100);
+  const cutoff = new Date(Date.now() - INBOX_WINDOW_MS);
+  return prisma.notification.findMany({
+    where: {
+      workspaceId: params.workspaceId,
+      userId: params.userId,
+      createdAt: { gt: cutoff },
+    },
+    include: notificationInclude,
+    orderBy: { createdAt: "desc" },
+    take: limit,
+  });
+}
+
+export async function countUnreadForUser(params: {
+  workspaceId: string;
+  userId: string;
+}): Promise<number> {
+  return prisma.notification.count({
+    where: {
+      workspaceId: params.workspaceId,
+      userId: params.userId,
+      readAt: null,
+    },
+  });
+}
+
+// Mark-as-read verifies ownership via the where clause — a malicious client
+// passing someone else's notification id will get count=0.
+export async function markNotificationRead(params: {
+  notificationId: string;
+  userId: string;
+}): Promise<boolean> {
+  const r = await prisma.notification.updateMany({
+    where: { id: params.notificationId, userId: params.userId, readAt: null },
+    data: { readAt: new Date() },
+  });
+  return r.count > 0;
+}
+
+export async function markAllReadForUser(params: {
+  workspaceId: string;
+  userId: string;
+}): Promise<number> {
+  const r = await prisma.notification.updateMany({
+    where: {
+      workspaceId: params.workspaceId,
+      userId: params.userId,
+      readAt: null,
+    },
+    data: { readAt: new Date() },
+  });
+  return r.count;
+}
+
+// Get-or-create — a user has exactly one preferences row, created lazily.
+export async function getOrCreatePreferences(userId: string) {
+  return prisma.notificationPreferences.upsert({
+    where: { userId },
+    update: {},
+    create: { userId },
+  });
+}
+
+export type PreferencesPatch = Partial<{
+  pushEnabled: boolean;
+  notifyTargetAssigned: boolean;
+  notifyTargetDueSoon: boolean;
+  notifyTargetOverdue: boolean;
+  notifyTargetCompletedByOther: boolean;
+  notifyPlanActivity: boolean;
+}>;
+
+export async function updatePreferences(userId: string, patch: PreferencesPatch) {
+  return prisma.notificationPreferences.upsert({
+    where: { userId },
+    create: { userId, ...patch },
+    update: patch,
+  });
+}
+
+// Web Push subscription storage. The shape is whatever PushSubscription.toJSON()
+// returns — we don't introspect it here.
+export async function setPushSubscription(
+  userId: string,
+  subscription: unknown,
+) {
+  return prisma.notificationPreferences.upsert({
+    where: { userId },
+    create: {
+      userId,
+      pushSubscription: subscription as Prisma.InputJsonValue,
+      pushSubscriptionUpdatedAt: new Date(),
+    },
+    update: {
+      pushSubscription: subscription as Prisma.InputJsonValue,
+      pushSubscriptionUpdatedAt: new Date(),
+    },
+  });
+}
+
+export async function clearPushSubscription(userId: string) {
+  await prisma.notificationPreferences
+    .update({
+      where: { userId },
+      data: {
+        pushSubscription: Prisma.JsonNull,
+        pushSubscriptionUpdatedAt: new Date(),
+      },
+    })
+    .catch((err) => {
+      // P2025 = row not found — equivalent to "no subscription to clear".
+      if (
+        err instanceof Prisma.PrismaClientKnownRequestError &&
+        err.code === "P2025"
+      ) {
+        return;
+      }
+      throw err;
+    });
+}
+
+// For the cron route. Returns recipients with the relevant target loaded.
+export async function findTargetsDueOn(date: Date) {
+  // Date-only comparison — the target.dueDate column is @db.Date.
+  return prisma.target.findMany({
+    where: {
+      dueDate: { equals: date },
+      status: { not: "done" },
+      ownerUserId: { not: null },
+    },
+    include: {
+      owner: { select: { id: true, name: true } },
+      plan: { select: { id: true, name: true } },
+    },
+  });
+}
+
+export async function findTargetsOverdue(before: Date) {
+  return prisma.target.findMany({
+    where: {
+      dueDate: { lt: before },
+      status: { not: "done" },
+      ownerUserId: { not: null },
+    },
+    include: {
+      owner: { select: { id: true, name: true } },
+      plan: { select: { id: true, name: true } },
+    },
+  });
+}
+
+export type { NotificationKind };

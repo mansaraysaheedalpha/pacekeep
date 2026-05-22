@@ -32,6 +32,23 @@ Environment variables to set in the Vercel dashboard (Project → Settings → E
 | `DATABASE_URL` | Neon connection string (use the direct, non-pooled URL — Prisma migrate doesn't work over the PgBouncer pooler) |
 | `NEXTAUTH_SECRET` | A random base64 secret (`openssl rand -base64 32`) |
 | `NEXTAUTH_URL` | The full deployed URL, e.g. `https://pacekeep.vercel.app` |
+| `VAPID_PUBLIC_KEY` | Server-side VAPID public key. Generate once: `npx web-push generate-vapid-keys` |
+| `VAPID_PRIVATE_KEY` | Server-side VAPID private key (same command — keep secret) |
+| `NEXT_PUBLIC_VAPID_PUBLIC_KEY` | Same value as `VAPID_PUBLIC_KEY` — exposed to the browser so the service worker can subscribe |
+| `VAPID_SUBJECT` | `mailto:` URL the push provider can use to contact you, e.g. `mailto:saheed@pacekeep.app` |
+| `CRON_SECRET` | Random base64 used by `/api/cron/notifications` to verify it was invoked by Vercel Cron. Vercel sends it as `Authorization: Bearer <secret>` automatically |
+
+### Push notifications + cron
+
+The push fan-out is configured by env. Without VAPID keys set, push silently no-ops and the inbox at `/notifications` still works — push is progressive enhancement.
+
+The cron at `/api/cron/notifications` runs daily at 07:00 UTC (see `vercel.json`). It scans for targets due tomorrow / past due and mints `target_due_soon` / `target_overdue` notifications. Idempotent — partial unique indexes in the `add_notifications` migration prevent duplicates if the cron re-runs the same day.
+
+To test the cron locally:
+```powershell
+$env:CRON_SECRET = "your-secret"
+curl -H "Authorization: Bearer $env:CRON_SECRET" http://localhost:3000/api/cron/notifications
+```
 
 **Seeding production once.** The seed script is *not* part of the build (it would re-run on every deploy). After the first successful deploy, seed the production DB once from your laptop:
 

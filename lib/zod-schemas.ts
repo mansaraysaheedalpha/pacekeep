@@ -208,6 +208,30 @@ export const updateEmailSchema = z.object({
 });
 export type UpdateEmailInput = z.input<typeof updateEmailSchema>;
 
+// Notification preferences — partial patch shape. Every field optional; the
+// server applies whichever the client sent.
+export const updatePreferencesSchema = z.object({
+  pushEnabled: z.boolean().optional(),
+  notifyTargetAssigned: z.boolean().optional(),
+  notifyTargetDueSoon: z.boolean().optional(),
+  notifyTargetOverdue: z.boolean().optional(),
+  notifyTargetCompletedByOther: z.boolean().optional(),
+  notifyPlanActivity: z.boolean().optional(),
+});
+export type UpdatePreferencesInput = z.input<typeof updatePreferencesSchema>;
+
+// Web Push subscription payload — shape mandated by the browser
+// (PushSubscription.toJSON). Validate the keys we'll need; pass-through the rest.
+export const pushSubscriptionSchema = z.object({
+  endpoint: z.string().url(),
+  expirationTime: z.number().nullable().optional(),
+  keys: z.object({
+    p256dh: z.string().min(1),
+    auth: z.string().min(1),
+  }),
+});
+export type PushSubscriptionInput = z.input<typeof pushSubscriptionSchema>;
+
 export const updatePasswordSchema = z
   .object({
     currentPassword: z.string().min(1, "Enter your current password."),

@@ -7,6 +7,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ChevronRight, Plus } from "lucide-react";
 
 import { Avatar } from "@/components/ui/avatar";
+import { NotificationBellPresentation } from "@/components/notifications/notification-bell-presentation";
 import { cn } from "@/lib/utils";
 import { signOutAction } from "@/app/_actions/auth";
 import {
@@ -28,10 +29,12 @@ export function ProfileScreen({
   user,
   currentWorkspaceId,
   memberships,
+  unreadCount = 0,
 }: {
   user: { id: string; name: string; email: string };
   currentWorkspaceId: string;
   memberships: ProfileMembership[];
+  unreadCount?: number;
 }) {
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -62,7 +65,7 @@ export function ProfileScreen({
           <ArrowLeft className="h-5 w-5" />
         </Link>
         <h1 className="text-base font-semibold text-gray-900">Profile</h1>
-        <div className="w-10" />
+        <NotificationBellPresentation unread={unreadCount} />
       </header>
 
       <section className="flex flex-col items-center px-5 pt-6 text-center">
@@ -119,12 +122,28 @@ export function ProfileScreen({
       </SettingsBlock>
 
       <SettingsBlock title="Notifications">
-        <Row
-          label="Notification preferences"
-          value="Coming in Slice 4"
-          onClick={() => undefined}
-          disabled
-        />
+        <ul className="overflow-hidden rounded-2xl border border-gray-200 bg-white">
+          <li>
+            <Link
+              href="/notifications"
+              className="flex w-full items-center justify-between gap-3 px-4 py-3 hover:bg-gray-50"
+            >
+              <span className="text-sm font-medium text-gray-900">Inbox</span>
+              <ChevronRight className="h-4 w-4 text-gray-400" />
+            </Link>
+          </li>
+          <li className="border-t border-gray-100">
+            <Link
+              href="/notifications/preferences"
+              className="flex w-full items-center justify-between gap-3 px-4 py-3 hover:bg-gray-50"
+            >
+              <span className="text-sm font-medium text-gray-900">
+                Notification preferences
+              </span>
+              <ChevronRight className="h-4 w-4 text-gray-400" />
+            </Link>
+          </li>
+        </ul>
       </SettingsBlock>
 
       <section className="mt-6 px-5">

@@ -1,8 +1,12 @@
 import "server-only";
 
-import { Prisma, TargetStatus } from "@prisma/client";
+import { Prisma, TargetStatus, type Notification } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { todayUtc } from "@/lib/date";
+import {
+  notifyTargetAssigned,
+  notifyTargetCompletedByOther,
+} from "@/lib/notifications/fan-out";
 
 // Every mutation in this file writes a TargetActivity row in the same
 // transaction. If anything bypasses these helpers (which it shouldn't), the
@@ -202,12 +206,19 @@ export async function updateTarget(params: {
   });
 }
 
+// Mutation result type that also carries any notification rows the
+// transaction minted, so the action layer can dispatch push after commit.
+export type TargetMutationResult = {
+  target: TargetWithRelations;
+  notifications: Notification[];
+};
+
 export async function updateTargetStatus(params: {
   workspaceId: string;
   userId: string;
   id: string;
   status: TargetStatus;
-}): Promise<TargetWithRelations | null> {
+}): Promise<TargetMutationResult | null> {
   const { workspaceId, userId, id, status } = params;
 
   return prisma.$transaction(async (tx) => {
@@ -221,12 +232,12 @@ export async function updateTargetStatus(params: {
       select: { archivedAt: true, endsOn: true },
     });
     if (plan) assertPlanWritable(plan);
-    if (current.status === status) return current;
+    if (current.status === status) {
+      return { target: current, notifications: [] };
+    }
 
     const completedAt =
-      status === "done"
-        ? current.completedAt ?? new Date()
-        : null;
+      status === "done" ? current.completedAt ?? new Date() : null;
 
     const updated = await tx.target.update({
       where: { id },
@@ -244,7 +255,31 @@ export async function updateTargetStatus(params: {
       },
     });
 
-    return updated;
+    // Notify the creator when someone else marks their target done.
+    const notifications: Notification[] = [];
+    if (
+      status === "done" &&
+      current.status !== "done" &&
+      current.createdBy &&
+      current.createdBy !== userId
+    ) {
+      const actor = await tx.user.findUnique({
+        where: { id: userId },
+        select: { name: true },
+      });
+      const n = await notifyTargetCompletedByOther(tx, {
+        workspaceId,
+        targetId: id,
+        planId: current.planId,
+        targetTitle: current.title,
+        actorUserId: userId,
+        actorName: actor?.name ?? "Someone",
+        creatorUserId: current.createdBy,
+      });
+      if (n) notifications.push(n);
+    }
+
+    return { target: updated, notifications };
   });
 }
 
@@ -253,7 +288,7 @@ export async function assignTarget(params: {
   userId: string;
   id: string;
   ownerUserId: string | null;
-}): Promise<TargetWithRelations | null> {
+}): Promise<TargetMutationResult | null> {
   const { workspaceId, userId, id, ownerUserId } = params;
 
   return prisma.$transaction(async (tx) => {
@@ -267,14 +302,19 @@ export async function assignTarget(params: {
       select: { archivedAt: true, endsOn: true },
     });
     if (plan) assertPlanWritable(plan);
-    if (current.ownerUserId === ownerUserId) return current;
+    if (current.ownerUserId === ownerUserId) {
+      return { target: current, notifications: [] };
+    }
 
     // If assigning to someone, ensure they're a member of the same workspace.
+    let newOwnerName: string | null = null;
     if (ownerUserId) {
       const member = await tx.workspaceMember.findUnique({
         where: { workspaceId_userId: { workspaceId, userId: ownerUserId } },
+        include: { user: { select: { name: true } } },
       });
       if (!member) return null;
+      newOwnerName = member.user.name;
     }
 
     const updated = await tx.target.update({
@@ -289,11 +329,34 @@ export async function assignTarget(params: {
         targetId: id,
         userId,
         action: "assigned",
-        payload: { from: current.ownerUserId, to: ownerUserId },
+        payload: {
+          from: current.ownerUserId,
+          to: ownerUserId,
+          toName: newOwnerName,
+        },
       },
     });
 
-    return updated;
+    // Notify the new owner if it's not the actor themselves.
+    const notifications: Notification[] = [];
+    if (ownerUserId && ownerUserId !== userId) {
+      const actor = await tx.user.findUnique({
+        where: { id: userId },
+        select: { name: true },
+      });
+      const n = await notifyTargetAssigned(tx, {
+        workspaceId,
+        targetId: id,
+        planId: current.planId,
+        targetTitle: current.title,
+        actorUserId: userId,
+        actorName: actor?.name ?? "Someone",
+        recipientUserId: ownerUserId,
+      });
+      if (n) notifications.push(n);
+    }
+
+    return { target: updated, notifications };
   });
 }
 

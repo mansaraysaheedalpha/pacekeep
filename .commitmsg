@@ -1,42 +1,84 @@
-Slice 3.1: review fixes (session freshness, admin reachability, polish)
+Slice 4: notifications
 
-Self-review of Slice 3 caught a security hole and a UX dead-end, plus a
-few smaller bugs and cleanups.
+Adds the full notifications surface — in-app inbox, push, preferences,
+and a daily scheduled job — plus the shared activity-describe helper
+the Slice 4 prompt called for.
 
-Critical
-- getCurrentSession() now verifies the live workspace_members row on
-  every call (in lib/auth/session.ts). JWT cookies are stateless, so a
-  removed user would still have a session pinned to the departed
-  workspace — every workspaceId-scoped query would return data they
-  shouldn't see. Now: if the membership is gone we transparently switch
-  the session to another workspace they're a member of, or redirect to
-  /signin. Live role beats stale JWT role too.
-- First member of a workspace with zero existing members becomes admin
-  on signup (app/_actions/auth.ts) and on joinWorkspaceByCode
-  (lib/db/queries/workspaces.ts). Previously the seed created
-  workspaces without admins and signups always assigned 'member', so
-  Settings → Generate Code, Rename, Delete, Make admin were all
-  unreachable forever.
-- Seed gains ensureFirstMemberIsAdmin() — idempotent backfill that
-  promotes the earliest-joined member of any admin-less workspace.
-  Applied to live DB.
+Schema (migration: add_notifications)
+- notifications + notification_preferences tables with the
+  five-kind enum.
+- PostgreSQL partial unique indexes for per-(user, target) dedupe of
+  target_due_soon and target_overdue, declared directly in the
+  migration SQL (Prisma 6's schema language doesn't model partial
+  indexes yet — Prisma is unaware they exist, the DB enforces them).
+- Partial index on (user, workspace) WHERE read_at IS NULL to keep
+  the bell-badge count cheap.
+- notifications added to scopedDb tenant model list.
 
-Bugs
-- profile-screen dead conditional `field: ... ? 'value' : 'value'`
-  collapsed to plain 'value'.
-- Target mutations and plan archive now revalidate /plans and
-  /plans/[id] in addition to / and /targets/[id].
-- deleteWorkspace tolerates P2025 (already-deleted race).
+Shared describe helper (lib/activity/describe.ts)
+- describeActivity() — single source of truth for activity-log text;
+  used by the target detail screen and (in the inbox) for the push
+  body. Handles carry-over rows distinctly.
+- describeNotification() — kind+payload → { title, body } for inbox
+  rendering and push payloads.
 
-Cleanup
-- Removed unused createPlan and getAllPlans (replaced by
-  createPlanWithCarryOver and getAllPlansWithCounts in Slice 3).
-- Dropped obsolete casts in auth.config.ts and session.ts now that
-  next-auth.d.ts augments Session and JWT.
+Fan-out (lib/notifications/fan-out.ts)
+- notifyTargetAssigned + notifyTargetCompletedByOther are called from
+  inside the existing transactions in updateTargetStatus /
+  assignTarget (lib/db/queries/targets.ts). Each reads the recipient's
+  preferences inside the same tx; per-kind preference suppresses the
+  in-app row, push_enabled is a separate master switch enforced in
+  push.ts. Cron-driven notifyTargetDueSoon / notifyTargetOverdue
+  tolerate P2002 (the partial unique indexes are the dedupe).
 
-Polish
-- describe() in activity-log.tsx renders carry-over rows specially
-  ("carried this target forward from a previous plan" / "carried this
-  target over to a new plan") and recognises seeded targets.
+Push (lib/notifications/push.ts)
+- Lazy VAPID config — push silently no-ops if keys aren't set, so the
+  inbox keeps working in environments without keys. 410 Gone from the
+  push provider clears the stored subscription.
+- dispatchPushForNotifications is fire-and-forget from the actions
+  (`void dispatchPushForNotifications(notifications)`) so push
+  failures never affect the action's return value.
+
+Cron (app/api/cron/notifications/route.ts)
+- Daily 07:00 UTC via vercel.json. Verifies the Authorization: Bearer
+  <CRON_SECRET> header in constant time. Scans for targets due
+  tomorrow / past due, fans out via the partial-unique-index dedupe,
+  then dispatches push.
+
+Service worker (public/sw.js)
+- Push + notificationclick handlers, navigator.setAppBadge update on
+  every push.
+
+Server actions (app/_actions/notifications.ts)
+- markNotificationReadAction (idempotent), markAllReadAction,
+  updatePreferencesAction, subscribePushAction, unsubscribePushAction.
+
+UI
+- /notifications inbox with empty state, unread tint, optimistic
+  mark-read, "Mark all read" link.
+- /notifications/preferences with master push toggle and five per-kind
+  toggles. Push toggle handles the full permission + service-worker
+  + pushManager.subscribe dance; graceful messaging for unsupported
+  browsers and denied permission.
+- NotificationBell split into a server fetcher and a client-safe
+  presentation component to avoid pulling server-only into client
+  bundles. Server pages count unread once and pass through; client
+  screens render the presentation with the count.
+- Bell wired into / (Current Plan), /plans, /targets/[id], /profile.
+- Profile "Coming in Slice 4" stub replaced with real links to
+  /notifications and /notifications/preferences.
+- Target detail activity log now uses the shared describeActivity().
+
+Docs
+- .env.example lists VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY /
+  NEXT_PUBLIC_VAPID_PUBLIC_KEY / VAPID_SUBJECT / CRON_SECRET.
+- SETUP.md documents how to generate the keypair and how to test the
+  cron endpoint locally with curl + Authorization header.
+
+Out of scope per the prompt: no live-update / WebSocket, no
+notification grouping, no per-target mute, no email/SMS. "A loses
+ownership" notifications are not minted on reassignment — the
+notification_kind enum has no clean fit and v1 leaves it as a known
+gap.
 
 Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>

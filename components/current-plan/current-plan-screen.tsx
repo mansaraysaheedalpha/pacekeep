@@ -7,7 +7,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
   Archive,
-  Bell,
   CalendarDays,
   Menu,
   MoreVertical,
@@ -18,6 +17,7 @@ import {
 
 import { Sheet } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
+import { NotificationBellPresentation } from "@/components/notifications/notification-bell-presentation";
 import { StatCards } from "./stat-cards";
 import { TargetCard } from "./target-card";
 import { WorkspacePill } from "./workspace-pill";
@@ -53,6 +53,7 @@ export type CurrentPlanScreenProps = {
   // "detail" — shows back arrow + workspace name + kebab (with archive)
   headerVariant?: "home" | "detail";
   backHref?: string;
+  unreadCount?: number;
 };
 
 export function CurrentPlanScreen({
@@ -65,6 +66,7 @@ export function CurrentPlanScreen({
   readOnly = false,
   headerVariant = "home",
   backHref = "/plans",
+  unreadCount = 0,
 }: CurrentPlanScreenProps) {
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -137,17 +139,7 @@ export function CurrentPlanScreen({
               onClick={canSwitch ? () => setSwitcherOpen(true) : undefined}
             />
             <div className="flex items-center gap-1">
-              <button
-                type="button"
-                aria-label="Notifications"
-                className="relative grid h-10 w-10 place-items-center rounded-full text-gray-700 hover:bg-gray-100"
-              >
-                <Bell className="h-5 w-5" />
-                <span
-                  aria-hidden
-                  className="absolute right-2 top-2 h-2 w-2 rounded-full bg-rose-500 ring-2 ring-gray-50"
-                />
-              </button>
+              <NotificationBellPresentation unread={unreadCount} />
               <button
                 type="button"
                 aria-label="Menu"
