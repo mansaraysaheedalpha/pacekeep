@@ -9,10 +9,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Sheet } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
-import { createTargetAction } from "@/app/_actions/targets";
-import type { CreateTargetInput } from "@/lib/zod-schemas";
+import { showNetworkErrorToast, showToast } from "@/components/ui/toast";
+import { dispatchMutation } from "@/lib/offline/drain";
 import { z } from "zod";
-import { toClientTarget, type ClientMember, type ClientTarget } from "./types";
+import { type ClientMember, type ClientTarget } from "./types";
 
 // Form-only schema: validates the user's typed input (all strings). The server
 // action re-validates and transforms with the canonical `createTargetSchema`.
@@ -31,13 +31,20 @@ export function NewTargetSheet({
   open,
   onClose,
   planId,
+  workspaceId,
+  currentUserId,
   members,
   onCreated,
 }: {
   open: boolean;
   onClose: () => void;
   planId: string;
+  workspaceId: string;
+  currentUserId: string;
   members: ClientMember[];
+  // Called with an optimistic ClientTarget — uses the clientOpId as a
+  // temporary id offline. The drain controller will fire router.refresh()
+  // on applied so the real row replaces the temp one.
   onCreated: (t: ClientTarget) => void;
 }) {
   const [pending, startTransition] = useTransition();
@@ -46,7 +53,6 @@ export function NewTargetSheet({
     register,
     handleSubmit,
     reset,
-    setError,
     formState: { errors },
   } = useForm<Form>({
     resolver: zodResolver(formSchema),
@@ -62,7 +68,7 @@ export function NewTargetSheet({
   const onSubmit = handleSubmit((values) => {
     setFormError(null);
     startTransition(async () => {
-      const payload: CreateTargetInput = {
+      const args = {
         planId,
         title: values.title,
         notes: values.notes && values.notes.length > 0 ? values.notes : undefined,
@@ -72,22 +78,59 @@ export function NewTargetSheet({
             : undefined,
         dueDate:
           values.dueDate && values.dueDate.length > 0 ? values.dueDate : undefined,
-      } as CreateTargetInput;
+      };
 
-      const result = await createTargetAction(payload);
-      if (result.ok) {
-        onCreated(toClientTarget(result.data));
+      try {
+        const res = await dispatchMutation({
+          action: "createTarget",
+          args,
+          userId: currentUserId,
+          workspaceId,
+          targetId: null,
+          planId,
+        });
+
+        if (res.kind === "conflict") {
+          setFormError(res.error);
+          return;
+        }
+
+        // Optimistically render the new target in the list using the
+        // clientOpId as a temporary id. On `applied` the DrainController
+        // fires router.refresh() and the real row replaces the temp;
+        // on `queued`, the temp persists until reconnect.
+        const owner =
+          args.ownerUserId
+            ? members.find((m) => m.userId === args.ownerUserId) ?? null
+            : null;
+        const optimistic: ClientTarget = {
+          id: res.clientOpId,
+          planId,
+          workspaceId,
+          title: values.title,
+          notes: args.notes ?? null,
+          status: "todo",
+          dueDate:
+            args.dueDate
+              ? new Date(`${args.dueDate}T00:00:00.000Z`).toISOString()
+              : null,
+          completedAt: null,
+          ownerUserId: args.ownerUserId ?? null,
+          ownerName: owner?.name ?? null,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
+        onCreated(optimistic);
         close();
-        return;
+        if (res.kind === "queued") {
+          showToast({
+            kind: "info",
+            message: "Saved locally — will sync when you reconnect.",
+          });
+        }
+      } catch (_err) {
+        showNetworkErrorToast();
       }
-      const { fieldErrors } = result;
-      if (fieldErrors.title) setError("title", { message: fieldErrors.title });
-      if (fieldErrors.notes) setError("notes", { message: fieldErrors.notes });
-      if (fieldErrors.ownerUserId)
-        setError("ownerUserId", { message: fieldErrors.ownerUserId });
-      if (fieldErrors.dueDate)
-        setError("dueDate", { message: fieldErrors.dueDate });
-      if (fieldErrors.form) setFormError(fieldErrors.form);
     });
   });
 

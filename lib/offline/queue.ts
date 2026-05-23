@@ -150,6 +150,7 @@ export async function enqueueMutation(input: EnqueueInput): Promise<void> {
     status: "pending",
     attempts: 0,
     lastError: null,
+    serverResult: null,
     createdAt: now,
     updatedAt: now,
   };
@@ -212,7 +213,11 @@ export async function listMutations(params: {
 export async function markStatus(
   clientOpId: string,
   status: MutationStatus,
-  opts: { error?: string | null; incrementAttempts?: boolean } = {},
+  opts: {
+    error?: string | null;
+    incrementAttempts?: boolean;
+    serverResult?: unknown;
+  } = {},
 ): Promise<void> {
   if (isUnavailable()) return;
   let workspaceId: string | undefined;
@@ -235,6 +240,8 @@ export async function markStatus(
           lastError:
             opts.error === undefined ? row.lastError : opts.error ?? null,
           attempts: opts.incrementAttempts ? row.attempts + 1 : row.attempts,
+          serverResult:
+            opts.serverResult === undefined ? row.serverResult : opts.serverResult,
           updatedAt: Date.now(),
         };
         const putReq = store.put(next);

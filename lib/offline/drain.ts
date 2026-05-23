@@ -93,7 +93,14 @@ export async function drainQueue(params: {
         const outcome = await step(next);
 
         if (outcome.kind === "applied") {
-          await markStatus(next.clientOpId, "applied");
+          await markStatus(next.clientOpId, "applied", {
+            // Persist the server's response so waitForMutation can
+            // hand it back to a caller that's still awaiting (online
+            // path) or so a per-row sync hook can reconcile to the
+            // server-confirmed shape (offline-then-online path).
+            serverResult:
+              outcome.result.ok ? outcome.result.data : null,
+          });
           // Purge after a grace window so the UI can briefly show "synced".
           setTimeout(() => {
             void deleteMutation(next.clientOpId);
@@ -146,7 +153,7 @@ export async function enqueueAndDispatch(
 }
 
 export type ResolvedMutation =
-  | { kind: "applied"; clientOpId: string }
+  | { kind: "applied"; clientOpId: string; serverResult: unknown }
   | { kind: "conflict"; clientOpId: string; error: string };
 
 // Wait for a specific queued mutation to reach a terminal state
@@ -162,7 +169,11 @@ export function waitForMutation(clientOpId: string): Promise<ResolvedMutation> {
           if (!row) return;
           if (row.status === "applied") {
             unsubscribe();
-            resolve({ kind: "applied", clientOpId });
+            resolve({
+              kind: "applied",
+              clientOpId,
+              serverResult: row.serverResult,
+            });
           } else if (row.status === "conflict") {
             unsubscribe();
             resolve({
@@ -187,6 +198,11 @@ export function waitForMutation(clientOpId: string): Promise<ResolvedMutation> {
 // Online-but-slow: we wait up to `onlineTimeoutMs` for the queue to
 // drain this entry. If it doesn't finish in time, treat as queued (the
 // drain loop will continue in the background).
+export type DispatchOutcome =
+  | { kind: "applied"; clientOpId: string; serverResult: unknown }
+  | { kind: "queued"; clientOpId: string }
+  | { kind: "conflict"; clientOpId: string; error: string };
+
 export async function dispatchMutation(params: {
   action: QueueableAction;
   args: Record<string, unknown>;
@@ -195,11 +211,7 @@ export async function dispatchMutation(params: {
   targetId: string | null;
   planId: string | null;
   onlineTimeoutMs?: number;
-}): Promise<
-  | { kind: "applied"; clientOpId: string }
-  | { kind: "queued"; clientOpId: string }
-  | { kind: "conflict"; clientOpId: string; error: string }
-> {
+}): Promise<DispatchOutcome> {
   const offline =
     typeof navigator !== "undefined" && navigator.onLine === false;
 
@@ -217,11 +229,7 @@ export async function dispatchMutation(params: {
   }
 
   const timeoutMs = params.onlineTimeoutMs ?? 8000;
-  const race = await Promise.race<
-    | { kind: "applied"; clientOpId: string }
-    | { kind: "conflict"; clientOpId: string; error: string }
-    | { kind: "timeout" }
-  >([
+  const race = await Promise.race<DispatchOutcome | { kind: "timeout" }>([
     waitForMutation(clientOpId),
     new Promise((r) => setTimeout(() => r({ kind: "timeout" }), timeoutMs)),
   ]);

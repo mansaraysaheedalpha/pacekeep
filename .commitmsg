@@ -1,60 +1,54 @@
-feat(l2 slab 3): dispatcher + drain loop + first wired call site
+feat(l2 slab 4): all target mutations through dispatch + conflict banner
 
-End-to-end offline writes for status changes. The other four target
-mutations follow in Slab 4 along with the per-row sync UI.
+L2 is now feature-complete. Every target mutation survives offline,
+applies via the dedupe layer (Slab 1), and unblocks via a global
+banner when the server rejects an entry.
 
-Drain engine
-- lib/offline/dispatcher.ts — narrow switch from QueueableAction +
-  args to the corresponding server action. Attaches the clientOpId
-  so the server-side idempotency layer (Slab 1) dedupes replays.
-- lib/offline/drain.ts —
-  - drainQueue(userId, workspaceId): FIFO loop, one mutation at a
-    time, single in-flight via a module-scoped flag. Bails on the
-    first transport error (no point retrying offline; the next
-    online/enqueue event resumes).
-  - Step outcomes: applied → markStatus("applied") + purge after
-    30s; retry → bump attempts, MAX_ATTEMPTS=5 before parking as
-    conflict; conflict → halt loop so later edits don't apply atop
-    a rejected earlier edit.
-  - enqueueAndDispatch(): adds a row + kicks the drain.
-  - waitForMutation(clientOpId): subscribes to queue events,
-    resolves when the entry hits applied / conflict.
-  - dispatchMutation(): the public call-site API. Online → race
-    waitForMutation against an 8s timeout; offline → return
-    "queued" immediately. Three outcomes: applied / queued /
-    conflict.
+Call sites refactored
+- target-detail-screen.tsx:
+    title (inline edit), notes (debounced auto-save), due date,
+    owner picker, delete — all route through dispatchMutation.
+    Each handler:
+      - applies the optimistic local patch first;
+      - on "applied": refreshes server data;
+      - on "queued": stays optimistic + info toast ("Saved
+        locally — will sync when you reconnect"). Notes
+        auto-save skips the toast so every keystroke doesn't
+        interrupt;
+      - on "conflict": rolls back + error toast with the server's
+        message.
+    Direct server-action imports removed (createTarget /
+    updateTarget / assignTarget / deleteTarget) — they're only
+    reached via the dispatcher now.
+- new-target-sheet.tsx: createTarget through dispatch. Renders an
+  optimistic ClientTarget with the clientOpId as a temporary id so
+  the new card appears in the list immediately; the
+  DrainController fires router.refresh() on the "applied" event
+  so the server-confirmed row replaces the temp one. Now requires
+  workspaceId + currentUserId props from CurrentPlanScreen.
 
-Drain controller (app/drain-controller.tsx + drain-controller-server.tsx)
-- Mounted in root layout. Server wrapper reads the active session
-  once per request and hands (userId, workspaceId) to the client
-  controller. Controller fires drainQueue on mount, on `online`
-  event, and on every "enqueue" queue event.
+Server-result threading (lib/offline)
+- types.ts: QueuedMutation gains `serverResult: unknown | null`;
+  EnqueueInput omits it (drain populates).
+- queue.ts: enqueueMutation initialises to null; markStatus accepts
+  an optional `serverResult` write.
+- drain.ts: on "applied", persists outcome.result.data into the
+  row. waitForMutation and dispatchMutation hand it back to
+  callers awaiting that specific mutation. DispatchOutcome
+  exported.
 
-Call site: target-detail-screen.tsx
-- Status mutation no longer calls updateTargetStatusAction directly.
-  Routes through dispatchMutation. Three outcomes:
-    applied  → router.refresh() reconciles server state
-    queued   → "Saved locally — will sync when you reconnect" toast;
-               optimistic UI stands; drain handles persistence
-    conflict → rollback + showNetworkErrorToast
-- New required prop currentUserId so the enqueued row carries the
-  owning user (we never drain another user's queue).
+DrainController refresh-on-applied
+- The controller now subscribes to status transitions and fires
+  router.refresh() when any mutation in the queue applies. This is
+  what makes optimistic createTarget temp cards reconcile to the
+  real server row without each call site wiring its own listener.
 
-Queue cleanup wired
-- profile-screen sign-out: clearMutationsFor({ userId }).
-- settings-screen leave-workspace: clearMutationsFor({ userId,
-  workspaceId }).
-- delete-workspace-sheet: same (now also takes currentUserId +
-  workspaceId props).
-- Workspace SWITCH deliberately doesn't clear: mutations queued for
-  the source workspace are still valid and should drain.
-
-Notes
-- Other four target mutations (update / assign / create / delete)
-  still take the direct-server-action path until Slab 4 also
-  refactors them and adds per-row sync indicators.
-- The conflict halt is intentionally strict (one bad mutation
-  blocks later ones for the same workspace). Slab 4 surfaces the
-  conflict in the UI so the user can dismiss it and unblock drain.
+ConflictBanner (components/offline/conflict-banner.tsx)
+- Lists `conflict`-state mutations for the active (userId,
+  workspaceId). Surfaces a red fixed banner per conflict with the
+  server's message; dismiss deletes the entry and kicks the drain
+  so any mutations queued behind it get to run.
+- Mounted by the existing drain-controller-server wrapper alongside
+  the DrainController — both get the live session scope.
 
 Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>

@@ -240,6 +240,8 @@ export function CurrentPlanScreen({
           open={sheetOpen}
           onClose={() => setSheetOpen(false)}
           planId={plan.id}
+          workspaceId={plan.workspaceId}
+          currentUserId={currentUserId}
           members={members}
           onCreated={onCreated}
         />

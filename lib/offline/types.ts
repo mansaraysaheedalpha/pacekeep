@@ -53,13 +53,25 @@ export type QueuedMutation = {
   status: MutationStatus;
   attempts: number;
   lastError: string | null;
+  // Server's response for the most recent apply. Populated when status
+  // transitions to "applied" so callers awaiting this mutation can
+  // pick up the server-confirmed shape (e.g. the freshly-minted target
+  // row from createTarget with the real id, not the clientOpId).
+  // null for any other state.
+  serverResult: unknown | null;
   createdAt: number;
   updatedAt: number;
 };
 
 // What enqueue() accepts — everything user-supplied. The queue layer
-// fills in the bookkeeping fields.
+// fills in the bookkeeping fields (status, attempts, timestamps) and
+// the drain fills in serverResult on apply.
 export type EnqueueInput = Omit<
   QueuedMutation,
-  "status" | "attempts" | "lastError" | "createdAt" | "updatedAt"
+  | "status"
+  | "attempts"
+  | "lastError"
+  | "serverResult"
+  | "createdAt"
+  | "updatedAt"
 >;

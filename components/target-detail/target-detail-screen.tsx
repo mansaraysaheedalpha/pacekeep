@@ -6,11 +6,9 @@ import Link from "next/link";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Calendar, MoreVertical, Trash2 } from "lucide-react";
 
-import {
-  assignTargetAction,
-  deleteTargetAction,
-  updateTargetAction,
-} from "@/app/_actions/targets";
+// Target mutations no longer call server actions directly — every
+// mutation routes through dispatchMutation (see below) so it can survive
+// offline. The server-action imports are gone with their last call.
 import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -21,7 +19,6 @@ import { Textarea } from "@/components/ui/textarea";
 import { NotificationBellPresentation } from "@/components/notifications/notification-bell-presentation";
 import { targetKeys } from "@/components/current-plan/target-keys";
 import {
-  toClientTarget,
   type ClientMember,
   type ClientTarget,
 } from "@/components/current-plan/types";
@@ -160,7 +157,7 @@ export function TargetDetailScreen({
     statusMutation.mutate(s);
   }
 
-  // --- owner
+  // --- owner (queued, optimistic + rollback on conflict)
   function onPickOwner(userId: string | null) {
     setOwnerOpen(false);
     if (userId === target.ownerUserId) return;
@@ -172,13 +169,28 @@ export function TargetDetailScreen({
     });
     (async () => {
       try {
-        const res = await assignTargetAction({ id: target.id, ownerUserId: userId });
-        if (!res.ok) {
+        const res = await dispatchMutation({
+          action: "assignTarget",
+          args: { id: target.id, ownerUserId: userId },
+          userId: currentUserId,
+          workspaceId: target.workspaceId,
+          targetId: target.id,
+          planId: target.planId,
+        });
+        if (res.kind === "conflict") {
           patchLocalTarget(previous);
-          showNetworkErrorToast(res.fieldErrors.form);
+          showNetworkErrorToast(res.error);
           return;
         }
-        patchLocalTarget(toClientTarget(res.data));
+        if (res.kind === "queued") {
+          showToast({
+            kind: "info",
+            message: "Saved locally — will sync when you reconnect.",
+          });
+          return;
+        }
+        // applied — optimistic patch above already reflects the change;
+        // refresh picks up any server normalization (timestamps etc).
         router.refresh();
       } catch (_err) {
         patchLocalTarget(previous);
@@ -207,15 +219,39 @@ export function TargetDetailScreen({
     }
     setSavingTitle(true);
     setTitleError(null);
-    const res = await updateTargetAction({ id: target.id, title: trimmed });
-    setSavingTitle(false);
-    if (!res.ok) {
-      setTitleError(res.fieldErrors.title ?? res.fieldErrors.form ?? "Could not save.");
-      return;
-    }
-    patchLocalTarget(toClientTarget(res.data));
+    // Optimistically apply the new title locally so the UI swaps even
+    // while the mutation is in flight (or queued offline).
+    patchLocalTarget({ title: trimmed });
     setEditingTitle(false);
-    router.refresh();
+    try {
+      const res = await dispatchMutation({
+        action: "updateTarget",
+        args: { id: target.id, title: trimmed },
+        userId: currentUserId,
+        workspaceId: target.workspaceId,
+        targetId: target.id,
+        planId: target.planId,
+      });
+      setSavingTitle(false);
+      if (res.kind === "conflict") {
+        setTitleError(res.error);
+        // Re-open the editor so the user can correct or cancel.
+        setTitleDraft(trimmed);
+        setEditingTitle(true);
+        return;
+      }
+      if (res.kind === "queued") {
+        showToast({
+          kind: "info",
+          message: "Saved locally — will sync when you reconnect.",
+        });
+        return;
+      }
+      router.refresh();
+    } catch (_err) {
+      setSavingTitle(false);
+      showNetworkErrorToast();
+    }
   }
 
   // --- notes (debounced auto-save)
@@ -227,17 +263,33 @@ export function TargetDetailScreen({
     setNotesSaved(false);
     notesDebounceRef.current = setTimeout(async () => {
       try {
-        const res = await updateTargetAction({
-          id: target.id,
-          notes: notesDraft.length === 0 ? null : notesDraft,
+        const res = await dispatchMutation({
+          action: "updateTarget",
+          args: {
+            id: target.id,
+            notes: notesDraft.length === 0 ? null : notesDraft,
+          },
+          userId: currentUserId,
+          workspaceId: target.workspaceId,
+          targetId: target.id,
+          planId: target.planId,
         });
         setNotesSaving(false);
-        if (res.ok) {
-          patchLocalTarget(toClientTarget(res.data));
+        if (res.kind === "applied") {
+          patchLocalTarget({
+            notes: notesDraft.length === 0 ? null : notesDraft,
+          });
           setNotesSaved(true);
           router.refresh();
+        } else if (res.kind === "queued") {
+          // Offline: keep the local notes; don't fire a toast for the
+          // notes auto-save since it would interrupt every keystroke.
+          patchLocalTarget({
+            notes: notesDraft.length === 0 ? null : notesDraft,
+          });
+          setNotesSaved(true);
         } else {
-          showNetworkErrorToast(res.fieldErrors.form);
+          showNetworkErrorToast(res.error);
         }
       } catch (_err) {
         setNotesSaving(false);
@@ -259,16 +311,29 @@ export function TargetDetailScreen({
     if (next === previous) return;
     patchLocalTarget({ dueDate: next });
     try {
-      const res = await updateTargetAction({
-        id: target.id,
-        dueDate: dateDraft.length === 0 ? null : dateDraft,
+      const res = await dispatchMutation({
+        action: "updateTarget",
+        args: {
+          id: target.id,
+          dueDate: dateDraft.length === 0 ? null : dateDraft,
+        },
+        userId: currentUserId,
+        workspaceId: target.workspaceId,
+        targetId: target.id,
+        planId: target.planId,
       });
-      if (!res.ok) {
+      if (res.kind === "conflict") {
         patchLocalTarget({ dueDate: previous });
-        showNetworkErrorToast(res.fieldErrors.form);
+        showNetworkErrorToast(res.error);
         return;
       }
-      patchLocalTarget(toClientTarget(res.data));
+      if (res.kind === "queued") {
+        showToast({
+          kind: "info",
+          message: "Saved locally — will sync when you reconnect.",
+        });
+        return;
+      }
       router.refresh();
     } catch (_err) {
       patchLocalTarget({ dueDate: previous });
@@ -279,13 +344,38 @@ export function TargetDetailScreen({
   function onDelete() {
     setConfirmDeleteOpen(false);
     startDeleteTransition(async () => {
-      const res = await deleteTargetAction({ id: target.id });
-      if (res.ok) {
-        queryClient.setQueryData<ClientTarget[] | undefined>(
-          targetKeys.planTargets(target.planId),
-          (cached) => cached?.filter((t) => t.id !== target.id),
-        );
+      // Optimistically remove from the plan-list cache + navigate away.
+      // If the delete conflicts offline (target not found, plan read-
+      // only), the conflict banner surfaces it and the user can dismiss.
+      queryClient.setQueryData<ClientTarget[] | undefined>(
+        targetKeys.planTargets(target.planId),
+        (cached) => cached?.filter((t) => t.id !== target.id),
+      );
+      try {
+        const res = await dispatchMutation({
+          action: "deleteTarget",
+          args: { id: target.id },
+          userId: currentUserId,
+          workspaceId: target.workspaceId,
+          targetId: target.id,
+          planId: target.planId,
+        });
+        if (res.kind === "conflict") {
+          showNetworkErrorToast(res.error);
+          // Best-effort restore — if cached is gone we can't fully undo.
+          router.refresh();
+          return;
+        }
+        if (res.kind === "queued") {
+          showToast({
+            kind: "info",
+            message: "Deletion saved locally — will sync when you reconnect.",
+          });
+        }
         router.replace("/");
+        router.refresh();
+      } catch (_err) {
+        showNetworkErrorToast();
         router.refresh();
       }
     });
