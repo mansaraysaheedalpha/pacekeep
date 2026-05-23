@@ -19,6 +19,7 @@ import {
 import { switchWorkspaceAction } from "@/app/_actions/workspaces";
 import { flushPageCache } from "@/lib/pwa/offline";
 import { clearMutationsFor } from "@/lib/offline/queue";
+import { useLocalMembershipsForUser } from "@/lib/local/hooks";
 import { EditFieldSheet } from "./edit-field-sheet";
 import { JoinWorkspaceSheet } from "./join-workspace-sheet";
 
@@ -31,7 +32,7 @@ export type ProfileMembership = {
 export function ProfileScreen({
   user,
   currentWorkspaceId,
-  memberships,
+  memberships: initialMemberships,
   unreadCount = 0,
 }: {
   user: { id: string; name: string; email: string };
@@ -41,6 +42,11 @@ export function ProfileScreen({
 }) {
   const router = useRouter();
   const queryClient = useQueryClient();
+
+  // L3: the workspaces list reads from the local store. Server prop
+  // seeds first paint. Joining a new workspace, leaving one, or being
+  // removed all update the local store and re-render here.
+  const memberships = useLocalMembershipsForUser(user.id, initialMemberships);
 
   const [editingName, setEditingName] = useState(false);
   const [editingEmail, setEditingEmail] = useState(false);

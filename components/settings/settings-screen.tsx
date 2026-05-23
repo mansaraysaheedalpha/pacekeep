@@ -22,6 +22,7 @@ import { cn } from "@/lib/utils";
 import { firstName, formatActivityTime } from "@/lib/date";
 import { flushPageCache } from "@/lib/pwa/offline";
 import { clearMutationsFor } from "@/lib/offline/queue";
+import { useLocalMembersForWorkspace } from "@/lib/local/hooks";
 import {
   removeMemberAction,
   updateMemberRoleAction,
@@ -56,7 +57,7 @@ export function SettingsScreen({
   workspace,
   currentUserId,
   myRole,
-  members,
+  members: initialMembers,
   activeCodes,
   inactiveCodes,
   codePrefix,
@@ -74,6 +75,16 @@ export function SettingsScreen({
   const router = useRouter();
   const queryClient = useQueryClient();
   const isAdmin = myRole === "admin";
+
+  // L3: members list reads from the local store. Seed with the server
+  // prop. After role changes / removals (server actions land), the
+  // server-rendered prop refreshes via router.refresh() and the local
+  // store catches up via the next hydration; the hook re-renders on
+  // either source.
+  const members = useLocalMembersForWorkspace(
+    workspace.id,
+    initialMembers.map((m) => ({ ...m, workspaceId: workspace.id })),
+  );
 
   const [name, setName] = useState(workspace.name);
   const [editingName, setEditingName] = useState(false);

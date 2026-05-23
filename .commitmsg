@@ -1,38 +1,54 @@
-feat(l3 slab 7): notifications inbox reads from local store
+feat(l3 slab 8): Profile + Settings members read from local store
 
-Inbox now serves rows from IndexedDB and updates the local row
-optimistically on mark-read. The server-rendered rows prop seeds
-first paint; the L3 hook takes over after mount.
+Last page-migration slab. The Profile screen's Workspaces section
+and the Settings screen's Members list now come from the local
+IndexedDB store via dedicated hooks. Slab 8 closes the loop:
+every list-rendering page in the app is now local-first.
 
 lib/local/hooks.ts
-- useLocalNotificationsForScope(userId, workspaceId, initial) —
-  pulls notifications for the (user, workspace) scope from the
-  local store, newest first. Re-reads on notification / bulk /
-  clear store events.
-- markLocalNotificationReadById(row) — write readAt=now into the
-  local store; hook subscribers re-render.
-- markLocalNotificationsAllReadFor(userId, workspaceId) — iterate
-  all unread rows for the scope and stamp readAt.
+- useLocalMembersForWorkspace(workspaceId, initial) — workspace
+  members for /settings. Admins first, then by joinedAt ASC.
+  Re-reads on member / bulk / clear events.
+- useLocalMembershipsForUser(userId, initial) — joined view: one
+  row per workspace the user belongs to, with workspace name +
+  role. Walks the member-by-user index, joins workspace rows.
+  Re-reads on member / workspace / bulk / clear events.
 
-components/notifications/notifications-inbox.tsx
-- Component reads from useLocalNotificationsForScope instead of
-  useState(initialRows). New required props: userId, workspaceId.
-- markRead now takes the full row (so we can put the same row
-  with readAt set, no extra fetch). Optimistic local write fires
-  immediately; the server action call follows in startTransition.
-- markAll iterates unread rows in the local store, then fires the
-  server action.
-- The rowAsLike helper retypes from InboxRow to LocalNotification
-  (a superset). No behaviour change beyond the type widening.
+components/profile/profile-screen.tsx
+- The Workspaces list reads from useLocalMembershipsForUser; the
+  `memberships` prop seeds first paint. Joining via the Join
+  Workspace sheet, leaving via Settings, or being removed by an
+  admin all propagate via the hook on the next router.refresh
+  (which the controllers fire after a session-changing mutation).
 
-app/notifications/page.tsx
-- Threads session.userId and session.workspaceId into the inbox.
+components/settings/settings-screen.tsx
+- The Members list reads from useLocalMembersForWorkspace. Server
+  prop seeds the first paint; LocalMember is a structural
+  superset of SettingsMember (adds workspaceId) so existing
+  rendering code works unchanged.
 
-Note: notification mark-read isn't a "queueable" mutation in the
-L2 sense — it still requires the network. Offline marks land in
-the local store but don't persist server-side until reconnect.
-A future polish slab could add notification mutations to the L2
-dispatcher; for now the limitation is acceptable (mark-read is
-the lowest-stakes mutation in the app).
+What's still server-rendered (deliberately)
+- Join codes — admin-sensitive and not in the /api/sync/pull
+  payload. Stays server-rendered on Settings.
+- Workspace name on the Settings header — small enough to leave
+  as a prop; a future polish slab could promote it to local read
+  too.
+- User name / email on Profile — likewise.
+
+After this slab the local-first surface is:
+  /              Current Plan          ✅ Slab 5
+  /plans         All Plans             ✅ Slab 6
+  /plans/[id]   Plan Detail           ✅ Slab 5 (reuses)
+  /targets/[id] Target Detail         ✅ Slab 4
+  /notifications Notifications        ✅ Slab 7
+  /profile       Workspaces list      ✅ Slab 8
+  /settings      Members list         ✅ Slab 8
+
+Remaining for the L3 final slab:
+- Delta sync (vs the current clear-and-put bulk hydrate).
+- Snapshot-based rollback on conflict (replace the "hydrate
+  everything" hack the drain currently does).
+- Activity row prediction so the Target Detail activity log
+  updates instantly after each mutation.
 
 Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>

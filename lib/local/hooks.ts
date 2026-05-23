@@ -4,7 +4,9 @@ import { useEffect, useState } from "react";
 
 import {
   getLocalTarget,
+  getLocalWorkspace,
   listLocalActivityForTarget,
+  listLocalMembers,
   listLocalNotifications,
   listLocalPlans,
   listLocalTargetsForPlan,
@@ -13,9 +15,11 @@ import {
   subscribeLocalStore,
   type LocalStoreEvent,
 } from "./store";
+import { openPacekeepDb, LOCAL_STORES } from "./db";
 import { todayUtc } from "@/lib/date";
 import type {
   LocalActivity,
+  LocalMember,
   LocalNotification,
   LocalPlan,
   LocalTarget,
@@ -94,6 +98,116 @@ export function useLocalActivityForTarget(
       unsubscribe();
     };
   }, [targetId]);
+
+  return rows;
+}
+
+// Workspace members for /settings. Returns LocalMember rows ordered
+// admins-first then by joinedAt ASC to match the server's listMembers
+// shape.
+export function useLocalMembersForWorkspace(
+  workspaceId: string,
+  initial: LocalMember[],
+): LocalMember[] {
+  const [rows, setRows] = useState<LocalMember[]>(initial);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const refresh = async () => {
+      const next = await listLocalMembers(workspaceId);
+      if (cancelled) return;
+      next.sort((a, b) => {
+        if (a.role !== b.role) return a.role === "admin" ? -1 : 1;
+        return a.joinedAt.localeCompare(b.joinedAt);
+      });
+      setRows(next);
+    };
+
+    void refresh();
+    const unsubscribe = subscribeLocalStore((event) => {
+      if (
+        event.kind === "member" ||
+        event.kind === "bulk" ||
+        event.kind === "clear"
+      ) {
+        void refresh();
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [workspaceId]);
+
+  return rows;
+}
+
+// Joined "this user's workspace memberships" — one row per workspace
+// the user belongs to, with the workspace's name + the user's role.
+// Powers the Profile screen's Workspaces section.
+export type LocalProfileMembership = {
+  workspaceId: string;
+  name: string;
+  role: "admin" | "member";
+};
+
+export function useLocalMembershipsForUser(
+  userId: string,
+  initial: LocalProfileMembership[],
+): LocalProfileMembership[] {
+  const [rows, setRows] = useState<LocalProfileMembership[]>(initial);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const refresh = async () => {
+      // Walk the member store by_user index, then look up each
+      // workspace's name. Cheap join over the few workspaces a user
+      // belongs to (~1-5 in practice).
+      const db = await openPacekeepDb();
+      const memberships = await new Promise<LocalMember[]>((resolve, reject) => {
+        const tx = db.transaction(LOCAL_STORES.members, "readonly");
+        const idx = tx.objectStore(LOCAL_STORES.members).index("by_user");
+        const req = idx.openCursor(IDBKeyRange.only(userId));
+        const out: LocalMember[] = [];
+        req.onsuccess = () => {
+          const cursor = req.result;
+          if (cursor) {
+            out.push(cursor.value as LocalMember);
+            cursor.continue();
+          } else {
+            resolve(out);
+          }
+        };
+        req.onerror = () => reject(req.error);
+      });
+      const joined: LocalProfileMembership[] = [];
+      for (const m of memberships) {
+        const w = await getLocalWorkspace(m.workspaceId);
+        if (w) joined.push({ workspaceId: w.id, name: w.name, role: m.role });
+      }
+      if (!cancelled) setRows(joined);
+    };
+
+    void refresh();
+    const unsubscribe = subscribeLocalStore((event) => {
+      if (
+        event.kind === "member" ||
+        event.kind === "workspace" ||
+        event.kind === "bulk" ||
+        event.kind === "clear"
+      ) {
+        void refresh();
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [userId]);
 
   return rows;
 }
