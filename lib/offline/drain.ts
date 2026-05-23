@@ -10,6 +10,7 @@ import {
   subscribeQueueChanges,
 } from "./queue";
 import { executeMutation, type ServerActionResult } from "./dispatcher";
+import { applyMutationToLocalStore } from "@/lib/local/apply";
 import type {
   EnqueueInput,
   MutationStatus,
@@ -93,14 +94,32 @@ export async function drainQueue(params: {
         const outcome = await step(next);
 
         if (outcome.kind === "applied") {
+          const serverData = outcome.result.ok ? outcome.result.data : null;
           await markStatus(next.clientOpId, "applied", {
             // Persist the server's response so waitForMutation can
             // hand it back to a caller that's still awaiting (online
             // path) or so a per-row sync hook can reconcile to the
             // server-confirmed shape (offline-then-online path).
-            serverResult:
-              outcome.result.ok ? outcome.result.data : null,
+            serverResult: serverData,
           });
+          // Reconcile the local read-model store to the server-confirmed
+          // shape. Errors swallowed — the queue's source-of-truth is the
+          // server; a local-store hiccup doesn't undo the apply.
+          if (serverData !== null) {
+            try {
+              await applyMutationToLocalStore({
+                action: next.action,
+                args: next.args,
+                clientOpId: next.clientOpId,
+                source: "server",
+                serverResult: serverData,
+                userId: next.userId,
+                workspaceId: next.workspaceId,
+              });
+            } catch (err) {
+              console.warn("[local-store] server apply failed", err);
+            }
+          }
           // Purge after a grace window so the UI can briefly show "synced".
           setTimeout(() => {
             void deleteMutation(next.clientOpId);
@@ -146,6 +165,23 @@ export async function enqueueAndDispatch(
 ): Promise<{ clientOpId: string }> {
   const clientOpId = input.clientOpId ?? newClientOpId();
   await enqueueMutation({ ...input, clientOpId });
+  // Apply the predicted state to the local read-model store. Online
+  // mutations will quickly be overwritten by the server-confirmed shape
+  // when the drain finishes; offline mutations stand until reconnect.
+  // Errors swallowed — the queue is canonical; a local-store hiccup
+  // doesn't undo the enqueue.
+  try {
+    await applyMutationToLocalStore({
+      action: input.action,
+      args: input.args,
+      clientOpId,
+      source: "predicted",
+      userId: input.userId,
+      workspaceId: input.workspaceId,
+    });
+  } catch (err) {
+    console.warn("[local-store] predicted apply failed", err);
+  }
   // Fire-and-forget. The caller can subscribe to queue events to await
   // a specific entry's resolution (see waitForMutation below).
   void drainQueue({ userId: input.userId, workspaceId: input.workspaceId });

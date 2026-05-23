@@ -1,38 +1,48 @@
-feat(l3 slab 1): local-first read-model store (primitive only)
+feat(l3 slab 2): write local store on enqueue + on apply
 
-Foundation for L3 ("local-first reads"). No call sites read from
-or write to the local store yet — Slab 2 wires the L2 dispatcher
-to populate it; Slab 3 adds bulk hydration on sign-in; Slab 4
-migrates the first page (Target Detail) to read from it.
+The L2 dispatcher and drain now populate the L3 local read-model
+store as a side effect of every mutation. Still no UI reads from
+the local store — Slabs 3 and 4 wire that up. After this slab the
+store always reflects the latest known truth for any target the
+user has touched, ready for pages to migrate one at a time.
 
-Shared IndexedDB connection (lib/local/db.ts)
-- The L2 mutation queue and the new L3 read model live in the same
-  `pacekeep` database. Bumping the version for one without the
-  other would throw VersionError on the second caller. Extracted
-  openPacekeepDb() as the single source of truth: one cached
-  connection, one cumulative upgrade handler. v1 creates the
-  queue's `mutations` store; v2 adds the L3 stores. A fresh
-  install going straight to v2 runs both branches.
-- lib/offline/queue.ts now imports openPacekeepDb instead of
-  managing its own dbPromise. Logic unchanged; the queue still
-  works exactly as it did in L2.
+lib/local/apply.ts (new)
+- applyMutationToLocalStore({action, args, clientOpId, source,
+  serverResult?, userId, workspaceId}) — single dispatch into per-
+  action handlers.
+- Per action:
+    updateTargetStatus / updateTarget / assignTarget:
+      predicted → patch the existing local target row;
+      server    → write toLocalTarget(serverResult) verbatim.
+    createTarget:
+      predicted → insert a LocalTarget keyed by clientOpId (temp id);
+      server    → delete the temp + insert the real server row.
+    deleteTarget:
+      both     → deleteLocalTarget(id).
+- Owner-name denormalisation reads from listLocalMembers — null
+  until Slab 3 hydrates that store; the server-confirmed shape
+  overwrites with the canonical name from the owner relation.
+- On "conflict" we deliberately do nothing in this slab. The
+  predicted row stays and the user dismisses via the
+  ConflictBanner. A future polish slab will snapshot pre-mutation
+  state and roll back on conflict.
 
-Local read-model (lib/local/store.ts + types.ts)
-- Nine stores: user, workspaces, members, plans, targets,
-  activity, notifications, preferences, syncCursors.
-- Row schemas mirror the *client* shapes the React components
-  already consume (ClientTarget, ClientPlan, etc.) so read paths
-  hand IndexedDB rows straight to JSX with no translation. Write
-  paths (Slab 2+) translate Prisma → Local once.
-- Typed wrappers per entity: put*/get*/list*/delete* etc. Compound
-  keys where needed (members keyed by [workspaceId, userId]; sync
-  cursors keyed by [userId, workspaceId]).
-- BroadcastChannel "pacekeep:local-store" + a same-tab CustomEvent
-  fan-out so React components and other tabs see row changes in
-  real time. subscribeLocalStore(handler) returns an unsubscribe.
-- SSR-safe: every public op short-circuits when indexedDB is
-  undefined.
-- clearLocalForUser() wipes all read-model stores for sign-out;
-  doesn't touch the L2 `mutations` store (it has its own clear).
+lib/offline/drain.ts
+- enqueueAndDispatch now also fires applyMutationToLocalStore
+  with source: "predicted" right after enqueueing.
+- drainQueue's "applied" branch calls it again with source:
+  "server" + the action's response data, reconciling temp ids
+  and any server-side normalisation. Errors swallowed and logged
+  — the L2 queue remains canonical for whether the mutation
+  committed.
+
+Notes for the next slab
+- create's "delete temp + put real" pair fires two store events
+  separately, briefly orphaning the row between writes. Slab 4
+  will batch both into one IndexedDB transaction with a single
+  event when Current Plan starts reading from local.
+- Activity rows aren't written yet — those land via the bulk
+  pull (Slab 3) and won't be touched by individual mutations
+  until conflict-resolution policy is decided.
 
 Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>
