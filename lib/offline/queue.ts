@@ -1,5 +1,11 @@
 "use client";
 
+import {
+  isIdbUnavailable,
+  openPacekeepDb,
+  QUEUE_STORE,
+  wrapIdbRequest,
+} from "@/lib/local/db";
 import type {
   EnqueueInput,
   MutationStatus,
@@ -10,17 +16,11 @@ import type {
 // keyed by clientOpId. We deliberately don't pull Dexie or another
 // dependency for ~100 lines of storage code.
 //
-// Threading: the queue runs in the main thread (the service worker
-// path is intentionally not used — mutations need access to NextAuth
-// cookies, which the SW would also have but is unnecessary complexity).
-//
-// SSR / Node safety: every exported function returns null / no-ops when
-// `indexedDB` is undefined so server-rendered components can import
-// the types without runtime errors.
+// The actual connection lives in lib/local/db.ts so the L3 local-first
+// read model can share the same database without VersionError. See that
+// file's header for the schema-evolution rules.
 
-const DB_NAME = "pacekeep";
-const DB_VERSION = 1;
-const STORE = "mutations";
+const STORE = QUEUE_STORE;
 const IDX_USER_WORKSPACE_STATUS = "userId_workspaceId_status_createdAt";
 const IDX_USER_WORKSPACE = "userId_workspaceId_createdAt";
 
@@ -79,52 +79,16 @@ export function subscribeQueueChanges(
 
 // --- low-level IndexedDB ----------------------------------------------
 
-let dbPromise: Promise<IDBDatabase> | null = null;
-
-function isUnavailable(): boolean {
-  return typeof window === "undefined" || typeof indexedDB === "undefined";
-}
-
-function openDb(): Promise<IDBDatabase> {
-  if (dbPromise) return dbPromise;
-  dbPromise = new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, DB_VERSION);
-    req.onupgradeneeded = () => {
-      const db = req.result;
-      if (!db.objectStoreNames.contains(STORE)) {
-        const store = db.createObjectStore(STORE, { keyPath: "clientOpId" });
-        // Compound index for "list pending mutations for this user in this
-        // workspace, ordered by createdAt".
-        store.createIndex(
-          IDX_USER_WORKSPACE_STATUS,
-          ["userId", "workspaceId", "status", "createdAt"],
-        );
-        // For "list everything for this user+workspace" (sync UI debug).
-        store.createIndex(
-          IDX_USER_WORKSPACE,
-          ["userId", "workspaceId", "createdAt"],
-        );
-      }
-    };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-    req.onblocked = () => reject(new Error("IndexedDB upgrade blocked"));
-  });
-  return dbPromise;
-}
-
-function wrap<T>(req: IDBRequest<T>): Promise<T> {
-  return new Promise((resolve, reject) => {
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-}
+// Backward-compat shims so the existing call sites keep reading.
+// All three delegate to the shared connection in lib/local/db.ts.
+const isUnavailable = isIdbUnavailable;
+const wrap = wrapIdbRequest;
 
 async function withStore<T>(
   mode: IDBTransactionMode,
   fn: (store: IDBObjectStore) => T | Promise<T>,
 ): Promise<T> {
-  const db = await openDb();
+  const db = await openPacekeepDb();
   return new Promise<T>((resolve, reject) => {
     const tx = db.transaction(STORE, mode);
     const store = tx.objectStore(STORE);

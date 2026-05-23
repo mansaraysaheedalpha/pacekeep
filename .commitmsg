@@ -1,54 +1,38 @@
-feat(l2 slab 4): all target mutations through dispatch + conflict banner
+feat(l3 slab 1): local-first read-model store (primitive only)
 
-L2 is now feature-complete. Every target mutation survives offline,
-applies via the dedupe layer (Slab 1), and unblocks via a global
-banner when the server rejects an entry.
+Foundation for L3 ("local-first reads"). No call sites read from
+or write to the local store yet — Slab 2 wires the L2 dispatcher
+to populate it; Slab 3 adds bulk hydration on sign-in; Slab 4
+migrates the first page (Target Detail) to read from it.
 
-Call sites refactored
-- target-detail-screen.tsx:
-    title (inline edit), notes (debounced auto-save), due date,
-    owner picker, delete — all route through dispatchMutation.
-    Each handler:
-      - applies the optimistic local patch first;
-      - on "applied": refreshes server data;
-      - on "queued": stays optimistic + info toast ("Saved
-        locally — will sync when you reconnect"). Notes
-        auto-save skips the toast so every keystroke doesn't
-        interrupt;
-      - on "conflict": rolls back + error toast with the server's
-        message.
-    Direct server-action imports removed (createTarget /
-    updateTarget / assignTarget / deleteTarget) — they're only
-    reached via the dispatcher now.
-- new-target-sheet.tsx: createTarget through dispatch. Renders an
-  optimistic ClientTarget with the clientOpId as a temporary id so
-  the new card appears in the list immediately; the
-  DrainController fires router.refresh() on the "applied" event
-  so the server-confirmed row replaces the temp one. Now requires
-  workspaceId + currentUserId props from CurrentPlanScreen.
+Shared IndexedDB connection (lib/local/db.ts)
+- The L2 mutation queue and the new L3 read model live in the same
+  `pacekeep` database. Bumping the version for one without the
+  other would throw VersionError on the second caller. Extracted
+  openPacekeepDb() as the single source of truth: one cached
+  connection, one cumulative upgrade handler. v1 creates the
+  queue's `mutations` store; v2 adds the L3 stores. A fresh
+  install going straight to v2 runs both branches.
+- lib/offline/queue.ts now imports openPacekeepDb instead of
+  managing its own dbPromise. Logic unchanged; the queue still
+  works exactly as it did in L2.
 
-Server-result threading (lib/offline)
-- types.ts: QueuedMutation gains `serverResult: unknown | null`;
-  EnqueueInput omits it (drain populates).
-- queue.ts: enqueueMutation initialises to null; markStatus accepts
-  an optional `serverResult` write.
-- drain.ts: on "applied", persists outcome.result.data into the
-  row. waitForMutation and dispatchMutation hand it back to
-  callers awaiting that specific mutation. DispatchOutcome
-  exported.
-
-DrainController refresh-on-applied
-- The controller now subscribes to status transitions and fires
-  router.refresh() when any mutation in the queue applies. This is
-  what makes optimistic createTarget temp cards reconcile to the
-  real server row without each call site wiring its own listener.
-
-ConflictBanner (components/offline/conflict-banner.tsx)
-- Lists `conflict`-state mutations for the active (userId,
-  workspaceId). Surfaces a red fixed banner per conflict with the
-  server's message; dismiss deletes the entry and kicks the drain
-  so any mutations queued behind it get to run.
-- Mounted by the existing drain-controller-server wrapper alongside
-  the DrainController — both get the live session scope.
+Local read-model (lib/local/store.ts + types.ts)
+- Nine stores: user, workspaces, members, plans, targets,
+  activity, notifications, preferences, syncCursors.
+- Row schemas mirror the *client* shapes the React components
+  already consume (ClientTarget, ClientPlan, etc.) so read paths
+  hand IndexedDB rows straight to JSX with no translation. Write
+  paths (Slab 2+) translate Prisma → Local once.
+- Typed wrappers per entity: put*/get*/list*/delete* etc. Compound
+  keys where needed (members keyed by [workspaceId, userId]; sync
+  cursors keyed by [userId, workspaceId]).
+- BroadcastChannel "pacekeep:local-store" + a same-tab CustomEvent
+  fan-out so React components and other tabs see row changes in
+  real time. subscribeLocalStore(handler) returns an unsubscribe.
+- SSR-safe: every public op short-circuits when indexedDB is
+  undefined.
+- clearLocalForUser() wipes all read-model stores for sign-out;
+  doesn't touch the L2 `mutations` store (it has its own clear).
 
 Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>
