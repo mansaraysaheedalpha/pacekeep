@@ -1,48 +1,58 @@
-feat(l3 slab 2): write local store on enqueue + on apply
+feat(l3 slab 3): bulk hydration endpoint + sign-in trigger
 
-The L2 dispatcher and drain now populate the L3 local read-model
-store as a side effect of every mutation. Still no UI reads from
-the local store — Slabs 3 and 4 wire that up. After this slab the
-store always reflects the latest known truth for any target the
-user has touched, ready for pages to migrate one at a time.
+The local read-model store is now populated from the server on
+every sign-in, workspace switch, and reconnection. Pages still
+read from the server (no migration yet), but DevTools →
+IndexedDB → pacekeep → local_* will show real rows from this slab
+forward.
 
-lib/local/apply.ts (new)
-- applyMutationToLocalStore({action, args, clientOpId, source,
-  serverResult?, userId, workspaceId}) — single dispatch into per-
-  action handlers.
-- Per action:
-    updateTargetStatus / updateTarget / assignTarget:
-      predicted → patch the existing local target row;
-      server    → write toLocalTarget(serverResult) verbatim.
-    createTarget:
-      predicted → insert a LocalTarget keyed by clientOpId (temp id);
-      server    → delete the temp + insert the real server row.
-    deleteTarget:
-      both     → deleteLocalTarget(id).
-- Owner-name denormalisation reads from listLocalMembers — null
-  until Slab 3 hydrates that store; the server-confirmed shape
-  overwrites with the canonical name from the owner relation.
-- On "conflict" we deliberately do nothing in this slab. The
-  predicted row stays and the user dismisses via the
-  ConflictBanner. A future polish slab will snapshot pre-mutation
-  state and roll back on conflict.
+Server route (app/api/sync/pull/route.ts)
+- GET /api/sync/pull — returns everything needed to render the
+  current workspace's pages without further round-trips:
+    user, workspace, memberships, members, plans, targets,
+    activity (last 200), notifications (last 50), unreadCount,
+    notification preferences.
+- Auth via getCurrentSession() — same membership-freshness
+  guarantee as every other server-rendered page.
+- Shapes already match LocalUser / LocalWorkspace / ... so the
+  client writes them straight to IndexedDB.
+- Node runtime, force-dynamic.
 
-lib/offline/drain.ts
-- enqueueAndDispatch now also fires applyMutationToLocalStore
-  with source: "predicted" right after enqueueing.
-- drainQueue's "applied" branch calls it again with source:
-  "server" + the action's response data, reconciling temp ids
-  and any server-side normalisation. Errors swallowed and logged
-  — the L2 queue remains canonical for whether the mutation
-  committed.
+Client hydrator (lib/local/hydrate.ts)
+- hydrateFromServer({userId, workspaceId}) — single in-flight
+  pull per scope (no double-pull on mount + online race).
+- Calls /api/sync/pull, validates the response's user+workspace
+  match the requested scope (handles "user switched workspaces
+  mid-pull"), then writes to the local store in ONE IndexedDB
+  transaction across all read-model stores.
+- Strategy: clear-by-scope-then-put. For each scoped store
+  (members, plans, targets, notifications), we delete all rows
+  for this workspace via the scoped index, then put the fresh
+  payload. The activity store is put-only (no easy per-workspace
+  delete, soft cap of 200 rows on the server side keeps growth
+  bounded). The "merge by updatedAt" delta-sync policy is a
+  future slab.
+- Updates the local sync cursor with serverTime so a future
+  delta-sync slab knows what point to ask from.
+- Emits a single "bulk" event after the tx commits so
+  subscribeLocalStore() listeners re-read once.
+
+HydrationController (app/hydration-controller.tsx)
+- Client component that fires hydrateFromServer on mount and on
+  the `online` event. Re-runs whenever the (userId, workspaceId)
+  prop pair changes, which the server wrapper guarantees by
+  re-rendering on session change.
+- Mounted alongside DrainController + ConflictBanner in
+  drain-controller-server.tsx — all three share the same server-
+  fetched session scope.
 
 Notes for the next slab
-- create's "delete temp + put real" pair fires two store events
-  separately, briefly orphaning the row between writes. Slab 4
-  will batch both into one IndexedDB transaction with a single
-  event when Current Plan starts reading from local.
-- Activity rows aren't written yet — those land via the bulk
-  pull (Slab 3) and won't be touched by individual mutations
-  until conflict-resolution policy is decided.
+- The clear-by-scope-then-put strategy will blow away local-only
+  predicted rows that haven't drained yet (e.g. a createTarget
+  with a temp clientOpId id, where the server doesn't know about
+  it). The race window is brief in practice (drain fires
+  immediately on enqueue) but worth tightening when delta-sync
+  lands — either skip rows the queue still references, or merge
+  by updatedAt instead of clear-and-put.
 
 Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>
