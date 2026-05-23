@@ -263,6 +263,7 @@ export function CurrentPlanScreen({
           open={switcherOpen}
           onClose={() => setSwitcherOpen(false)}
           currentWorkspaceId={plan.workspaceId}
+          currentUserId={currentUserId}
           workspaces={workspaceMemberships}
         />
       ) : null}

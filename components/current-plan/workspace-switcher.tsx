@@ -9,6 +9,7 @@ import { Sheet } from "@/components/ui/sheet";
 import { Avatar } from "@/components/ui/avatar";
 import { switchWorkspaceAction } from "@/app/_actions/workspaces";
 import { flushPageCache } from "@/lib/pwa/offline";
+import { clearLocalForUser } from "@/lib/local/store";
 
 export type WorkspaceMembership = {
   workspaceId: string;
@@ -20,11 +21,17 @@ export function WorkspaceSwitcher({
   open,
   onClose,
   currentWorkspaceId,
+  currentUserId,
   workspaces,
 }: {
   open: boolean;
   onClose: () => void;
   currentWorkspaceId: string;
+  // Required so we can wipe the L3 read-model for this user when
+  // switching. Without this, a brief stale-data window leaks the old
+  // workspace's rows into the new workspace's pages until hydration
+  // catches up.
+  currentUserId: string;
   workspaces: WorkspaceMembership[];
 }) {
   const router = useRouter();
@@ -39,11 +46,16 @@ export function WorkspaceSwitcher({
     startTransition(async () => {
       const res = await switchWorkspaceAction({ workspaceId });
       if (res.ok) {
-        // Critical: clear the query cache so we don't render the previous
-        // tenant's targets / activity for the briefly-stale moment before
-        // the server re-renders the page.
+        // Wipe every client-side cache so the new workspace's pages
+        // never briefly render the prior tenant's rows. The L3 local
+        // store is included now (it wasn't before — see L3 Final
+        // review). HydrationController will refill from the server on
+        // the new scope.
         queryClient.clear();
-        void flushPageCache();
+        await Promise.all([
+          flushPageCache(),
+          clearLocalForUser(currentUserId),
+        ]);
         router.replace("/");
         router.refresh();
       }

@@ -158,10 +158,53 @@ export async function drainQueue(params: {
         } catch (err) {
           console.warn("[local-store] snapshot restore failed", err);
         }
+        // Snapshot chains: if later pending mutations targeted the same
+        // row, A's restore just wiped their predictions too. Re-apply
+        // them against the now-restored state so the UI keeps showing
+        // what the user *intended* — they're still queued and will
+        // drain normally once the user dismisses A's conflict.
+        try {
+          const followups = await listMutations({
+            userId: params.userId,
+            workspaceId: params.workspaceId,
+            status: "pending",
+          });
+          // For a createTarget conflict, later mutations referencing the
+          // temp id (next.clientOpId) targeted the row that just got
+          // un-created. Skip them — restoreSnapshot deleted the temp
+          // row, so the predicted apply would write a new row from
+          // partial args. Cleaner to leave the queue and let the user
+          // dismiss A; then the drain processes them and they'll fail
+          // on the server with "target not found", which surfaces a
+          // second conflict the user can also dismiss.
+          const targetIdToReplay =
+            next.action === "createTarget" ? null : next.targetId;
+          if (targetIdToReplay) {
+            for (const m of followups) {
+              if (m.clientOpId === next.clientOpId) continue;
+              if (m.targetId !== targetIdToReplay) continue;
+              try {
+                await applyMutationToLocalStore({
+                  action: m.action,
+                  args: m.args,
+                  clientOpId: m.clientOpId,
+                  source: "predicted",
+                  userId: m.userId,
+                  workspaceId: m.workspaceId,
+                });
+              } catch (replayErr) {
+                console.warn(
+                  "[local-store] replay of later mutation failed",
+                  replayErr,
+                );
+              }
+            }
+          }
+        } catch (err) {
+          console.warn("[local-store] chain replay scan failed", err);
+        }
         // Conflict halts the queue. The user must dismiss the entry
-        // (ConflictBanner) before later mutations can drain — otherwise
-        // we'd apply later edits to a target whose earlier edit was
-        // rejected.
+        // (ConflictBanner) before later mutations can drain.
         break;
       }
     } finally {

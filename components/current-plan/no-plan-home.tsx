@@ -24,12 +24,14 @@ export function NoPlanHome({
   workspaceId,
   workspaceName,
   workspaceMemberships,
+  currentUserId,
   unreadCount = 0,
   welcomeCode = null,
 }: {
   workspaceId: string;
   workspaceName: string;
   workspaceMemberships?: WorkspaceMembership[];
+  currentUserId: string;
   unreadCount?: number;
   welcomeCode?: string | null;
 }) {
@@ -64,6 +66,7 @@ export function NoPlanHome({
           open={switcherOpen}
           onClose={() => setSwitcherOpen(false)}
           currentWorkspaceId={workspaceId}
+          currentUserId={currentUserId}
           workspaces={workspaceMemberships}
         />
       ) : null}

@@ -58,6 +58,7 @@ export default async function HomePage() {
         workspaceId={workspace.id}
         workspaceName={workspace.name}
         workspaceMemberships={workspaceMemberships}
+        currentUserId={session.userId}
         unreadCount={unreadCount}
         welcomeCode={welcomeCode}
       />

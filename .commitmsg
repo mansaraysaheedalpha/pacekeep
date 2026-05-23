@@ -1,66 +1,39 @@
-fix: L3 review fixes + new-founder empty home
+feat(v1.1.A): workspace-switch local wipe + snapshot rollback chains
 
-Bundled review pass after L3 shipped. Four concrete fixes for
-real bugs / UX issues.
+Two v1.1 gaps closed in one slab.
 
-1. /api/sync/pull auth (app/api/sync/pull/route.ts)
-   - Was calling getCurrentSession() which redirects to /signin on
-     no-session. Inside a route handler the redirect returns 307 +
-     HTML; the client then JSON.parses the HTML and throws. Catch
-     silently swallowed it, leaving a session-expired user with an
-     empty local store and no signal as to why.
-   - Switched to getOptionalSession() + explicit 401 JSON response.
-     The client checks res.ok and falls back cleanly to whatever
-     the server-rendered props provide.
+Workspace switch clears the L3 read-model store
+(components/current-plan/workspace-switcher.tsx)
+- Adds currentUserId prop; threads it through CurrentPlanScreen
+  and NoPlanHome where the switcher is mounted.
+- On a successful switch the switcher now wipes the L3
+  local store via clearLocalForUser alongside the existing
+  queryClient.clear + flushPageCache. Previously the stale-data
+  window relied on hydration overwriting; with this, the new
+  workspace's pages can never briefly render the prior tenant's
+  rows.
+- The L2 mutation queue is INTENTIONALLY NOT wiped (mutations
+  queued against the source workspace are still valid and will
+  drain when next viewing it).
 
-2. List hooks: don't overwrite seed with empty local on first load
-   (lib/local/hooks.ts)
-   - Race: workspace switch → page re-renders with new server seed
-     → hook's useEffect reads local store → returns [] (new
-     workspace hasn't hydrated yet) → setRows([]) wipes the good
-     seed. UI flashed empty for ~hundreds of ms until hydration
-     completed.
-   - Fix: capture an `isFirstRefresh` flag in the effect. If the
-     first refresh after mount returns empty AND the seed had
-     data, skip the setState. Hydration's bulk event fires a
-     non-initial refresh that writes whatever local truly says.
-   - Applied to all five list/group hooks:
-       useLocalTargetsForPlan
-       useLocalPlansWithCounts
-       useLocalNotificationsForScope
-       useLocalMembersForWorkspace
-       useLocalMembershipsForUser
+Snapshot rollback chains (lib/offline/drain.ts)
+- Edge case: mutation A conflicts on target T while mutation B
+  is also pending on T. The existing restoreSnapshot(A) wrote
+  S0 to local — but B's predicted state had taken S1 → S2, and
+  the restore wiped both. The UI lost B's edit until the user
+  dismissed A and drain processed B.
+- Fix: after restoring A's snapshot, scan pending mutations and
+  re-apply (predicted-source) any later mutation that targeted
+  the same row. They stay queued; the queue is still halted on
+  A's conflict; the UI just shows the in-flight chain as if
+  they hadn't been wiped.
+- createTarget conflicts skip the replay scan — the temp row
+  the followups referenced was un-created by restoreSnapshot, so
+  re-applying them would mint a half-formed row. They stay
+  queued and will surface their own conflicts on drain after
+  the user dismisses A.
 
-3. Predicted activity dedup on server apply (lib/local/apply.ts +
-   store.ts)
-   - Activity log on Target Detail was double-counting:
-     predicted:<clientOpId> row from the L2 dispatcher AND the
-     server-canonical row from the next bulk hydration both sat
-     in the local store. Two list entries for the same event.
-   - Fix: new deleteLocalActivity helper; applyMutationToLocalStore
-     deletes the predicted:<clientOpId> row whenever it runs with
-     source="server". The hydration's clear-and-put on the
-     workspace's activity range was already removing predicted
-     rows on the next pull but in the meantime users saw doubles.
-
-4. New-founder empty home (app/page.tsx + components/current-plan/
-   no-plan-home.tsx + plan-empty-state.tsx)
-   - A user who creates a workspace via /signup → "Start a team"
-     landed on / which renders a barebones `<main><NoCurrentPlanState/>`
-     with stale "coming in the next slice" copy, no header, no
-     welcome code banner, no nav, no CTA. Real bug — they had no
-     way forward.
-   - Fix:
-       NoCurrentPlanState now says "Welcome to {workspace}",
-       points the user at "Create your first plan" via Link to
-       /plans, and surfaces secondary links to Settings + Profile
-       so they're never stranded.
-       New NoPlanHome client component wraps the empty state with
-       the same workspace pill + bell header used by
-       CurrentPlanScreen, plus the WelcomeCodeBanner for admins.
-       Workspace switcher works the same way it does on the
-       Current Plan home.
-       app/page.tsx renders NoPlanHome instead of the bare wrapper
-       when plan is null.
+Build clean, TS clean. Tested mentally against three chains:
+update→update, update→assign, create→update.
 
 Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>
