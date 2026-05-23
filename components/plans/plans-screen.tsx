@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, ListPlus, Plus } from "lucide-react";
 
@@ -8,20 +8,44 @@ import { Button } from "@/components/ui/button";
 import { NotificationBellPresentation } from "@/components/notifications/notification-bell-presentation";
 import { PlanCard, type PlanCardData } from "./plan-card";
 import { NewPlanSheet } from "./new-plan-sheet";
+import {
+  useLocalPlansWithCounts,
+  type GroupedLocalPlans,
+} from "@/lib/local/hooks";
+
+// L3 Slab 6: plan groups come from the local IndexedDB store via
+// useLocalPlansWithCounts. The server-rendered current/upcoming/past
+// props only seed the first paint; from then on, the hook re-derives
+// groups from the local plans + targets stores on every change.
+
+function seedGroup(p: PlanCardData, workspaceId: string) {
+  return {
+    id: p.id,
+    workspaceId,
+    name: p.name,
+    startsOn: p.startsOn,
+    endsOn: p.endsOn,
+    archivedAt: p.archivedAt,
+    totalTargets: p.totalTargets,
+    doneTargets: p.doneTargets,
+  };
+}
 
 export function PlansScreen({
+  workspaceId,
   current,
   upcoming,
   past,
   unreadCount = 0,
-  // Used by the New Plan sheet to auto-suggest dates and decide whether to
-  // show the carry-over checkbox.
   carryOverSource,
 }: {
+  workspaceId: string;
   current: PlanCardData | null;
   upcoming: PlanCardData[];
   past: PlanCardData[];
   unreadCount?: number;
+  // Used by the New Plan sheet to auto-suggest dates and decide whether
+  // to show the carry-over checkbox. Still a server prop in Slab 6.
   carryOverSource: {
     id: string;
     name: string;
@@ -31,7 +55,19 @@ export function PlansScreen({
 }) {
   const [sheetOpen, setSheetOpen] = useState(false);
 
-  const empty = !current && upcoming.length === 0 && past.length === 0;
+  const seed: GroupedLocalPlans = useMemo(
+    () => ({
+      current: current ? seedGroup(current, workspaceId) : null,
+      upcoming: upcoming.map((p) => seedGroup(p, workspaceId)),
+      past: past.map((p) => seedGroup(p, workspaceId)),
+    }),
+    [current, upcoming, past, workspaceId],
+  );
+  const { current: liveCurrent, upcoming: liveUpcoming, past: livePast } =
+    useLocalPlansWithCounts(workspaceId, seed);
+
+  const empty =
+    !liveCurrent && liveUpcoming.length === 0 && livePast.length === 0;
 
   return (
     <main id="main" tabIndex={-1} className="flex min-h-screen flex-col bg-gray-50 pb-24">
@@ -63,16 +99,16 @@ export function PlansScreen({
         </section>
       ) : (
         <div className="space-y-6 px-5 pt-5">
-          {current ? (
+          {liveCurrent ? (
             <Section title="Current">
-              <PlanCard plan={current} tone="active" />
+              <PlanCard plan={liveCurrent} tone="active" />
             </Section>
           ) : null}
 
-          {upcoming.length > 0 ? (
+          {liveUpcoming.length > 0 ? (
             <Section title="Upcoming">
               <ul className="space-y-2.5">
-                {upcoming.map((p) => (
+                {liveUpcoming.map((p) => (
                   <li key={p.id}>
                     <PlanCard plan={p} tone="active" />
                   </li>
@@ -81,10 +117,10 @@ export function PlansScreen({
             </Section>
           ) : null}
 
-          {past.length > 0 ? (
+          {livePast.length > 0 ? (
             <Section title="Past">
               <ul className="space-y-2.5">
-                {past.map((p) => (
+                {livePast.map((p) => (
                   <li key={p.id}>
                     <PlanCard plan={p} tone="muted" />
                   </li>

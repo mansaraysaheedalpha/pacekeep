@@ -51,6 +51,7 @@ export default async function PlansPage() {
 
   return (
     <PlansScreen
+      workspaceId={session.workspaceId}
       current={current ? toCard(current) : null}
       upcoming={upcoming.map(toCard)}
       past={past.map(toCard)}

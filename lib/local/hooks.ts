@@ -5,11 +5,14 @@ import { useEffect, useState } from "react";
 import {
   getLocalTarget,
   listLocalActivityForTarget,
+  listLocalPlans,
   listLocalTargetsForPlan,
+  listLocalTargetsForWorkspace,
   subscribeLocalStore,
   type LocalStoreEvent,
 } from "./store";
-import type { LocalActivity, LocalTarget } from "./types";
+import { todayUtc } from "@/lib/date";
+import type { LocalActivity, LocalPlan, LocalTarget } from "./types";
 
 // React hooks that subscribe to the L3 local read-model store.
 //
@@ -95,6 +98,104 @@ function matchesTarget(event: LocalStoreEvent, id: string): boolean {
     return true;
   }
   return false;
+}
+
+// Plans grouped current/upcoming/past with per-plan totalTargets +
+// doneTargets counts derived from the local targets store. Drives the
+// /plans page. Re-derives on any plan or target change in the store.
+export type LocalPlanWithCounts = LocalPlan & {
+  totalTargets: number;
+  doneTargets: number;
+};
+export type GroupedLocalPlans = {
+  current: LocalPlanWithCounts | null;
+  upcoming: LocalPlanWithCounts[];
+  past: LocalPlanWithCounts[];
+};
+
+export function useLocalPlansWithCounts(
+  workspaceId: string,
+  initial: GroupedLocalPlans,
+): GroupedLocalPlans {
+  const [grouped, setGrouped] = useState<GroupedLocalPlans>(initial);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const refresh = async () => {
+      const [plans, targets] = await Promise.all([
+        listLocalPlans(workspaceId),
+        listLocalTargetsForWorkspace(workspaceId),
+      ]);
+      if (cancelled) return;
+
+      // Count totalTargets and doneTargets per plan in a single pass.
+      const counts = new Map<string, { total: number; done: number }>();
+      for (const t of targets) {
+        const c = counts.get(t.planId) ?? { total: 0, done: 0 };
+        c.total += 1;
+        if (t.status === "done") c.done += 1;
+        counts.set(t.planId, c);
+      }
+
+      const today = todayUtc();
+      const todayMs = today.getTime();
+      const decorated: LocalPlanWithCounts[] = plans.map((p) => ({
+        ...p,
+        totalTargets: counts.get(p.id)?.total ?? 0,
+        doneTargets: counts.get(p.id)?.done ?? 0,
+      }));
+
+      const current =
+        decorated.find(
+          (p) =>
+            !p.archivedAt &&
+            new Date(p.startsOn).getTime() <= todayMs &&
+            new Date(p.endsOn).getTime() >= todayMs,
+        ) ?? null;
+      const upcoming = decorated
+        .filter(
+          (p) => !p.archivedAt && new Date(p.startsOn).getTime() > todayMs,
+        )
+        .sort(
+          (a, b) =>
+            new Date(a.startsOn).getTime() - new Date(b.startsOn).getTime(),
+        );
+      const past = decorated
+        .filter(
+          (p) =>
+            !!p.archivedAt ||
+            (!p.archivedAt && new Date(p.endsOn).getTime() < todayMs),
+        )
+        .filter((p) => p.id !== current?.id)
+        .sort(
+          (a, b) =>
+            new Date(b.endsOn).getTime() - new Date(a.endsOn).getTime(),
+        );
+
+      setGrouped({ current, upcoming, past });
+    };
+
+    void refresh();
+
+    const unsubscribe = subscribeLocalStore((event) => {
+      if (
+        event.kind === "plan" ||
+        event.kind === "target" ||
+        event.kind === "bulk" ||
+        event.kind === "clear"
+      ) {
+        void refresh();
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [workspaceId]);
+
+  return grouped;
 }
 
 // Targets for a plan, ordered by createdAt ASC to match the server's

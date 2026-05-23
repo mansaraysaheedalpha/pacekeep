@@ -1,53 +1,34 @@
-feat(l3 slab 5): Current Plan reads from local store
+feat(l3 slab 6): All Plans reads from local store
 
-The home screen's target list now comes from IndexedDB, not from
-TanStack Query. Mutations land in the list instantly via the L2
-dispatcher's predicted-apply (Slab 2) → local store change event
-→ useLocalTargetsForPlan re-render. Server-confirmed shapes
-overwrite on apply. Same pattern as Target Detail in Slab 4.
+Slab 6 in the sequence of page migrations. The All Plans screen's
+current/upcoming/past groups are now derived from the local plans
++ targets stores on the client; the server-rendered props only
+seed the first paint.
 
 lib/local/hooks.ts
-- useLocalTargetsForPlan(planId, initial) — seeds from the
-  server-rendered prop on first paint, then re-reads from
-  IndexedDB on mount and on every relevant LocalStoreEvent.
-  Sorted createdAt-ASC to match the server's canonical order.
+- useLocalPlansWithCounts(workspaceId, initial) — pulls all
+  local plans and all local targets for the workspace, derives
+  per-plan {totalTargets, doneTargets}, groups by today's date
+  (current = window contains today, upcoming = future, past =
+  ended or archived). Sorts current → upcoming asc → past desc.
+- Re-derives on any plan or target store change, plus bulk and
+  clear events.
 
-components/current-plan/current-plan-screen.tsx
-- targets variable comes from useLocalTargetsForPlan, not from
-  useQuery(targetKeys.planTargets).
-- onCreated callback shrunk to just router.refresh() — the
-  dispatcher writes the new target to the local store, the
-  hook re-renders. The manual setQueryData write is gone.
-- useQueryClient, useQuery, targetKeys imports removed (no
-  longer referenced).
-- Seed converter seedLocalFromClient(ClientTarget) supplies
-  defaults for the LocalTarget-only fields (createdBy,
-  carriedOverFrom). Real values land via hydration / mutation
-  responses.
+components/plans/plans-screen.tsx
+- New workspaceId prop (needed for the hook).
+- Builds a GroupedLocalPlans seed from the server props, threads
+  it into useLocalPlansWithCounts, renders the hook's groups.
+- The server props become "first-paint hydration" rather than
+  the live render source.
 
-components/current-plan/target-card.tsx
-- Accepts LocalTarget (strict superset of ClientTarget). All
-  rendered fields are common to both shapes — no behavior change.
+components/plans/plan-card.tsx
+- Unchanged. PlanCardData is structurally compatible with
+  LocalPlanWithCounts (the latter just adds workspaceId).
 
-components/current-plan/stat-cards.tsx
-- Accepts LocalTarget too. Only reads .status.
+app/plans/page.tsx
+- Passes session.workspaceId through to PlansScreen.
 
-components/target-detail/target-detail-screen.tsx
-- Dropped the queryClient.setQueryData call inside onDelete that
-  manually pruned the Current Plan's TanStack Query cache. With
-  Current Plan now reading from the local store, the L2
-  dispatcher's predicted-apply delete propagates automatically.
-- useQueryClient and targetKeys imports removed.
-
-What you can verify
-- Open the Current Plan. Take the device offline. Change a
-  status, edit a title, assign an owner, create a target — the
-  list updates instantly. The L2 queue rows show pending in
-  DevTools. Toggle online — applied events fire, no visible UI
-  change (the predicted state already matched).
-- Create a target offline. The new card appears in the list with
-  the clientOpId as its temporary id. Reconnect — the temp id
-  is replaced with the server cuid as the predicted row is
-  deleted and the server-confirmed row is inserted.
+Plan Detail (/plans/[id]) gets this migration for free: it
+already reuses CurrentPlanScreen which migrated in Slab 5.
 
 Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>
