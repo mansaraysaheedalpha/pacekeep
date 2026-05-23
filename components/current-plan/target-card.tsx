@@ -5,9 +5,12 @@ import { Avatar } from "@/components/ui/avatar";
 import { StatusPill } from "@/components/ui/status-pill";
 import { firstName, formatDueDate } from "@/lib/date";
 import { cn } from "@/lib/utils";
-import type { ClientTarget } from "./types";
+import type { LocalTarget } from "@/lib/local/types";
 
-export function TargetCard({ target }: { target: ClientTarget }) {
+// Accepts LocalTarget — a strict superset of ClientTarget — so the
+// list can hand IndexedDB rows in directly. The fields read here
+// (id, title, status, dueDate, ownerName) are common to both shapes.
+export function TargetCard({ target }: { target: LocalTarget }) {
   const due = target.dueDate ? formatDueDate(new Date(target.dueDate)) : null;
 
   return (

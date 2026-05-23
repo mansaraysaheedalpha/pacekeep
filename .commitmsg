@@ -1,56 +1,53 @@
-feat(l3 slab 4): Target Detail reads from local store
+feat(l3 slab 5): Current Plan reads from local store
 
-First page migrated to local-first reads. The data flow is now:
-  server-rendered HTML seeds initialTarget →
-  useLocalTarget(id, seed) reads from IndexedDB on mount →
-  L2 dispatcher writes predicted state on mutation enqueue →
-  hook re-renders via subscribeLocalStore.
-The component no longer holds the target row in React state, no
-longer manually patches a local copy, no longer rolls back on
-conflict — the drain's hydrateFromServer-on-conflict (added this
-slab to lib/offline/drain.ts) restores truth automatically.
+The home screen's target list now comes from IndexedDB, not from
+TanStack Query. Mutations land in the list instantly via the L2
+dispatcher's predicted-apply (Slab 2) → local store change event
+→ useLocalTargetsForPlan re-render. Server-confirmed shapes
+overwrite on apply. Same pattern as Target Detail in Slab 4.
 
-lib/local/hooks.ts (new)
-- useLocalTarget(id, initial) — seeds from prop, re-reads on mount
-  and on every relevant LocalStoreEvent. Returns LocalTarget.
-- useLocalActivityForTarget(targetId, initial) — same pattern for
-  the activity list. Not used in Slab 4 (activity rows aren't
-  predicted by the L2 dispatcher) but ready for Slab 5+ when the
-  pull endpoint becomes the activity log's source.
+lib/local/hooks.ts
+- useLocalTargetsForPlan(planId, initial) — seeds from the
+  server-rendered prop on first paint, then re-reads from
+  IndexedDB on mount and on every relevant LocalStoreEvent.
+  Sorted createdAt-ASC to match the server's canonical order.
 
-lib/offline/drain.ts
-- On conflict, fire-and-forget hydrateFromServer for the
-  mutation's (userId, workspaceId). The L3 local store still
-  holds the *predicted* state for the failed mutation; pulling
-  from the server reconciles it back to truth even before the
-  user dismisses the ConflictBanner. Slab 2 had this as a known
-  limitation; this slab closes it.
+components/current-plan/current-plan-screen.tsx
+- targets variable comes from useLocalTargetsForPlan, not from
+  useQuery(targetKeys.planTargets).
+- onCreated callback shrunk to just router.refresh() — the
+  dispatcher writes the new target to the local store, the
+  hook re-renders. The manual setQueryData write is gone.
+- useQueryClient, useQuery, targetKeys imports removed (no
+  longer referenced).
+- Seed converter seedLocalFromClient(ClientTarget) supplies
+  defaults for the LocalTarget-only fields (createdBy,
+  carriedOverFrom). Real values land via hydration / mutation
+  responses.
+
+components/current-plan/target-card.tsx
+- Accepts LocalTarget (strict superset of ClientTarget). All
+  rendered fields are common to both shapes — no behavior change.
+
+components/current-plan/stat-cards.tsx
+- Accepts LocalTarget too. Only reads .status.
 
 components/target-detail/target-detail-screen.tsx
-- The `target` variable comes from useLocalTarget (was useState).
-- Removed: patchLocalTarget helper, the queryClient.setQueryData
-  call inside it, all onMutate optimistic patches, all rollback-
-  on-conflict branches in the mutation handlers.
-- Status mutation: simplified onMutate is gone (L2 writes
-  predicted state), onError just toasts (L2 + drain handle the
-  rollback path).
-- Owner/title/notes/date handlers: shorter, no longer pre-patch
-  local state — they just dispatch and react to the outcome
-  kind.
-- Delete: still calls queryClient.setQueryData to drop the row
-  from the Current Plan's TanStack Query cache, because Current
-  Plan hasn't been migrated yet (Slab 5). The cache-invalidation
-  line is annotated so the next slab knows to remove it.
+- Dropped the queryClient.setQueryData call inside onDelete that
+  manually pruned the Current Plan's TanStack Query cache. With
+  Current Plan now reading from the local store, the L2
+  dispatcher's predicted-apply delete propagates automatically.
+- useQueryClient and targetKeys imports removed.
 
 What you can verify
-- Open DevTools → Network → Offline. Change a target's status,
-  title, owner, or due date. The UI updates instantly. The L2
-  queue row shows pending. The L3 local_targets row shows the
-  predicted state. Toggle online — drain runs, applied event
-  fires, hook re-renders with the server-confirmed shape.
-- If the server rejects (e.g., archive the plan from another
-  device first, then come back online and try to mutate), the
-  conflict banner appears AND the L3 hydrate runs in the
-  background — the displayed status quietly reverts to truth.
+- Open the Current Plan. Take the device offline. Change a
+  status, edit a title, assign an owner, create a target — the
+  list updates instantly. The L2 queue rows show pending in
+  DevTools. Toggle online — applied events fire, no visible UI
+  change (the predicted state already matched).
+- Create a target offline. The new card appears in the list with
+  the clientOpId as its temporary id. Reconnect — the temp id
+  is replaced with the server cuid as the predicted row is
+  deleted and the server-confirmed row is inserted.
 
 Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>

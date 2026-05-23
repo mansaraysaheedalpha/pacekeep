@@ -1,4 +1,4 @@
-import type { ClientTarget } from "./types";
+import type { LocalTarget } from "@/lib/local/types";
 
 const CARDS = [
   { key: "todo", label: "Todo", labelClass: "text-gray-600" },
@@ -7,7 +7,9 @@ const CARDS = [
   { key: "done", label: "Done", labelClass: "text-emerald-700" },
 ] as const;
 
-export function StatCards({ targets }: { targets: ClientTarget[] }) {
+// Accepts LocalTarget (the local-store row shape). Only reads .status,
+// which is identical in both LocalTarget and ClientTarget.
+export function StatCards({ targets }: { targets: LocalTarget[] }) {
   const counts = { todo: 0, in_progress: 0, blocked: 0, done: 0 };
   for (const t of targets) counts[t.status]++;
 

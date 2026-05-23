@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation } from "@tanstack/react-query";
 import { ArrowLeft, Calendar, MoreVertical, Trash2 } from "lucide-react";
 
 // L3 Slab 4: the target row rendered here comes from the local IndexedDB
@@ -26,7 +26,6 @@ import { Sheet } from "@/components/ui/sheet";
 import { StatusPill } from "@/components/ui/status-pill";
 import { Textarea } from "@/components/ui/textarea";
 import { NotificationBellPresentation } from "@/components/notifications/notification-bell-presentation";
-import { targetKeys } from "@/components/current-plan/target-keys";
 import {
   type ClientMember,
   type ClientTarget,
@@ -77,7 +76,6 @@ export function TargetDetailScreen({
   currentUserId: string;
 }) {
   const router = useRouter();
-  const queryClient = useQueryClient();
 
   // L3: target is read from the local store. The hook seeds from the
   // server-rendered initialTarget on first paint, then re-reads from
@@ -313,14 +311,9 @@ export function TargetDetailScreen({
   function onDelete() {
     setConfirmDeleteOpen(false);
     startDeleteTransition(async () => {
-      // Drop the target from the Current Plan's TanStack Query cache
-      // so the list immediately reflects the deletion when we navigate
-      // back. Slab 5 will migrate Current Plan to read from the local
-      // store directly, and this manual cache invalidation can go away.
-      queryClient.setQueryData<ClientTarget[] | undefined>(
-        targetKeys.planTargets(target.planId),
-        (cached) => cached?.filter((t) => t.id !== target.id),
-      );
+      // L3 Slab 5 made Current Plan read from the local store, so the
+      // L2 dispatcher's predicted-apply delete propagates to the list
+      // automatically. No manual cache writes needed.
       try {
         const res = await dispatchMutation({
           action: "deleteTarget",

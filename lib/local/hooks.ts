@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import {
   getLocalTarget,
   listLocalActivityForTarget,
+  listLocalTargetsForPlan,
   subscribeLocalStore,
   type LocalStoreEvent,
 } from "./store";
@@ -94,4 +95,46 @@ function matchesTarget(event: LocalStoreEvent, id: string): boolean {
     return true;
   }
   return false;
+}
+
+// Targets for a plan, ordered by createdAt ASC to match the server's
+// canonical order. The createdTargets-via-clientOpId from the dispatcher
+// have current timestamps so they sort to the end naturally.
+export function useLocalTargetsForPlan(
+  planId: string,
+  initial: LocalTarget[],
+): LocalTarget[] {
+  const [rows, setRows] = useState<LocalTarget[]>(initial);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const refresh = async () => {
+      const next = await listLocalTargetsForPlan(planId);
+      if (cancelled) return;
+      next.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      setRows(next);
+    };
+
+    void refresh();
+
+    const unsubscribe = subscribeLocalStore((event) => {
+      // Any target change might affect this list (status / owner /
+      // due-date filter chips re-bucket). Bulk and clear always fire.
+      if (
+        event.kind === "target" ||
+        event.kind === "bulk" ||
+        event.kind === "clear"
+      ) {
+        void refresh();
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [planId]);
+
+  return rows;
 }

@@ -3,7 +3,6 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
   Archive,
@@ -38,10 +37,25 @@ import {
   ReadOnlyEmptyState,
 } from "./plan-empty-state";
 import { NewTargetSheet } from "./new-target-sheet";
-import { targetKeys } from "./target-keys";
 import { daysRemainingInPlan, isDueThisWeek } from "@/lib/date";
 import { archivePlanAction } from "@/app/_actions/plans";
+import { useLocalTargetsForPlan } from "@/lib/local/hooks";
+import type { LocalTarget } from "@/lib/local/types";
 import type { ClientMember, ClientPlan, ClientTarget } from "./types";
+
+// L3 Slab 5: the target list is read from the IndexedDB local store
+// (via useLocalTargetsForPlan), not from TanStack Query. The server-
+// rendered `initialTargets` prop only seeds the first paint; from then
+// on, the local store is the source of truth. Mutations write through
+// the L2 dispatcher → local store → this hook re-renders.
+
+function seedLocalFromClient(t: ClientTarget): LocalTarget {
+  return {
+    ...t,
+    createdBy: null,
+    carriedOverFrom: null,
+  };
+}
 
 export type CurrentPlanScreenProps = {
   workspaceName: string;
@@ -74,7 +88,6 @@ export function CurrentPlanScreen({
   welcomeCode = null,
 }: CurrentPlanScreenProps) {
   const router = useRouter();
-  const queryClient = useQueryClient();
   const [filter, setFilter] = useState<FilterKey>("all");
   const [sheetOpen, setSheetOpen] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
@@ -82,12 +95,11 @@ export function CurrentPlanScreen({
   const [archiveConfirmOpen, setArchiveConfirmOpen] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
 
-  const { data: targets = initialTargets } = useQuery({
-    queryKey: targetKeys.planTargets(plan.id),
-    queryFn: async () => initialTargets,
-    initialData: initialTargets,
-    staleTime: Number.POSITIVE_INFINITY,
-  });
+  const seed = useMemo(
+    () => initialTargets.map(seedLocalFromClient),
+    [initialTargets],
+  );
+  const targets = useLocalTargetsForPlan(plan.id, seed);
 
   const filtered = useMemo(() => {
     return targets.filter((t) => {
@@ -114,11 +126,10 @@ export function CurrentPlanScreen({
         ? "Last day"
         : `Ended ${Math.abs(remaining)} ${Math.abs(remaining) === 1 ? "day" : "days"} ago`;
 
-  function onCreated(t: ClientTarget) {
-    queryClient.setQueryData<ClientTarget[]>(
-      targetKeys.planTargets(plan.id),
-      (prev) => (prev ? [...prev, t] : [t]),
-    );
+  // The L2 dispatcher's predicted-apply (Slab 2) writes the new target
+  // to the local store, and useLocalTargetsForPlan re-renders this
+  // component automatically. No manual cache write needed here.
+  function onCreated(_t: ClientTarget) {
     router.refresh();
   }
 
