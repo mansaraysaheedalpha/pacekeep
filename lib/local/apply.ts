@@ -22,14 +22,17 @@
 import {
   deleteLocalActivity,
   deleteLocalTarget,
+  getLocalNotification,
   getLocalTarget,
   listLocalMembers,
   putLocalActivity,
+  putLocalNotification,
   putLocalTarget,
   swapLocalTargetAtomically,
 } from "./store";
 import type {
   LocalActivity,
+  LocalNotification,
   LocalTarget,
 } from "./types";
 import type {
@@ -122,6 +125,9 @@ export async function applyMutationToLocalStore(
       return;
     case "deleteTarget":
       await applyDelete(params);
+      return;
+    case "markNotificationRead":
+      await applyMarkRead(params);
       return;
   }
 }
@@ -250,6 +256,18 @@ async function applyDelete(params: ApplyParams): Promise<void> {
   await deleteLocalTarget(args.id);
 }
 
+async function applyMarkRead(params: ApplyParams): Promise<void> {
+  // Predicted and server both write readAt=now into the local
+  // notification row. The server response shape is just { id } so
+  // there's no canonical data to overwrite with — same effect both
+  // paths. Server-side mark-read is naturally idempotent (UPDATE
+  // ... WHERE readAt IS NULL), so re-runs are harmless.
+  const args = params.args as { id: string };
+  const existing = await getLocalNotification(args.id);
+  if (!existing || existing.readAt) return;
+  await putLocalNotification({ ...existing, readAt: new Date().toISOString() });
+}
+
 // --- snapshot / rollback ---------------------------------------------
 
 // What we save before applying a predicted mutation, so we can roll
@@ -258,7 +276,9 @@ async function applyDelete(params: ApplyParams): Promise<void> {
 export type MutationSnapshot =
   | { kind: "target_before"; target: LocalTarget }
   | { kind: "target_was_absent"; id: string }
-  | { kind: "create"; tempId: string };
+  | { kind: "create"; tempId: string }
+  | { kind: "notification_before"; notification: LocalNotification }
+  | { kind: "notification_was_absent"; id: string };
 
 // captureSnapshot reads the local store BEFORE the predicted apply
 // runs and produces a value that restoreSnapshot can use to undo it.
@@ -285,6 +305,12 @@ export async function captureSnapshot(
     if (target) return { kind: "target_before", target };
     return { kind: "target_was_absent", id };
   }
+  if (action === "markNotificationRead") {
+    const id = (args as { id: string }).id;
+    const notification = await getLocalNotification(id);
+    if (notification) return { kind: "notification_before", notification };
+    return { kind: "notification_was_absent", id };
+  }
   return null;
 }
 
@@ -308,6 +334,15 @@ export async function restoreSnapshot(
     case "create":
       // Drop the predicted-create temp row.
       await deleteLocalTarget(s.tempId);
+      return;
+    case "notification_before":
+      // Put the pre-mark-read row back (readAt was null; restoring
+      // surfaces it as unread again).
+      await putLocalNotification(s.notification);
+      return;
+    case "notification_was_absent":
+      // Mutation wrote to a slot that wasn't local-cached — nothing
+      // useful to undo, no-op.
       return;
   }
 }

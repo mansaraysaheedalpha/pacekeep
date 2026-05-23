@@ -109,5 +109,7 @@ function describeFailure(row: QueuedMutation): string {
       return "Couldn't create target";
     case "deleteTarget":
       return "Couldn't delete target";
+    case "markNotificationRead":
+      return "Couldn't mark notification read";
   }
 }

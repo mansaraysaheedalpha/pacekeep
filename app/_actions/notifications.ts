@@ -11,9 +11,12 @@ import {
   setPushSubscription,
   updatePreferences,
 } from "@/lib/db/queries/notifications";
+import { withIdempotency } from "@/lib/db/idempotency";
 import {
+  markNotificationReadSchema,
   pushSubscriptionSchema,
   updatePreferencesSchema,
+  type MarkNotificationReadInput,
   type PushSubscriptionInput,
   type UpdatePreferencesInput,
 } from "@/lib/zod-schemas";
@@ -42,20 +45,37 @@ function revalidateInbox() {
   revalidatePath("/profile");
 }
 
+// Accepts an object so the L2 dispatcher can pass clientOpId alongside
+// the id. Backward-compatible online callers can just pass {id}; the
+// idempotency wrapper is a no-op when clientOpId is absent.
+//
+// The underlying markNotificationRead is already row-level idempotent
+// (it filters WHERE readAt IS NULL), so re-runs are naturally safe.
+// withIdempotency still adds value: cached result on replay, no
+// duplicate revalidatePath churn.
 export async function markNotificationReadAction(
-  id: string,
+  raw: MarkNotificationReadInput,
 ): Promise<ActionResult<{ id: string }>> {
   const session = await getCurrentSession();
-  const ok = await markNotificationRead({
-    notificationId: id,
-    userId: session.userId,
-  });
-  if (!ok) {
-    // Idempotent: already-read or never-yours is fine to return ok=true.
-    return { ok: true, data: { id } };
-  }
-  revalidateInbox();
-  return { ok: true, data: { id } };
+  const parsed = markNotificationReadSchema.safeParse(raw);
+  if (!parsed.success) return { ok: false, fieldErrors: fromZod(parsed.error) };
+
+  const result = await withIdempotency<boolean>(
+    {
+      userId: session.userId,
+      clientOpId: parsed.data.clientOpId,
+      action: "markNotificationRead",
+    },
+    async () => {
+      return markNotificationRead({
+        notificationId: parsed.data.id,
+        userId: session.userId,
+      });
+    },
+  );
+
+  if (!result.cached) revalidateInbox();
+  return { ok: true, data: { id: parsed.data.id } };
 }
 
 export async function markAllReadAction(): Promise<ActionResult<{ count: number }>> {

@@ -12,14 +12,11 @@ import {
 } from "@/lib/activity/describe";
 import { formatActivityTime } from "@/lib/date";
 import { cn } from "@/lib/utils";
-import {
-  markAllReadAction,
-  markNotificationReadAction,
-} from "@/app/_actions/notifications";
+import { markAllReadAction } from "@/app/_actions/notifications";
+import { dispatchMutation } from "@/lib/offline/drain";
 import type { NotificationKind } from "@prisma/client";
 import { InboxOnboardingBanner } from "./onboarding-banner";
 import {
-  markLocalNotificationReadById,
   markLocalNotificationsAllReadFor,
   useLocalNotificationsForScope,
 } from "@/lib/local/hooks";
@@ -99,11 +96,18 @@ export function NotificationsInbox({
 
   function markRead(row: LocalNotification) {
     if (row.readAt) return;
-    void markLocalNotificationReadById(row);
-    startTransition(async () => {
-      await markNotificationReadAction(row.id);
-      router.refresh();
+    // L2-queueable: dispatchMutation writes the predicted (read) state
+    // to the local store via apply.ts, and queues the server call.
+    // Offline marks now survive — the drain picks them up on reconnect.
+    void dispatchMutation({
+      action: "markNotificationRead",
+      args: { id: row.id },
+      userId,
+      workspaceId,
+      targetId: null,
+      planId: null,
     });
+    startTransition(() => router.refresh());
   }
 
   function markAll() {

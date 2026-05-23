@@ -374,6 +374,15 @@ export async function putLocalNotification(
   emit({ kind: "notification", id: n.id, userId: n.userId });
 }
 
+export async function getLocalNotification(
+  id: string,
+): Promise<LocalNotification | null> {
+  if (isUnavailable()) return null;
+  return (await withStore(STORES.notifications, "readonly", (store) =>
+    wrap(store.get(id)),
+  )) as LocalNotification | null;
+}
+
 export async function listLocalNotifications(params: {
   userId: string;
   workspaceId: string;

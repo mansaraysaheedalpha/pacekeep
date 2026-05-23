@@ -1,39 +1,52 @@
-feat(v1.1.A): workspace-switch local wipe + snapshot rollback chains
+feat(v1.1.B): notification mark-read goes through the L2 queue
 
-Two v1.1 gaps closed in one slab.
+Mark-read now survives offline. Tapping a notification while
+disconnected writes the read locally AND enqueues the server call;
+the drain processes it on reconnect. Previously offline marks were
+optimistically applied locally and then silently lost on the next
+hydration when the server returned the unchanged "unread" state.
 
-Workspace switch clears the L3 read-model store
-(components/current-plan/workspace-switcher.tsx)
-- Adds currentUserId prop; threads it through CurrentPlanScreen
-  and NoPlanHome where the switcher is mounted.
-- On a successful switch the switcher now wipes the L3
-  local store via clearLocalForUser alongside the existing
-  queryClient.clear + flushPageCache. Previously the stale-data
-  window relied on hydration overwriting; with this, the new
-  workspace's pages can never briefly render the prior tenant's
-  rows.
-- The L2 mutation queue is INTENTIONALLY NOT wiped (mutations
-  queued against the source workspace are still valid and will
-  drain when next viewing it).
+Schema (lib/offline/types.ts)
+- "markNotificationRead" added to QUEUEABLE_ACTIONS. ConflictBanner
+  copy updated for the new kind.
 
-Snapshot rollback chains (lib/offline/drain.ts)
-- Edge case: mutation A conflicts on target T while mutation B
-  is also pending on T. The existing restoreSnapshot(A) wrote
-  S0 to local — but B's predicted state had taken S1 → S2, and
-  the restore wiped both. The UI lost B's edit until the user
-  dismissed A and drain processed B.
-- Fix: after restoring A's snapshot, scan pending mutations and
-  re-apply (predicted-source) any later mutation that targeted
-  the same row. They stay queued; the queue is still halted on
-  A's conflict; the UI just shows the in-flight chain as if
-  they hadn't been wiped.
-- createTarget conflicts skip the replay scan — the temp row
-  the followups referenced was un-created by restoreSnapshot, so
-  re-applying them would mint a half-formed row. They stay
-  queued and will surface their own conflicts on drain after
-  the user dismisses A.
+Server action (app/_actions/notifications.ts)
+- markNotificationReadAction now accepts MarkNotificationReadInput
+  ({ id, clientOpId? }) and routes through withIdempotency from
+  Slab 1 of L2. The underlying markNotificationRead query is
+  already idempotent (WHERE readAt IS NULL), so withIdempotency
+  mostly buys us the cached-replay result; it also defends
+  against double revalidatePath churn on retries.
 
-Build clean, TS clean. Tested mentally against three chains:
-update→update, update→assign, create→update.
+Zod schema (lib/zod-schemas.ts)
+- markNotificationReadSchema added; takes the same { id,
+  clientOpId? } shape the dispatcher passes.
+
+Dispatcher (lib/offline/dispatcher.ts)
+- New switch case maps "markNotificationRead" → the action import.
+
+Apply / snapshot (lib/local/apply.ts + store.ts)
+- applyMarkRead handler patches the local notification's readAt
+  for both predicted and server sources.
+- Snapshot kinds expanded with "notification_before" (the row
+  before the mark) and "notification_was_absent". restoreSnapshot
+  puts the unread row back on conflict.
+- New getLocalNotification(id) helper in store.ts.
+
+Client (components/notifications/notifications-inbox.tsx)
+- markRead() now calls dispatchMutation({action:
+  "markNotificationRead", ...}) instead of markNotificationReadAction
+  directly. Local optimistic write + queueing are now both
+  handled by the dispatcher (the manual markLocalNotificationReadById
+  shim from Slab 7 is no longer used by the inbox; it remains in
+  hooks.ts for any future direct caller).
+
+What this fixes
+- Offline mark-read: persists through reconnect.
+- Mark-read across multiple tabs: still works (Slab 7
+  BroadcastChannel).
+- Race between mark-read and hydration: snapshot rollback works
+  if the server somehow rejects (rare — only if the notification
+  was deleted between tap and drain).
 
 Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>

@@ -14,6 +14,7 @@ export const QUEUEABLE_ACTIONS = [
   "assignTarget",
   "createTarget",
   "deleteTarget",
+  "markNotificationRead",
 ] as const;
 export type QueueableAction = (typeof QUEUEABLE_ACTIONS)[number];
 

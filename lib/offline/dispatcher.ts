@@ -7,6 +7,7 @@ import {
   updateTargetAction,
   updateTargetStatusAction,
 } from "@/app/_actions/targets";
+import { markNotificationReadAction } from "@/app/_actions/notifications";
 
 import type { QueueableAction } from "./types";
 
@@ -55,6 +56,10 @@ export async function executeMutation(params: {
     case "deleteTarget":
       return deleteTargetAction(
         payload as Parameters<typeof deleteTargetAction>[0],
+      );
+    case "markNotificationRead":
+      return markNotificationReadAction(
+        payload as Parameters<typeof markNotificationReadAction>[0],
       );
   }
 }

@@ -252,6 +252,14 @@ export const updatePreferencesSchema = z.object({
 });
 export type UpdatePreferencesInput = z.input<typeof updatePreferencesSchema>;
 
+// Mark-read goes through the L2 dispatcher so it survives offline.
+// clientOpId is optional for back-compat with direct online callers.
+export const markNotificationReadSchema = z.object({
+  id: z.string().min(1),
+  clientOpId: z.string().uuid().optional(),
+});
+export type MarkNotificationReadInput = z.input<typeof markNotificationReadSchema>;
+
 // Web Push subscription payload — shape mandated by the browser
 // (PushSubscription.toJSON). Validate the keys we'll need; pass-through the rest.
 export const pushSubscriptionSchema = z.object({
