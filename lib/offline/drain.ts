@@ -11,6 +11,7 @@ import {
 } from "./queue";
 import { executeMutation, type ServerActionResult } from "./dispatcher";
 import { applyMutationToLocalStore } from "@/lib/local/apply";
+import { hydrateFromServer } from "@/lib/local/hydrate";
 import type {
   EnqueueInput,
   MutationStatus,
@@ -144,9 +145,18 @@ export async function drainQueue(params: {
         await markStatus(next.clientOpId, "conflict", {
           error: outcome.error,
         });
+        // The L3 local store still holds the *predicted* state for this
+        // mutation (Slab 2 doesn't snapshot for rollback). Re-pull from
+        // the server so the user's UI converges back to truth even
+        // before they dismiss the ConflictBanner.
+        void hydrateFromServer({
+          userId: params.userId,
+          workspaceId: params.workspaceId,
+        });
         // Conflict halts the queue. The user must dismiss the entry
-        // (Slab 4 UI) before later mutations can drain — otherwise we'd
-        // apply later edits to a target whose earlier edit was rejected.
+        // (ConflictBanner) before later mutations can drain — otherwise
+        // we'd apply later edits to a target whose earlier edit was
+        // rejected.
         break;
       }
     } finally {

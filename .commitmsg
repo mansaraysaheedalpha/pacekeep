@@ -1,58 +1,56 @@
-feat(l3 slab 3): bulk hydration endpoint + sign-in trigger
+feat(l3 slab 4): Target Detail reads from local store
 
-The local read-model store is now populated from the server on
-every sign-in, workspace switch, and reconnection. Pages still
-read from the server (no migration yet), but DevTools →
-IndexedDB → pacekeep → local_* will show real rows from this slab
-forward.
+First page migrated to local-first reads. The data flow is now:
+  server-rendered HTML seeds initialTarget →
+  useLocalTarget(id, seed) reads from IndexedDB on mount →
+  L2 dispatcher writes predicted state on mutation enqueue →
+  hook re-renders via subscribeLocalStore.
+The component no longer holds the target row in React state, no
+longer manually patches a local copy, no longer rolls back on
+conflict — the drain's hydrateFromServer-on-conflict (added this
+slab to lib/offline/drain.ts) restores truth automatically.
 
-Server route (app/api/sync/pull/route.ts)
-- GET /api/sync/pull — returns everything needed to render the
-  current workspace's pages without further round-trips:
-    user, workspace, memberships, members, plans, targets,
-    activity (last 200), notifications (last 50), unreadCount,
-    notification preferences.
-- Auth via getCurrentSession() — same membership-freshness
-  guarantee as every other server-rendered page.
-- Shapes already match LocalUser / LocalWorkspace / ... so the
-  client writes them straight to IndexedDB.
-- Node runtime, force-dynamic.
+lib/local/hooks.ts (new)
+- useLocalTarget(id, initial) — seeds from prop, re-reads on mount
+  and on every relevant LocalStoreEvent. Returns LocalTarget.
+- useLocalActivityForTarget(targetId, initial) — same pattern for
+  the activity list. Not used in Slab 4 (activity rows aren't
+  predicted by the L2 dispatcher) but ready for Slab 5+ when the
+  pull endpoint becomes the activity log's source.
 
-Client hydrator (lib/local/hydrate.ts)
-- hydrateFromServer({userId, workspaceId}) — single in-flight
-  pull per scope (no double-pull on mount + online race).
-- Calls /api/sync/pull, validates the response's user+workspace
-  match the requested scope (handles "user switched workspaces
-  mid-pull"), then writes to the local store in ONE IndexedDB
-  transaction across all read-model stores.
-- Strategy: clear-by-scope-then-put. For each scoped store
-  (members, plans, targets, notifications), we delete all rows
-  for this workspace via the scoped index, then put the fresh
-  payload. The activity store is put-only (no easy per-workspace
-  delete, soft cap of 200 rows on the server side keeps growth
-  bounded). The "merge by updatedAt" delta-sync policy is a
-  future slab.
-- Updates the local sync cursor with serverTime so a future
-  delta-sync slab knows what point to ask from.
-- Emits a single "bulk" event after the tx commits so
-  subscribeLocalStore() listeners re-read once.
+lib/offline/drain.ts
+- On conflict, fire-and-forget hydrateFromServer for the
+  mutation's (userId, workspaceId). The L3 local store still
+  holds the *predicted* state for the failed mutation; pulling
+  from the server reconciles it back to truth even before the
+  user dismisses the ConflictBanner. Slab 2 had this as a known
+  limitation; this slab closes it.
 
-HydrationController (app/hydration-controller.tsx)
-- Client component that fires hydrateFromServer on mount and on
-  the `online` event. Re-runs whenever the (userId, workspaceId)
-  prop pair changes, which the server wrapper guarantees by
-  re-rendering on session change.
-- Mounted alongside DrainController + ConflictBanner in
-  drain-controller-server.tsx — all three share the same server-
-  fetched session scope.
+components/target-detail/target-detail-screen.tsx
+- The `target` variable comes from useLocalTarget (was useState).
+- Removed: patchLocalTarget helper, the queryClient.setQueryData
+  call inside it, all onMutate optimistic patches, all rollback-
+  on-conflict branches in the mutation handlers.
+- Status mutation: simplified onMutate is gone (L2 writes
+  predicted state), onError just toasts (L2 + drain handle the
+  rollback path).
+- Owner/title/notes/date handlers: shorter, no longer pre-patch
+  local state — they just dispatch and react to the outcome
+  kind.
+- Delete: still calls queryClient.setQueryData to drop the row
+  from the Current Plan's TanStack Query cache, because Current
+  Plan hasn't been migrated yet (Slab 5). The cache-invalidation
+  line is annotated so the next slab knows to remove it.
 
-Notes for the next slab
-- The clear-by-scope-then-put strategy will blow away local-only
-  predicted rows that haven't drained yet (e.g. a createTarget
-  with a temp clientOpId id, where the server doesn't know about
-  it). The race window is brief in practice (drain fires
-  immediately on enqueue) but worth tightening when delta-sync
-  lands — either skip rows the queue still references, or merge
-  by updatedAt instead of clear-and-put.
+What you can verify
+- Open DevTools → Network → Offline. Change a target's status,
+  title, owner, or due date. The UI updates instantly. The L2
+  queue row shows pending. The L3 local_targets row shows the
+  predicted state. Toggle online — drain runs, applied event
+  fires, hook re-renders with the server-confirmed shape.
+- If the server rejects (e.g., archive the plan from another
+  device first, then come back online and try to mutate), the
+  conflict banner appears AND the L3 hydrate runs in the
+  background — the displayed status quietly reverts to truth.
 
 Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>

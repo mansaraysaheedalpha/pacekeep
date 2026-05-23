@@ -6,9 +6,18 @@ import Link from "next/link";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Calendar, MoreVertical, Trash2 } from "lucide-react";
 
-// Target mutations no longer call server actions directly — every
-// mutation routes through dispatchMutation (see below) so it can survive
-// offline. The server-action imports are gone with their last call.
+// L3 Slab 4: the target row rendered here comes from the local IndexedDB
+// read-model via useLocalTarget. Optimistic state for mutations no
+// longer lives in this component — the L2 dispatcher writes the
+// predicted local-store row on enqueue (Slab 2), this component's
+// hook re-renders, and the UI updates instantly. Server-confirmed
+// shape overwrites on apply. Conflicts trigger a hydrate-from-server
+// in the drain (drain.ts) which restores truth.
+//
+// All UI-ephemeral state (which sheet is open, draft text in inputs,
+// etc.) still lives in React state because it's not data — it's
+// transient interaction.
+
 import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -30,11 +39,24 @@ import { StatusPicker } from "./status-picker";
 import type { ClientActivityRow } from "./types";
 import { showNetworkErrorToast, showToast } from "@/components/ui/toast";
 import { dispatchMutation } from "@/lib/offline/drain";
+import { useLocalTarget } from "@/lib/local/hooks";
+import type { LocalTarget } from "@/lib/local/types";
 
 function isoDateInput(d: Date | null): string {
   if (!d) return "";
-  // YYYY-MM-DD in UTC
   return d.toISOString().slice(0, 10);
+}
+
+// The page passes a ClientTarget; the local store wants a LocalTarget.
+// LocalTarget is a strict superset (adds createdBy + carriedOverFrom).
+// We fill the extras with null on the seed — by the time hydration
+// runs (or any prior local write happened), the real values overwrite.
+function seedLocalFromClient(t: ClientTarget): LocalTarget {
+  return {
+    ...t,
+    createdBy: null,
+    carriedOverFrom: null,
+  };
 }
 
 export function TargetDetailScreen({
@@ -52,22 +74,25 @@ export function TargetDetailScreen({
   members: ClientMember[];
   readOnly?: boolean;
   unreadCount?: number;
-  // Required for offline-queued mutations so each enqueued row knows
-  // which user "owns" it (we never drain another user's queue).
   currentUserId: string;
 }) {
   const router = useRouter();
   const queryClient = useQueryClient();
 
-  const [target, setTarget] = useState<ClientTarget>(initialTarget);
-  // Activity is read straight from the prop, not held in state. setState(prop)
-  // only seeds on first mount, so a useState wrapper would freeze the activity
-  // log at whatever was rendered first — every subsequent mutation's
-  // router.refresh() would update the prop but the UI would never see it.
-  // The activity log doesn't have optimistic updates (every row is
-  // server-minted inside the mutation transaction), so reading the prop
-  // directly is the correct shape.
+  // L3: target is read from the local store. The hook seeds from the
+  // server-rendered initialTarget on first paint, then re-reads from
+  // IndexedDB and subscribes to store changes. Mutations going through
+  // dispatchMutation update the local store; this hook re-renders.
+  const target = useLocalTarget(
+    initialTarget.id,
+    seedLocalFromClient(initialTarget),
+  );
+
+  // Activity rows are still server-minted in the mutation transaction
+  // and we don't yet predict them client-side — read the prop directly
+  // so router.refresh() after each mutation updates them.
   const activity = initialActivity;
+
   const [statusOpen, setStatusOpen] = useState(false);
   const [ownerOpen, setOwnerOpen] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
@@ -84,30 +109,11 @@ export function TargetDetailScreen({
   const [notesSaved, setNotesSaved] = useState(false);
   const [deletePending, startDeleteTransition] = useTransition();
 
-  function patchLocalTarget(patch: Partial<ClientTarget>) {
-    setTarget((prev) => {
-      const next = { ...prev, ...patch };
-      queryClient.setQueryData<ClientTarget[] | undefined>(
-        targetKeys.planTargets(prev.planId),
-        (cached) =>
-          cached ? cached.map((t) => (t.id === prev.id ? next : t)) : cached,
-      );
-      return next;
-    });
-  }
-
-  // --- status (offline-capable; routes through the IndexedDB queue)
-  //
-  // Flow:
-  //   onMutate          → optimistic patch (status pill flips instantly)
-  //   dispatchMutation  → enqueues in IndexedDB + tries to drain now
-  //   - applied         → server confirmed; router.refresh() reconciles
-  //   - queued          → offline; the drain controller will retry on
-  //                       reconnect. The optimistic UI stands; we toast
-  //                       a non-error info so the user knows it's saved
-  //                       locally rather than confirmed.
-  //   - conflict        → server rejected (target gone, plan archived,
-  //                       etc.). Roll back and surface the message.
+  // --- status ----------------------------------------------------------
+  // No more onMutate optimistic patch — the L2 dispatcher writes the
+  // predicted state to the local store, which our useLocalTarget hook
+  // picks up. No rollback wiring either — the drain's hydrate-on-
+  // conflict restores truth from the server.
   const statusMutation = useMutation({
     mutationFn: async (status: TargetStatusValue) => {
       const result = await dispatchMutation({
@@ -119,32 +125,15 @@ export function TargetDetailScreen({
         planId: target.planId,
       });
       if (result.kind === "conflict") throw new Error(result.error);
-      return result.kind; // "applied" | "queued"
+      return result.kind;
     },
-    onMutate: async (status) => {
-      const previous = target;
-      patchLocalTarget({
-        status,
-        completedAt:
-          status === "done"
-            ? previous.completedAt ?? new Date().toISOString()
-            : null,
-      });
-      return { previous };
-    },
-    onError: (_err, _vars, ctx) => {
-      if (ctx?.previous) patchLocalTarget(ctx.previous);
-      showNetworkErrorToast();
-    },
+    onError: () => showNetworkErrorToast(),
     onSuccess: (kind) => {
       if (kind === "queued") {
         showToast({
           kind: "info",
           message: "Saved locally — will sync when you reconnect.",
         });
-        // Don't refresh — server state hasn't changed yet. The drain
-        // controller will route the mutation through and any UI watching
-        // queue events will reconcile.
         return;
       }
       router.refresh();
@@ -157,16 +146,10 @@ export function TargetDetailScreen({
     statusMutation.mutate(s);
   }
 
-  // --- owner (queued, optimistic + rollback on conflict)
+  // --- owner -----------------------------------------------------------
   function onPickOwner(userId: string | null) {
     setOwnerOpen(false);
     if (userId === target.ownerUserId) return;
-    const member = userId ? members.find((m) => m.userId === userId) : null;
-    const previous = target;
-    patchLocalTarget({
-      ownerUserId: userId,
-      ownerName: member?.name ?? null,
-    });
     (async () => {
       try {
         const res = await dispatchMutation({
@@ -178,7 +161,6 @@ export function TargetDetailScreen({
           planId: target.planId,
         });
         if (res.kind === "conflict") {
-          patchLocalTarget(previous);
           showNetworkErrorToast(res.error);
           return;
         }
@@ -189,17 +171,14 @@ export function TargetDetailScreen({
           });
           return;
         }
-        // applied — optimistic patch above already reflects the change;
-        // refresh picks up any server normalization (timestamps etc).
         router.refresh();
       } catch (_err) {
-        patchLocalTarget(previous);
         showNetworkErrorToast();
       }
     })();
   }
 
-  // --- title (inline edit)
+  // --- title (inline edit) ---------------------------------------------
   function startEditTitle() {
     setTitleDraft(target.title);
     setTitleError(null);
@@ -219,9 +198,6 @@ export function TargetDetailScreen({
     }
     setSavingTitle(true);
     setTitleError(null);
-    // Optimistically apply the new title locally so the UI swaps even
-    // while the mutation is in flight (or queued offline).
-    patchLocalTarget({ title: trimmed });
     setEditingTitle(false);
     try {
       const res = await dispatchMutation({
@@ -235,7 +211,6 @@ export function TargetDetailScreen({
       setSavingTitle(false);
       if (res.kind === "conflict") {
         setTitleError(res.error);
-        // Re-open the editor so the user can correct or cancel.
         setTitleDraft(trimmed);
         setEditingTitle(true);
         return;
@@ -254,7 +229,7 @@ export function TargetDetailScreen({
     }
   }
 
-  // --- notes (debounced auto-save)
+  // --- notes (debounced auto-save) ------------------------------------
   const notesDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     if (notesDraft === (target.notes ?? "")) return;
@@ -276,17 +251,11 @@ export function TargetDetailScreen({
         });
         setNotesSaving(false);
         if (res.kind === "applied") {
-          patchLocalTarget({
-            notes: notesDraft.length === 0 ? null : notesDraft,
-          });
           setNotesSaved(true);
           router.refresh();
         } else if (res.kind === "queued") {
-          // Offline: keep the local notes; don't fire a toast for the
-          // notes auto-save since it would interrupt every keystroke.
-          patchLocalTarget({
-            notes: notesDraft.length === 0 ? null : notesDraft,
-          });
+          // Notes auto-save doesn't fire a toast on every keystroke — too
+          // noisy. The OfflineIndicator tells the user the device state.
           setNotesSaved(true);
         } else {
           showNetworkErrorToast(res.error);
@@ -302,14 +271,15 @@ export function TargetDetailScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [notesDraft]);
 
-  // --- due date
+  // --- due date --------------------------------------------------------
   async function commitDate() {
     setDatePickerOpen(false);
-    const previous = target.dueDate;
-    const next =
-      dateDraft.length === 0 ? null : new Date(`${dateDraft}T00:00:00.000Z`).toISOString();
-    if (next === previous) return;
-    patchLocalTarget({ dueDate: next });
+    const previousIso = target.dueDate;
+    const nextIso =
+      dateDraft.length === 0
+        ? null
+        : new Date(`${dateDraft}T00:00:00.000Z`).toISOString();
+    if (nextIso === previousIso) return;
     try {
       const res = await dispatchMutation({
         action: "updateTarget",
@@ -323,7 +293,6 @@ export function TargetDetailScreen({
         planId: target.planId,
       });
       if (res.kind === "conflict") {
-        patchLocalTarget({ dueDate: previous });
         showNetworkErrorToast(res.error);
         return;
       }
@@ -336,17 +305,18 @@ export function TargetDetailScreen({
       }
       router.refresh();
     } catch (_err) {
-      patchLocalTarget({ dueDate: previous });
       showNetworkErrorToast();
     }
   }
 
+  // --- delete ----------------------------------------------------------
   function onDelete() {
     setConfirmDeleteOpen(false);
     startDeleteTransition(async () => {
-      // Optimistically remove from the plan-list cache + navigate away.
-      // If the delete conflicts offline (target not found, plan read-
-      // only), the conflict banner surfaces it and the user can dismiss.
+      // Drop the target from the Current Plan's TanStack Query cache
+      // so the list immediately reflects the deletion when we navigate
+      // back. Slab 5 will migrate Current Plan to read from the local
+      // store directly, and this manual cache invalidation can go away.
       queryClient.setQueryData<ClientTarget[] | undefined>(
         targetKeys.planTargets(target.planId),
         (cached) => cached?.filter((t) => t.id !== target.id),
@@ -362,7 +332,6 @@ export function TargetDetailScreen({
         });
         if (res.kind === "conflict") {
           showNetworkErrorToast(res.error);
-          // Best-effort restore — if cached is gone we can't fully undo.
           router.refresh();
           return;
         }
@@ -412,16 +381,15 @@ export function TargetDetailScreen({
       </header>
 
       {readOnly ? (
-        <div className="mx-5 mt-4 rounded-md bg-gray-100 px-3 py-2 text-xs font-medium text-gray-600">
-          This plan has ended. Target is read-only.
-        </div>
+        <section className="border-b border-gray-100 bg-gray-50 px-5 py-2 text-center text-xs font-medium text-gray-500">
+          Read-only — this plan has ended or been archived.
+        </section>
       ) : null}
 
       <section className="px-5 pt-5">
         {editingTitle ? (
-          <div>
+          <div className="space-y-2">
             <Input
-              autoFocus
               value={titleDraft}
               onChange={(e) => setTitleDraft(e.target.value)}
               onBlur={commitTitle}
@@ -429,170 +397,163 @@ export function TargetDetailScreen({
                 if (e.key === "Enter") {
                   e.preventDefault();
                   void commitTitle();
-                }
-                if (e.key === "Escape") {
+                } else if (e.key === "Escape") {
                   setEditingTitle(false);
                   setTitleError(null);
                 }
               }}
+              autoFocus
               invalid={!!titleError}
               disabled={savingTitle}
-              className="h-12 text-lg font-semibold"
+              className="text-xl font-semibold"
             />
-            {titleError && (
-              <p className="mt-1 text-sm text-red-600">{titleError}</p>
-            )}
-            <p className="mt-1 text-xs text-gray-500">
-              {savingTitle ? "Saving…" : "Press Enter to save · Esc to cancel"}
-            </p>
+            {titleError ? (
+              <p className="text-sm text-red-600">{titleError}</p>
+            ) : null}
           </div>
-        ) : readOnly ? (
-          <h1 className="text-2xl font-semibold leading-snug text-gray-900">
-            {target.title}
-          </h1>
         ) : (
           <button
             type="button"
-            onClick={startEditTitle}
-            className="block w-full text-left text-2xl font-semibold leading-snug text-gray-900 hover:text-[#2E7D45]"
+            onClick={readOnly ? undefined : startEditTitle}
+            disabled={readOnly}
+            className="-mx-1 w-full rounded px-1 text-left text-xl font-semibold leading-tight text-gray-900 hover:bg-gray-100 disabled:hover:bg-transparent"
           >
             {target.title}
           </button>
         )}
-      </section>
-
-      <section className="mt-4 px-5">
-        {readOnly ? (
-          <StatusPill status={target.status} size="md" />
-        ) : (
-          <button
-            type="button"
-            onClick={() => setStatusOpen(true)}
-            className="inline-flex items-center gap-2"
-          >
-            <StatusPill status={target.status} size="md" />
-            <span className="text-xs text-gray-500">Tap to change</span>
-          </button>
-        )}
-      </section>
-
-      <section className="mt-5 space-y-3 px-5">
-        <Field
-          label="Owner"
-          onClick={readOnly ? undefined : () => setOwnerOpen(true)}
-          right={
-            target.ownerName
-              ? firstName(target.ownerName)
-              : "Unassigned"
-          }
-          leading={
-            <Avatar
-              name={target.ownerName}
-              unassigned={!target.ownerName}
-              size="sm"
-            />
-          }
-        />
-        <Field
-          label="Due date"
-          onClick={
-            readOnly
-              ? undefined
-              : () => {
-                  setDateDraft(
-                    target.dueDate ? isoDateInput(new Date(target.dueDate)) : "",
-                  );
-                  setDatePickerOpen(true);
-                }
-          }
-          right={
-            due ? (
-              <span
-                className={
-                  due.tone === "danger"
-                    ? "text-rose-600"
-                    : due.tone === "warn"
-                      ? "text-amber-700"
-                      : "text-gray-700"
-                }
-              >
-                {due.text}
-              </span>
-            ) : (
-              <span className="text-gray-400">No due date</span>
-            )
-          }
-          leading={<Calendar className="h-4 w-4 text-gray-500" />}
-        />
       </section>
 
       <section className="mt-5 px-5">
-        <Label htmlFor="notes">Notes</Label>
+        <button
+          type="button"
+          onClick={readOnly ? undefined : () => setStatusOpen(true)}
+          disabled={readOnly}
+          className="inline-flex items-center gap-2 disabled:opacity-60"
+        >
+          <StatusPill status={target.status} size="md" />
+          {readOnly ? null : (
+            <span className="text-xs text-gray-500">Tap to change</span>
+          )}
+        </button>
+      </section>
+
+      <section className="mt-5 grid grid-cols-1 gap-3 px-5 sm:grid-cols-2">
+        <button
+          type="button"
+          onClick={readOnly ? undefined : () => setOwnerOpen(true)}
+          disabled={readOnly}
+          className="flex items-center justify-between rounded-xl border border-gray-200 bg-white p-3 text-left disabled:opacity-60"
+        >
+          <div className="flex items-center gap-3">
+            <Avatar
+              name={target.ownerName}
+              unassigned={!target.ownerName}
+              size="md"
+            />
+            <div>
+              <p className="text-xs text-gray-500">Owner</p>
+              <p className="text-sm font-medium text-gray-900">
+                {target.ownerName ? firstName(target.ownerName) : "Unassigned"}
+              </p>
+            </div>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={readOnly ? undefined : () => setDatePickerOpen(true)}
+          disabled={readOnly}
+          className="flex items-center justify-between rounded-xl border border-gray-200 bg-white p-3 text-left disabled:opacity-60"
+        >
+          <div className="flex items-center gap-3">
+            <div className="grid h-10 w-10 place-items-center rounded-full bg-gray-100 text-gray-700">
+              <Calendar className="h-5 w-5" aria-hidden />
+            </div>
+            <div>
+              <p className="text-xs text-gray-500">Due</p>
+              <p
+                className={
+                  due
+                    ? due.tone === "danger"
+                      ? "text-sm font-medium text-rose-600"
+                      : due.tone === "warn"
+                        ? "text-sm font-medium text-amber-700"
+                        : "text-sm font-medium text-gray-900"
+                    : "text-sm font-medium text-gray-500"
+                }
+              >
+                {due ? due.text : "No due date"}
+              </p>
+            </div>
+          </div>
+        </button>
+      </section>
+
+      <section className="mt-5 px-5">
+        <div className="mb-1 flex items-center justify-between">
+          <Label htmlFor="notes-textarea">Notes</Label>
+          <span className="text-xs text-gray-500" aria-live="polite">
+            {notesSaving ? "Saving…" : notesSaved ? "Saved" : ""}
+          </span>
+        </div>
         <Textarea
-          id="notes"
+          id="notes-textarea"
           value={notesDraft}
           onChange={(e) => setNotesDraft(e.target.value)}
-          placeholder={readOnly ? "No notes" : "Anything worth remembering."}
-          className="mt-1.5 min-h-30"
           disabled={readOnly}
-          readOnly={readOnly}
+          placeholder="Add context, links, blockers…"
+          className="min-h-[120px] disabled:bg-gray-50"
         />
-        {readOnly ? null : (
-          <p className="mt-1 text-xs text-gray-500">
-            {notesSaving
-              ? "Saving…"
-              : notesSaved
-                ? "Saved"
-                : "Auto-saves a moment after you stop typing."}
-          </p>
-        )}
       </section>
 
       <section className="mt-6 px-5">
-        <h3 className="text-sm font-semibold text-gray-800">Activity</h3>
-        <div className="mt-3">
-          <ActivityLog rows={activity} />
-        </div>
+        <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500">
+          Activity
+        </h3>
+        <ActivityLog rows={activity} />
       </section>
 
       <StatusPicker
         open={statusOpen}
         current={target.status}
-        onPick={onPickStatus}
         onClose={() => setStatusOpen(false)}
+        onPick={onPickStatus}
       />
+
       <OwnerPicker
         open={ownerOpen}
         current={target.ownerUserId}
         members={members}
-        onPick={onPickOwner}
         onClose={() => setOwnerOpen(false)}
+        onPick={onPickOwner}
       />
 
       <Sheet
         open={datePickerOpen}
         onClose={() => setDatePickerOpen(false)}
-        title="Set due date"
+        title="Due date"
       >
-        <Input
-          type="date"
-          value={dateDraft}
-          onChange={(e) => setDateDraft(e.target.value)}
-        />
-        <div className="mt-4 flex gap-2">
-          <Button
-            type="button"
-            variant="secondary"
-            className="flex-1"
-            onClick={() => {
-              setDateDraft("");
-            }}
-          >
-            Clear
-          </Button>
-          <Button type="button" className="flex-1" onClick={commitDate}>
-            Save
-          </Button>
+        <div className="space-y-3">
+          <Input
+            type="date"
+            value={dateDraft}
+            onChange={(e) => setDateDraft(e.target.value)}
+          />
+          <div className="flex gap-2">
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setDateDraft("");
+                void commitDate();
+              }}
+              className="flex-1"
+            >
+              Clear
+            </Button>
+            <Button onClick={commitDate} className="flex-1">
+              Save
+            </Button>
+          </div>
         </div>
       </Sheet>
 
@@ -602,66 +563,26 @@ export function TargetDetailScreen({
         title="Delete target?"
       >
         <p className="text-sm text-gray-600">
-          This removes the target and its activity history. This action can&apos;t
-          be undone.
+          This removes the target and its activity history. It can&apos;t be undone.
         </p>
         <div className="mt-4 flex gap-2">
           <Button
-            type="button"
             variant="secondary"
-            className="flex-1"
             onClick={() => setConfirmDeleteOpen(false)}
-            disabled={deletePending}
+            className="flex-1"
           >
             Cancel
           </Button>
-          <button
-            type="button"
+          <Button
             onClick={onDelete}
             disabled={deletePending}
-            className="flex h-11 flex-1 items-center justify-center gap-2 rounded-md bg-rose-600 text-sm font-medium text-white hover:bg-rose-700 disabled:opacity-50"
+            className="flex-1 bg-rose-600 text-white hover:bg-rose-700"
           >
-            <Trash2 className="h-4 w-4" />
+            <Trash2 className="mr-1 h-4 w-4" />
             {deletePending ? "Deleting…" : "Delete"}
-          </button>
+          </Button>
         </div>
       </Sheet>
     </main>
-  );
-}
-
-function Field({
-  label,
-  onClick,
-  right,
-  leading,
-}: {
-  label: string;
-  onClick?: () => void;
-  right: React.ReactNode;
-  leading?: React.ReactNode;
-}) {
-  const cls =
-    "flex w-full items-center justify-between rounded-lg border border-gray-200 bg-white px-4 py-3 text-left";
-  const inner = (
-    <>
-      <span className="flex items-center gap-3">
-        {leading}
-        <span className="text-sm font-medium text-gray-700">{label}</span>
-      </span>
-      <span className="text-sm">{right}</span>
-    </>
-  );
-  if (!onClick) {
-    return <div className={cls}>{inner}</div>;
-  }
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={`${cls} hover:border-gray-300 active:bg-gray-50`}
-    >
-      {inner}
-    </button>
   );
 }
