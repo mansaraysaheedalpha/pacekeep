@@ -26,6 +26,7 @@ import { clearLocalForUser } from "@/lib/local/store";
 import { useLocalMembersForWorkspace } from "@/lib/local/hooks";
 import {
   removeMemberAction,
+  unassignOrphanedTargetsAction,
   updateMemberRoleAction,
 } from "@/app/_actions/members";
 import { revokeJoinCodeAction } from "@/app/_actions/join-codes";
@@ -54,6 +55,12 @@ export type SettingsJoinCode = {
   createdAt: string;
 };
 
+export type OrphanedTargetEntry = {
+  id: string;
+  title: string;
+  ownerName: string | null;
+};
+
 export function SettingsScreen({
   workspace,
   currentUserId,
@@ -63,6 +70,7 @@ export function SettingsScreen({
   inactiveCodes,
   codePrefix,
   counts,
+  orphanedTargets = [],
 }: {
   workspace: { id: string; name: string };
   currentUserId: string;
@@ -72,6 +80,10 @@ export function SettingsScreen({
   inactiveCodes: SettingsJoinCode[];
   codePrefix: string;
   counts: { plans: number; targets: number; codes: number };
+  // Targets in this workspace whose owner is no longer a member.
+  // Empty for members; populated for admins only when there's
+  // actually something to surface.
+  orphanedTargets?: OrphanedTargetEntry[];
 }) {
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -102,6 +114,25 @@ export function SettingsScreen({
   const [memberMenuFor, setMemberMenuFor] = useState<string | null>(null);
   const [removeConfirmFor, setRemoveConfirmFor] = useState<SettingsMember | null>(null);
   const [, startTransition] = useTransition();
+  const [orphanCleaning, setOrphanCleaning] = useState(false);
+
+  function onCleanOrphans() {
+    if (orphanCleaning) return;
+    setOrphanCleaning(true);
+    startTransition(async () => {
+      try {
+        const res = await unassignOrphanedTargetsAction();
+        if (!res.ok) {
+          setBannerError(res.fieldErrors.form ?? "Couldn't clean orphans.");
+          return;
+        }
+        // The server-rendered prop refreshes on router.refresh.
+        router.refresh();
+      } finally {
+        setOrphanCleaning(false);
+      }
+    });
+  }
 
   async function commitName() {
     if (!editingName) return;
@@ -227,6 +258,47 @@ export function SettingsScreen({
             dismiss
           </button>
         </div>
+      ) : null}
+
+      {/* Orphaned targets — targets owned by people no longer in this
+          workspace. Admin-only; only renders when there's something to
+          show. Single-button bulk fix: unassign all to "Unassigned" so
+          they're visible in the standard owner picker again. */}
+      {isAdmin && orphanedTargets.length > 0 ? (
+        <aside
+          role="status"
+          className="mx-5 mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3"
+        >
+          <p className="text-sm font-semibold text-amber-900">
+            {orphanedTargets.length}{" "}
+            {orphanedTargets.length === 1 ? "target is" : "targets are"} owned
+            by someone no longer in this workspace
+          </p>
+          <p className="mt-0.5 text-xs text-amber-800">
+            They&apos;ll never appear in the owner&apos;s &ldquo;Mine&rdquo;
+            filter and the cron won&apos;t notify them. Unassign to fix.
+          </p>
+          {orphanedTargets.length <= 3 ? (
+            <ul className="mt-2 space-y-0.5 text-xs text-amber-900">
+              {orphanedTargets.map((o) => (
+                <li key={o.id}>
+                  &ldquo;{o.title}&rdquo;
+                  {o.ownerName ? <span className="text-amber-800/80"> · {o.ownerName}</span> : null}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          <button
+            type="button"
+            onClick={onCleanOrphans}
+            disabled={orphanCleaning}
+            className="mt-3 inline-flex h-9 items-center rounded-md bg-amber-600 px-3 text-sm font-medium text-white hover:bg-amber-700 disabled:opacity-60"
+          >
+            {orphanCleaning
+              ? "Unassigning…"
+              : `Unassign all (${orphanedTargets.length})`}
+          </button>
+        </aside>
       ) : null}
 
       {/* Workspace name */}

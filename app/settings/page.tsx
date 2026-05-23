@@ -5,7 +5,10 @@ import {
   getWorkspaceById,
   getWorkspaceCounts,
 } from "@/lib/db/queries/workspaces";
-import { listMembers } from "@/lib/db/queries/members";
+import {
+  listMembers,
+  listOrphanedTargets,
+} from "@/lib/db/queries/members";
 import { listJoinCodes } from "@/lib/db/queries/join-codes";
 import { prefixForSlug } from "@/lib/join-code";
 import { SettingsScreen } from "@/components/settings/settings-screen";
@@ -15,11 +18,14 @@ export const metadata: Metadata = { title: "Workspace settings" };
 export default async function SettingsPage() {
   const session = await getCurrentSession();
 
-  const [workspace, members, codes, counts] = await Promise.all([
+  const [workspace, members, codes, counts, orphanedTargets] = await Promise.all([
     getWorkspaceById(session.workspaceId),
     listMembers(session.workspaceId),
     listJoinCodes(session.workspaceId),
     getWorkspaceCounts(session.workspaceId),
+    // Admins-only data, but cheap enough to fetch unconditionally.
+    // The UI gates the banner on session.role anyway.
+    listOrphanedTargets(session.workspaceId),
   ]);
 
   if (!workspace) {
@@ -62,6 +68,11 @@ export default async function SettingsPage() {
       }))}
       codePrefix={prefixForSlug(workspace.slug)}
       counts={{ plans: counts.plans, targets: counts.targets, codes: counts.codes }}
+      orphanedTargets={orphanedTargets.map((o) => ({
+        id: o.id,
+        title: o.title,
+        ownerName: o.ownerName,
+      }))}
     />
   );
 }

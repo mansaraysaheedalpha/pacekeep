@@ -1,52 +1,44 @@
-feat(v1.1.B): notification mark-read goes through the L2 queue
+feat(v1.1.C): ex-member orphan targets — admin banner + bulk fix
 
-Mark-read now survives offline. Tapping a notification while
-disconnected writes the read locally AND enqueues the server call;
-the drain processes it on reconnect. Previously offline marks were
-optimistically applied locally and then silently lost on the next
-hydration when the server returned the unchanged "unread" state.
+Targets owned by users who've left the workspace previously had no
+admin signal (only the cron's skippedExMember counter knew). Admins
+now see them on the Settings page with a one-tap "Unassign all"
+fix.
 
-Schema (lib/offline/types.ts)
-- "markNotificationRead" added to QUEUEABLE_ACTIONS. ConflictBanner
-  copy updated for the new kind.
+Server (lib/db/queries/members.ts)
+- listOrphanedTargets(workspaceId) — two-step query: list owned
+  targets in this workspace, then subtract those whose owner is
+  still a member. Cheap at our scale; cleaner than wrestling a
+  not-in-relation filter into a single Prisma where.
+- unassignOrphanedTargets(workspaceId) — bulk updateMany to null
+  out owner_user_id, then a best-effort createMany of activity
+  rows with payload.reason="ex_member_cleanup" so the history
+  records the change. Activity failures don't fail the action.
 
-Server action (app/_actions/notifications.ts)
-- markNotificationReadAction now accepts MarkNotificationReadInput
-  ({ id, clientOpId? }) and routes through withIdempotency from
-  Slab 1 of L2. The underlying markNotificationRead query is
-  already idempotent (WHERE readAt IS NULL), so withIdempotency
-  mostly buys us the cached-replay result; it also defends
-  against double revalidatePath churn on retries.
+Action (app/_actions/members.ts)
+- unassignOrphanedTargetsAction — admin-only; revalidates /,
+  /plans, and /settings so the new "Unassigned" state shows up
+  everywhere immediately.
 
-Zod schema (lib/zod-schemas.ts)
-- markNotificationReadSchema added; takes the same { id,
-  clientOpId? } shape the dispatcher passes.
+Server-rendered prop (app/settings/page.tsx)
+- listOrphanedTargets fetched alongside the existing parallel
+  Promise.all. Always pulled (cheap) but the UI gates on
+  session.role === "admin".
 
-Dispatcher (lib/offline/dispatcher.ts)
-- New switch case maps "markNotificationRead" → the action import.
+UI (components/settings/settings-screen.tsx)
+- New optional `orphanedTargets` prop + OrphanedTargetEntry type.
+- Amber-toned banner under the page header. Shows the count, an
+  inline list when ≤ 3 orphans (with title + ex-owner name), and
+  a single "Unassign all (N)" button. Hidden for members and
+  when count is 0.
+- onCleanOrphans wraps the action call in useTransition + a local
+  orphanCleaning flag so the button disables during the request.
 
-Apply / snapshot (lib/local/apply.ts + store.ts)
-- applyMarkRead handler patches the local notification's readAt
-  for both predicted and server sources.
-- Snapshot kinds expanded with "notification_before" (the row
-  before the mark) and "notification_was_absent". restoreSnapshot
-  puts the unread row back on conflict.
-- New getLocalNotification(id) helper in store.ts.
-
-Client (components/notifications/notifications-inbox.tsx)
-- markRead() now calls dispatchMutation({action:
-  "markNotificationRead", ...}) instead of markNotificationReadAction
-  directly. Local optimistic write + queueing are now both
-  handled by the dispatcher (the manual markLocalNotificationReadById
-  shim from Slab 7 is no longer used by the inbox; it remains in
-  hooks.ts for any future direct caller).
-
-What this fixes
-- Offline mark-read: persists through reconnect.
-- Mark-read across multiple tabs: still works (Slab 7
-  BroadcastChannel).
-- Race between mark-read and hydration: snapshot rollback works
-  if the server somehow rejects (rare — only if the notification
-  was deleted between tap and drain).
+What admins can do now
+- See orphaned targets per workspace.
+- Bulk-unassign with one click.
+- A new owner can be picked from the standard Target Detail owner
+  picker afterward (now that the target has no owner, it shows
+  "Unassigned" everywhere).
 
 Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>
