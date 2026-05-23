@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useMemo, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, Bell } from "lucide-react";
@@ -18,6 +18,16 @@ import {
 } from "@/app/_actions/notifications";
 import type { NotificationKind } from "@prisma/client";
 import { InboxOnboardingBanner } from "./onboarding-banner";
+import {
+  markLocalNotificationReadById,
+  markLocalNotificationsAllReadFor,
+  useLocalNotificationsForScope,
+} from "@/lib/local/hooks";
+import type { LocalNotification } from "@/lib/local/types";
+
+// L3 Slab 7: notifications come from the local IndexedDB store. The
+// server-rendered `rows` prop seeds the first paint. Mark-read is
+// optimistic in the local store and confirms via the server action.
 
 export type InboxRow = {
   id: string;
@@ -32,6 +42,19 @@ export type InboxRow = {
   payload: Record<string, unknown> | null;
 };
 
+function seedLocal(
+  row: InboxRow,
+  userId: string,
+  workspaceId: string,
+): LocalNotification {
+  return {
+    ...row,
+    userId,
+    workspaceId,
+    actorUserId: null,
+  };
+}
+
 const TONE_DOT: Record<string, string> = {
   info: "bg-sky-500",
   success: "bg-emerald-500",
@@ -44,48 +67,47 @@ export function NotificationsInbox({
   rows: initialRows,
   backHref,
   children,
+  userId,
+  workspaceId,
 }: {
   rows: InboxRow[];
   preferencesHref: string;
   backHref: string;
   children?: React.ReactNode;
+  userId: string;
+  workspaceId: string;
 }) {
   const router = useRouter();
-  const [rows, setRows] = useState(initialRows);
   const [, startTransition] = useTransition();
+
+  const seed = useMemo(
+    () => initialRows.map((r) => seedLocal(r, userId, workspaceId)),
+    [initialRows, userId, workspaceId],
+  );
+  const rows = useLocalNotificationsForScope(userId, workspaceId, seed);
 
   const unreadCount = useMemo(
     () => rows.filter((r) => !r.readAt).length,
     [rows],
   );
 
-  function navTo(row: InboxRow): string {
+  function navTo(row: LocalNotification): string {
     if (row.targetId) return `/targets/${row.targetId}`;
     if (row.planId) return `/plans/${row.planId}`;
     return "/notifications";
   }
 
-  function markRead(id: string) {
-    // Optimistic — flip locally, fire the action, never await.
-    setRows((prev) =>
-      prev.map((r) =>
-        r.id === id && !r.readAt
-          ? { ...r, readAt: new Date().toISOString() }
-          : r,
-      ),
-    );
+  function markRead(row: LocalNotification) {
+    if (row.readAt) return;
+    void markLocalNotificationReadById(row);
     startTransition(async () => {
-      await markNotificationReadAction(id);
+      await markNotificationReadAction(row.id);
       router.refresh();
     });
   }
 
   function markAll() {
-    setRows((prev) =>
-      prev.map((r) =>
-        r.readAt ? r : { ...r, readAt: new Date().toISOString() },
-      ),
-    );
+    void markLocalNotificationsAllReadFor(userId, workspaceId);
     startTransition(async () => {
       await markAllReadAction();
       router.refresh();
@@ -141,7 +163,7 @@ export function NotificationsInbox({
               >
                 <Link
                   href={navTo(row)}
-                  onClick={() => markRead(row.id)}
+                  onClick={() => markRead(row)}
                   className="flex items-start gap-3 px-5 py-4 hover:bg-gray-50"
                 >
                   <span
@@ -174,7 +196,7 @@ export function NotificationsInbox({
   );
 }
 
-function rowAsLike(row: InboxRow): NotificationLikeRow {
+function rowAsLike(row: LocalNotification): NotificationLikeRow {
   return {
     kind: row.kind,
     payload: row.payload,

@@ -5,14 +5,21 @@ import { useEffect, useState } from "react";
 import {
   getLocalTarget,
   listLocalActivityForTarget,
+  listLocalNotifications,
   listLocalPlans,
   listLocalTargetsForPlan,
   listLocalTargetsForWorkspace,
+  putLocalNotification,
   subscribeLocalStore,
   type LocalStoreEvent,
 } from "./store";
 import { todayUtc } from "@/lib/date";
-import type { LocalActivity, LocalPlan, LocalTarget } from "./types";
+import type {
+  LocalActivity,
+  LocalNotification,
+  LocalPlan,
+  LocalTarget,
+} from "./types";
 
 // React hooks that subscribe to the L3 local read-model store.
 //
@@ -89,6 +96,67 @@ export function useLocalActivityForTarget(
   }, [targetId]);
 
   return rows;
+}
+
+// Notifications for the current (user, workspace), newest first.
+export function useLocalNotificationsForScope(
+  userId: string,
+  workspaceId: string,
+  initial: LocalNotification[],
+): LocalNotification[] {
+  const [rows, setRows] = useState<LocalNotification[]>(initial);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const refresh = async () => {
+      const next = await listLocalNotifications({ userId, workspaceId });
+      if (!cancelled) setRows(next);
+    };
+
+    void refresh();
+
+    const unsubscribe = subscribeLocalStore((event) => {
+      if (
+        event.kind === "notification" ||
+        event.kind === "bulk" ||
+        event.kind === "clear"
+      ) {
+        void refresh();
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [userId, workspaceId]);
+
+  return rows;
+}
+
+// Mark a local notification row as read by writing readAt = now. The
+// hook subscribers re-render. The server-action call is the caller's
+// responsibility (Slab 7 keeps mark-read online-only — the local
+// write is purely optimistic).
+export async function markLocalNotificationReadById(
+  row: LocalNotification,
+): Promise<void> {
+  if (row.readAt) return;
+  await putLocalNotification({ ...row, readAt: new Date().toISOString() });
+}
+
+export async function markLocalNotificationsAllReadFor(
+  userId: string,
+  workspaceId: string,
+): Promise<void> {
+  const rows = await listLocalNotifications({ userId, workspaceId });
+  const now = new Date().toISOString();
+  await Promise.all(
+    rows
+      .filter((r) => !r.readAt)
+      .map((r) => putLocalNotification({ ...r, readAt: now })),
+  );
 }
 
 function matchesTarget(event: LocalStoreEvent, id: string): boolean {

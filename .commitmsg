@@ -1,34 +1,38 @@
-feat(l3 slab 6): All Plans reads from local store
+feat(l3 slab 7): notifications inbox reads from local store
 
-Slab 6 in the sequence of page migrations. The All Plans screen's
-current/upcoming/past groups are now derived from the local plans
-+ targets stores on the client; the server-rendered props only
-seed the first paint.
+Inbox now serves rows from IndexedDB and updates the local row
+optimistically on mark-read. The server-rendered rows prop seeds
+first paint; the L3 hook takes over after mount.
 
 lib/local/hooks.ts
-- useLocalPlansWithCounts(workspaceId, initial) — pulls all
-  local plans and all local targets for the workspace, derives
-  per-plan {totalTargets, doneTargets}, groups by today's date
-  (current = window contains today, upcoming = future, past =
-  ended or archived). Sorts current → upcoming asc → past desc.
-- Re-derives on any plan or target store change, plus bulk and
-  clear events.
+- useLocalNotificationsForScope(userId, workspaceId, initial) —
+  pulls notifications for the (user, workspace) scope from the
+  local store, newest first. Re-reads on notification / bulk /
+  clear store events.
+- markLocalNotificationReadById(row) — write readAt=now into the
+  local store; hook subscribers re-render.
+- markLocalNotificationsAllReadFor(userId, workspaceId) — iterate
+  all unread rows for the scope and stamp readAt.
 
-components/plans/plans-screen.tsx
-- New workspaceId prop (needed for the hook).
-- Builds a GroupedLocalPlans seed from the server props, threads
-  it into useLocalPlansWithCounts, renders the hook's groups.
-- The server props become "first-paint hydration" rather than
-  the live render source.
+components/notifications/notifications-inbox.tsx
+- Component reads from useLocalNotificationsForScope instead of
+  useState(initialRows). New required props: userId, workspaceId.
+- markRead now takes the full row (so we can put the same row
+  with readAt set, no extra fetch). Optimistic local write fires
+  immediately; the server action call follows in startTransition.
+- markAll iterates unread rows in the local store, then fires the
+  server action.
+- The rowAsLike helper retypes from InboxRow to LocalNotification
+  (a superset). No behaviour change beyond the type widening.
 
-components/plans/plan-card.tsx
-- Unchanged. PlanCardData is structurally compatible with
-  LocalPlanWithCounts (the latter just adds workspaceId).
+app/notifications/page.tsx
+- Threads session.userId and session.workspaceId into the inbox.
 
-app/plans/page.tsx
-- Passes session.workspaceId through to PlansScreen.
-
-Plan Detail (/plans/[id]) gets this migration for free: it
-already reuses CurrentPlanScreen which migrated in Slab 5.
+Note: notification mark-read isn't a "queueable" mutation in the
+L2 sense — it still requires the network. Offline marks land in
+the local store but don't persist server-side until reconnect.
+A future polish slab could add notification mutations to the L2
+dispatcher; for now the limitation is acceptable (mark-read is
+the lowest-stakes mutation in the app).
 
 Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>

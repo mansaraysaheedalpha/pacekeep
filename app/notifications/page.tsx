@@ -34,6 +34,8 @@ export default async function NotificationsPage() {
       }))}
       preferencesHref="/notifications/preferences"
       backHref="/"
+      userId={session.userId}
+      workspaceId={session.workspaceId}
     >
       <Link
         href="/notifications/preferences"
