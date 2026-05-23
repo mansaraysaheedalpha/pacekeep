@@ -5,7 +5,7 @@ import { describeActivity } from "@/lib/activity/describe";
 import { formatActivityTime } from "@/lib/date";
 import { cn } from "@/lib/utils";
 import type { TargetActivityAction, TargetStatus } from "@prisma/client";
-import type { ClientActivityRow } from "./types";
+import type { LocalActivity } from "@/lib/local/types";
 
 // Per-action color dot — matches the notification inbox treatment so the two
 // surfaces feel related.
@@ -29,7 +29,10 @@ function dotClass(action: TargetActivityAction, payload: Record<string, unknown>
   return "bg-gray-400";
 }
 
-export function ActivityLog({ rows }: { rows: ClientActivityRow[] }) {
+// Accepts LocalActivity rows from the L3 read-model store. LocalActivity
+// is a strict superset of the prior ClientActivityRow shape (adds
+// targetId + workspaceId) so the rendered fields are unchanged.
+export function ActivityLog({ rows }: { rows: LocalActivity[] }) {
   if (rows.length === 0) {
     return (
       <p className="rounded-md bg-gray-50 px-3 py-3 text-sm text-gray-500">

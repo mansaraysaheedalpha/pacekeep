@@ -10,8 +10,12 @@ import {
   subscribeQueueChanges,
 } from "./queue";
 import { executeMutation, type ServerActionResult } from "./dispatcher";
-import { applyMutationToLocalStore } from "@/lib/local/apply";
-import { hydrateFromServer } from "@/lib/local/hydrate";
+import {
+  applyMutationToLocalStore,
+  captureSnapshot,
+  restoreSnapshot,
+  writePredictedActivity,
+} from "@/lib/local/apply";
 import type {
   EnqueueInput,
   MutationStatus,
@@ -145,14 +149,15 @@ export async function drainQueue(params: {
         await markStatus(next.clientOpId, "conflict", {
           error: outcome.error,
         });
-        // The L3 local store still holds the *predicted* state for this
-        // mutation (Slab 2 doesn't snapshot for rollback). Re-pull from
-        // the server so the user's UI converges back to truth even
-        // before they dismiss the ConflictBanner.
-        void hydrateFromServer({
-          userId: params.userId,
-          workspaceId: params.workspaceId,
-        });
+        // Roll back the predicted local-store change using the snapshot
+        // captured at enqueue-time. Cheap (one IndexedDB write) and
+        // precise (only the row this mutation touched, not the whole
+        // workspace).
+        try {
+          await restoreSnapshot(next.snapshot);
+        } catch (err) {
+          console.warn("[local-store] snapshot restore failed", err);
+        }
         // Conflict halts the queue. The user must dismiss the entry
         // (ConflictBanner) before later mutations can drain — otherwise
         // we'd apply later edits to a target whose earlier edit was
@@ -171,10 +176,24 @@ export async function drainQueue(params: {
 // row's clientOpId so the call site can await its resolution if it
 // wants synchronous-feeling online behavior.
 export async function enqueueAndDispatch(
-  input: Omit<EnqueueInput, "clientOpId"> & { clientOpId?: string },
+  input: Omit<EnqueueInput, "clientOpId" | "snapshot"> & {
+    clientOpId?: string;
+  },
 ): Promise<{ clientOpId: string }> {
   const clientOpId = input.clientOpId ?? newClientOpId();
-  await enqueueMutation({ ...input, clientOpId });
+
+  // Capture the pre-mutation state BEFORE we apply the predicted write,
+  // so the snapshot reflects truth-at-enqueue-time. Stored on the
+  // queue row; restoreSnapshot uses it to undo on conflict.
+  let snapshot: unknown = null;
+  try {
+    snapshot = await captureSnapshot(input.action, input.args, clientOpId);
+  } catch (err) {
+    console.warn("[local-store] snapshot capture failed", err);
+  }
+
+  await enqueueMutation({ ...input, clientOpId, snapshot });
+
   // Apply the predicted state to the local read-model store. Online
   // mutations will quickly be overwritten by the server-confirmed shape
   // when the drain finishes; offline mutations stand until reconnect.
@@ -189,9 +208,20 @@ export async function enqueueAndDispatch(
       userId: input.userId,
       workspaceId: input.workspaceId,
     });
+    // Predicted activity row so the Target Detail activity log updates
+    // instantly. Server-canonical rows arrive via the next hydration.
+    await writePredictedActivity({
+      action: input.action,
+      args: input.args,
+      clientOpId,
+      source: "predicted",
+      userId: input.userId,
+      workspaceId: input.workspaceId,
+    });
   } catch (err) {
     console.warn("[local-store] predicted apply failed", err);
   }
+
   // Fire-and-forget. The caller can subscribe to queue events to await
   // a specific entry's resolution (see waitForMutation below).
   void drainQueue({ userId: input.userId, workspaceId: input.workspaceId });

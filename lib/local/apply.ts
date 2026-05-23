@@ -1,34 +1,40 @@
 "use client";
 
 // Translates an L2 mutation (action + args + optional server response)
-// into the corresponding write against the local read-model store.
+// into the corresponding write against the local read-model store, and
+// captures/restores pre-mutation snapshots so the drain can roll back
+// on conflict without pulling the whole workspace.
 //
-// Called from two places:
+// Called from three places:
 //
 //   1. enqueueAndDispatch (lib/offline/drain.ts) right after the row
 //      is added to the L2 queue — applies the *predicted* local state
-//      so the local store reflects the mutation immediately. Offline:
-//      this is the last write that happens for this mutation until
-//      reconnect.
+//      so the local store reflects the mutation immediately.
 //
 //   2. drainQueue right after a mutation transitions to "applied" —
 //      replaces the predicted state with the server-confirmed shape
 //      (real id for createTarget, server-issued timestamps, owner
 //      relation, etc.).
 //
-// For "conflict" we deliberately do nothing in this slab — the
-// predicted state stays in the local store and the user dismisses
-// via the ConflictBanner. A future slab snapshots the previous row
-// at predict-time and rolls back on conflict.
+//   3. drainQueue on "conflict" — restoreSnapshot(...) puts the
+//      captured pre-state back, undoing the predicted apply.
 
 import {
   deleteLocalTarget,
   getLocalTarget,
   listLocalMembers,
+  putLocalActivity,
   putLocalTarget,
+  swapLocalTargetAtomically,
 } from "./store";
-import type { LocalTarget } from "./types";
-import type { QueueableAction } from "@/lib/offline/types";
+import type {
+  LocalActivity,
+  LocalTarget,
+} from "./types";
+import type {
+  QueuedMutation,
+  QueueableAction,
+} from "@/lib/offline/types";
 import type { TargetStatusValue } from "@/lib/zod-schemas";
 
 export type ApplySource = "predicted" | "server";
@@ -182,11 +188,12 @@ async function applyAssign(params: ApplyParams): Promise<void> {
 
 async function applyCreate(params: ApplyParams): Promise<void> {
   if (params.source === "server" && params.serverResult) {
-    // Server-confirmed: drop the predicted row (id = clientOpId) and
-    // insert the real one (id = server cuid). The subscribeLocalStore
-    // listener fan-out fires for both writes so list views reconcile.
-    await deleteLocalTarget(params.clientOpId);
-    await putLocalTarget(toLocalTarget(params.serverResult as ServerTargetShape));
+    // Server-confirmed: swap the predicted (clientOpId) row for the
+    // real one (server cuid) in a single IndexedDB transaction so list
+    // views don't see a brief gap where the temp row is gone but the
+    // real one hasn't landed yet.
+    const next = toLocalTarget(params.serverResult as ServerTargetShape);
+    await swapLocalTargetAtomically(params.clientOpId, next);
     return;
   }
   const args = params.args as {
@@ -227,4 +234,176 @@ async function applyDelete(params: ApplyParams): Promise<void> {
   // for deleteTargetAction is { id } — nothing to write.
   const args = params.args as { id: string };
   await deleteLocalTarget(args.id);
+}
+
+// --- snapshot / rollback ---------------------------------------------
+
+// What we save before applying a predicted mutation, so we can roll
+// back on conflict. The shape varies per action; the discriminant is
+// `kind`. Stored as JSON inside the queue row.
+export type MutationSnapshot =
+  | { kind: "target_before"; target: LocalTarget }
+  | { kind: "target_was_absent"; id: string }
+  | { kind: "create"; tempId: string };
+
+// captureSnapshot reads the local store BEFORE the predicted apply
+// runs and produces a value that restoreSnapshot can use to undo it.
+//
+// For mutations that overwrite an existing target row (status / update /
+// assign / delete) we store the row verbatim. For createTarget we
+// store the temp id we're about to insert so restore can delete it.
+export async function captureSnapshot(
+  action: QueueableAction,
+  args: Record<string, unknown>,
+  clientOpId: string,
+): Promise<MutationSnapshot | null> {
+  if (action === "createTarget") {
+    return { kind: "create", tempId: clientOpId };
+  }
+  if (
+    action === "updateTargetStatus" ||
+    action === "updateTarget" ||
+    action === "assignTarget" ||
+    action === "deleteTarget"
+  ) {
+    const id = (args as { id: string }).id;
+    const target = await getLocalTarget(id);
+    if (target) return { kind: "target_before", target };
+    return { kind: "target_was_absent", id };
+  }
+  return null;
+}
+
+// Restore a captured snapshot on conflict. Cheap — at most one
+// IndexedDB write per snapshot.
+export async function restoreSnapshot(
+  snapshot: unknown,
+): Promise<void> {
+  if (!snapshot || typeof snapshot !== "object") return;
+  const s = snapshot as MutationSnapshot;
+  switch (s.kind) {
+    case "target_before":
+      await putLocalTarget(s.target);
+      return;
+    case "target_was_absent":
+      // The mutation wrote a row to a previously-empty slot — undo by
+      // deleting. (Shouldn't really happen for update*/assign/status
+      // since we only apply if the row existed, but defensive.)
+      await deleteLocalTarget(s.id);
+      return;
+    case "create":
+      // Drop the predicted-create temp row.
+      await deleteLocalTarget(s.tempId);
+      return;
+  }
+}
+
+// --- predicted activity row -----------------------------------------
+
+// Each mutation writes a corresponding LocalActivity row at predicted-
+// apply time so the Target Detail activity log updates instantly,
+// online or offline. The server canonical activity rows come in via
+// the next bulk hydration; for now we tag the predicted rows so a
+// later cleanup can identify them.
+//
+// id format: "predicted:" + clientOpId — unique, won't collide with
+// server cuids, easy to grep for in DevTools.
+export async function writePredictedActivity(
+  params: ApplyParams,
+): Promise<void> {
+  const id = `predicted:${params.clientOpId}`;
+  const now = new Date().toISOString();
+  const base = {
+    id,
+    workspaceId: params.workspaceId,
+    userId: params.userId,
+    userName: null as string | null,
+    createdAt: now,
+  };
+
+  switch (params.action) {
+    case "createTarget": {
+      const args = params.args as { planId: string; title: string };
+      const activity: LocalActivity = {
+        ...base,
+        targetId: params.clientOpId,
+        action: "created",
+        payload: { title: args.title, predicted: true },
+      };
+      await putLocalActivity(activity);
+      return;
+    }
+    case "updateTargetStatus": {
+      const args = params.args as { id: string; status: TargetStatusValue };
+      const previous = await getLocalTarget(args.id);
+      const activity: LocalActivity = {
+        ...base,
+        targetId: args.id,
+        action: "status_changed",
+        payload: {
+          from: previous?.status ?? null,
+          to: args.status,
+          predicted: true,
+        },
+      };
+      await putLocalActivity(activity);
+      return;
+    }
+    case "assignTarget": {
+      const args = params.args as { id: string; ownerUserId: string | null };
+      const previous = await getLocalTarget(args.id);
+      let toName: string | null = null;
+      if (args.ownerUserId) {
+        const members = await listLocalMembers(params.workspaceId);
+        toName =
+          members.find((m) => m.userId === args.ownerUserId)?.name ?? null;
+      }
+      const activity: LocalActivity = {
+        ...base,
+        targetId: args.id,
+        action: "assigned",
+        payload: {
+          from: previous?.ownerUserId ?? null,
+          to: args.ownerUserId,
+          toName,
+          predicted: true,
+        },
+      };
+      await putLocalActivity(activity);
+      return;
+    }
+    case "updateTarget": {
+      const args = params.args as {
+        id: string;
+        title?: string;
+        notes?: string | null;
+        dueDate?: string | null;
+      };
+      const previous = await getLocalTarget(args.id);
+      // Same heuristic as the server: notes_added when only notes change
+      // and they were previously empty.
+      const fields: string[] = [];
+      if (args.title !== undefined) fields.push("title");
+      if (args.notes !== undefined) fields.push("notes");
+      if (args.dueDate !== undefined) fields.push("dueDate");
+      const isNoteAdd =
+        fields.length === 1 &&
+        fields[0] === "notes" &&
+        (previous?.notes ?? "").trim().length === 0 &&
+        (args.notes ?? "").trim().length > 0;
+      const activity: LocalActivity = {
+        ...base,
+        targetId: args.id,
+        action: isNoteAdd ? "note_added" : "updated",
+        payload: { fields, predicted: true },
+      };
+      await putLocalActivity(activity);
+      return;
+    }
+    case "deleteTarget": {
+      // Cascade in the schema removes activity rows on the server. We
+      // don't need to predict an activity row that's about to be gone.
+      return;
+    }
+  }
 }

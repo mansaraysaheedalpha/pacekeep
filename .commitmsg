@@ -1,54 +1,76 @@
-feat(l3 slab 8): Profile + Settings members read from local store
+feat(l3 final): snapshot rollback + predicted activity + atomic swap + clear-on-signout
 
-Last page-migration slab. The Profile screen's Workspaces section
-and the Settings screen's Members list now come from the local
-IndexedDB store via dedicated hooks. Slab 8 closes the loop:
-every list-rendering page in the app is now local-first.
+Closes L3. The local-first machine now rolls back cleanly on
+conflict, the Target Detail activity log updates instantly on
+every mutation (online or offline), createTarget no longer
+flickers between temp and real ids, and sign-out / leave /
+delete-workspace properly wipe the L3 read model so the next
+session can't see ghost data.
 
-lib/local/hooks.ts
-- useLocalMembersForWorkspace(workspaceId, initial) — workspace
-  members for /settings. Admins first, then by joinedAt ASC.
-  Re-reads on member / bulk / clear events.
-- useLocalMembershipsForUser(userId, initial) — joined view: one
-  row per workspace the user belongs to, with workspace name +
-  role. Walks the member-by-user index, joins workspace rows.
-  Re-reads on member / workspace / bulk / clear events.
+Snapshot-based rollback (lib/local/apply.ts + lib/offline/types.ts)
+- QueuedMutation gains `snapshot: unknown | null` captured at
+  enqueue-time. EnqueueInput excludes it; enqueueAndDispatch
+  populates it before calling enqueueMutation.
+- captureSnapshot(action, args, clientOpId) reads the pre-
+  mutation local-store row. Returns:
+    update*/assign/status/delete → { kind: target_before, target }
+                                   or { kind: target_was_absent, id }
+    create                       → { kind: create, tempId }
+- restoreSnapshot(snapshot) undoes the predicted apply: puts the
+  pre-state back for update/delete; deletes the temp row for
+  create. One write each.
+- drainQueue's "conflict" branch now calls restoreSnapshot()
+  instead of hydrateFromServer(). Cheaper (single write vs full
+  workspace pull) and precise (touches only the affected row).
 
-components/profile/profile-screen.tsx
-- The Workspaces list reads from useLocalMembershipsForUser; the
-  `memberships` prop seeds first paint. Joining via the Join
-  Workspace sheet, leaving via Settings, or being removed by an
-  admin all propagate via the hook on the next router.refresh
-  (which the controllers fire after a session-changing mutation).
+Predicted activity rows (lib/local/apply.ts)
+- writePredictedActivity({action, args, clientOpId, ...}) writes
+  a LocalActivity row at predicted-apply time for each mutation:
+    createTarget   → action: "created"
+    updateTargetStatus → "status_changed" with {from, to}
+    assignTarget   → "assigned" with {from, to, toName}
+    updateTarget   → "note_added" (first-time notes) or "updated"
+    deleteTarget   → skipped (cascade removes server-side anyway)
+  Rows are keyed "predicted:<clientOpId>" so a future cleanup
+  can distinguish them from server-canonical rows. The payload
+  carries `predicted: true` for the same reason.
+- enqueueAndDispatch (drain.ts) calls writePredictedActivity
+  alongside applyMutationToLocalStore.
 
-components/settings/settings-screen.tsx
-- The Members list reads from useLocalMembersForWorkspace. Server
-  prop seeds the first paint; LocalMember is a structural
-  superset of SettingsMember (adds workspaceId) so existing
-  rendering code works unchanged.
+Atomic createTarget swap (lib/local/store.ts + apply.ts)
+- swapLocalTargetAtomically(tempId, next) deletes the temp row
+  and inserts the server-confirmed row in ONE IndexedDB
+  transaction with a SINGLE store change event. Previously the
+  two writes fired separately and list views briefly orphaned
+  the row between them.
+- applyCreate's server branch now uses this helper.
 
-What's still server-rendered (deliberately)
-- Join codes — admin-sensitive and not in the /api/sync/pull
-  payload. Stays server-rendered on Settings.
-- Workspace name on the Settings header — small enough to leave
-  as a prop; a future polish slab could promote it to local read
-  too.
-- User name / email on Profile — likewise.
+Target Detail reads activity from local (target-detail-screen.tsx
++ activity-log.tsx + hooks.ts)
+- Activity log no longer reads the initialActivity prop directly.
+  It seeds the local activity store via useLocalActivityForTarget
+  and re-reads on every activity change event.
+- ActivityLog accepts LocalActivity[] (a strict superset of the
+  prior ClientActivityRow). No render changes.
+- Result: every mutation's predicted activity row appears in the
+  log immediately, online or offline.
 
-After this slab the local-first surface is:
-  /              Current Plan          ✅ Slab 5
-  /plans         All Plans             ✅ Slab 6
-  /plans/[id]   Plan Detail           ✅ Slab 5 (reuses)
-  /targets/[id] Target Detail         ✅ Slab 4
-  /notifications Notifications        ✅ Slab 7
-  /profile       Workspaces list      ✅ Slab 8
-  /settings      Members list         ✅ Slab 8
+Clear-on-session-change wiring
+- Sign-out (profile-screen): clearLocalForUser(user.id) alongside
+  queryClient.clear(), flushPageCache, clearMutationsFor.
+- Leave-workspace (settings-screen): clearLocalForUser(currentUserId).
+- Delete-workspace (delete-workspace-sheet): same.
+- The three sites are now symmetric: queue + page cache + react-
+  query + local read model all get wiped on any session boundary.
 
-Remaining for the L3 final slab:
-- Delta sync (vs the current clear-and-put bulk hydrate).
-- Snapshot-based rollback on conflict (replace the "hydrate
-  everything" hack the drain currently does).
-- Activity row prediction so the Target Detail activity log
-  updates instantly after each mutation.
+What's deliberately deferred (still v1.1)
+- Delta sync — /api/sync/pull still does clear-and-put. Fine for
+  3-5 person workspaces with dozens of targets; will need
+  "give me changes since X" for 10K-row workspaces.
+- Predicted-activity ↔ server-canonical reconciliation — when
+  the next bulk hydration runs, predicted rows aren't merged
+  with server rows; both will sit in the local store briefly
+  until the next-next hydration clears the workspace-scoped
+  range. Cosmetic.
 
 Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>

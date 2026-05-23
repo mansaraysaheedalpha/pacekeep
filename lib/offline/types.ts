@@ -59,13 +59,20 @@ export type QueuedMutation = {
   // row from createTarget with the real id, not the clientOpId).
   // null for any other state.
   serverResult: unknown | null;
+  // Snapshot of any local-store row(s) the mutation overwrote, captured
+  // at enqueue-time. On conflict the drain restores from this snapshot
+  // instead of pulling the whole workspace. Shape depends on the
+  // action — see lib/local/apply.ts captureSnapshot.
+  snapshot: unknown | null;
   createdAt: number;
   updatedAt: number;
 };
 
 // What enqueue() accepts — everything user-supplied. The queue layer
 // fills in the bookkeeping fields (status, attempts, timestamps) and
-// the drain fills in serverResult on apply.
+// the drain fills in serverResult on apply. `snapshot` is captured by
+// the caller before enqueue (so the predicted-apply doesn't lose the
+// pre-state).
 export type EnqueueInput = Omit<
   QueuedMutation,
   | "status"

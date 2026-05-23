@@ -19,6 +19,7 @@ import {
 import { switchWorkspaceAction } from "@/app/_actions/workspaces";
 import { flushPageCache } from "@/lib/pwa/offline";
 import { clearMutationsFor } from "@/lib/offline/queue";
+import { clearLocalForUser } from "@/lib/local/store";
 import { useLocalMembershipsForUser } from "@/lib/local/hooks";
 import { EditFieldSheet } from "./edit-field-sheet";
 import { JoinWorkspaceSheet } from "./join-workspace-sheet";
@@ -163,15 +164,16 @@ export function ProfileScreen({
         <button
           type="button"
           onClick={async () => {
-            // Wipe both client caches AND any pending offline mutations
-            // before the server-side redirect so the next signed-in
-            // user can't briefly see this user's cached page HTML and
-            // so a ghost queue from this user can't drain into someone
-            // else's session.
+            // Wipe every client-side store before the server-side
+            // redirect so the next signed-in user can't see ghost data
+            // from this session: TanStack Query cache, the SW's page
+            // cache, the L2 offline-mutation queue, and the L3
+            // local-first read model.
             queryClient.clear();
             await Promise.all([
               flushPageCache(),
               clearMutationsFor({ userId: user.id }),
+              clearLocalForUser(user.id),
             ]);
             await signOutAction();
           }}

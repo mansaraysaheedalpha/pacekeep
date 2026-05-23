@@ -11,6 +11,7 @@ import { Sheet } from "@/components/ui/sheet";
 import { deleteWorkspaceAction } from "@/app/_actions/workspaces";
 import { flushPageCache } from "@/lib/pwa/offline";
 import { clearMutationsFor } from "@/lib/offline/queue";
+import { clearLocalForUser } from "@/lib/local/store";
 
 export function DeleteWorkspaceSheet({
   open,
@@ -52,8 +53,11 @@ export function DeleteWorkspaceSheet({
       queryClient.clear();
       void flushPageCache();
       // The workspace is gone — any pending offline mutations targeting
-      // it would 404 on the next drain. Purge them.
+      // it would 404 on the next drain. Purge them. The L3 local read
+      // model is also wiped wholesale; the next page will re-hydrate
+      // from whichever workspace we land in.
       void clearMutationsFor({ userId: currentUserId, workspaceId });
+      void clearLocalForUser(currentUserId);
       if (res.data.nextWorkspaceId) {
         router.replace("/");
         router.refresh();

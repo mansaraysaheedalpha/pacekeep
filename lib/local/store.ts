@@ -314,6 +314,25 @@ export async function listLocalTargetsForWorkspace(
   );
 }
 
+// Delete a temp target row + insert the server-confirmed row in ONE
+// IndexedDB transaction with a single change event. Without this,
+// createTarget's "delete temp, put real" sequence briefly orphaned the
+// row between two events; list views could blink.
+export async function swapLocalTargetAtomically(
+  tempId: string,
+  next: LocalTarget,
+): Promise<void> {
+  if (isUnavailable()) return;
+  await withStore(STORES.targets, "readwrite", async (store) => {
+    if (tempId !== next.id) {
+      await wrapIdbRequest(store.delete(tempId));
+    }
+    await wrapIdbRequest(store.put(next));
+  });
+  // Single event for the whole swap.
+  emit({ kind: "target", id: next.id, workspaceId: next.workspaceId });
+}
+
 // --- Activity ---------------------------------------------------------
 
 export async function putLocalActivity(a: LocalActivity): Promise<void> {

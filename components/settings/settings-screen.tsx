@@ -22,6 +22,7 @@ import { cn } from "@/lib/utils";
 import { firstName, formatActivityTime } from "@/lib/date";
 import { flushPageCache } from "@/lib/pwa/offline";
 import { clearMutationsFor } from "@/lib/offline/queue";
+import { clearLocalForUser } from "@/lib/local/store";
 import { useLocalMembersForWorkspace } from "@/lib/local/hooks";
 import {
   removeMemberAction,
@@ -171,11 +172,14 @@ export function SettingsScreen({
       queryClient.clear();
       void flushPageCache();
       // The user has left this workspace — any pending mutations they
-      // had queued against it will 403 on the next drain. Purge them.
+      // had queued against it will 403 on the next drain. Purge them
+      // along with the local read-model cache for this user (the next
+      // page lands in either another workspace or /signin).
       void clearMutationsFor({
         userId: currentUserId,
         workspaceId: workspace.id,
       });
+      void clearLocalForUser(currentUserId);
       if (res.data.nextWorkspaceId) {
         router.replace("/");
         router.refresh();

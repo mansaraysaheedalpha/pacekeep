@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useMutation } from "@tanstack/react-query";
@@ -38,8 +38,11 @@ import { StatusPicker } from "./status-picker";
 import type { ClientActivityRow } from "./types";
 import { showNetworkErrorToast, showToast } from "@/components/ui/toast";
 import { dispatchMutation } from "@/lib/offline/drain";
-import { useLocalTarget } from "@/lib/local/hooks";
-import type { LocalTarget } from "@/lib/local/types";
+import {
+  useLocalActivityForTarget,
+  useLocalTarget,
+} from "@/lib/local/hooks";
+import type { LocalActivity, LocalTarget } from "@/lib/local/types";
 
 function isoDateInput(d: Date | null): string {
   if (!d) return "";
@@ -86,10 +89,26 @@ export function TargetDetailScreen({
     seedLocalFromClient(initialTarget),
   );
 
-  // Activity rows are still server-minted in the mutation transaction
-  // and we don't yet predict them client-side — read the prop directly
-  // so router.refresh() after each mutation updates them.
-  const activity = initialActivity;
+  // L3 Final: activity rows come from the local store. The L2 dispatcher
+  // writes a predicted activity row on every mutation (see
+  // writePredictedActivity in lib/local/apply.ts), so the log updates
+  // instantly online OR offline. Server-canonical rows replace the
+  // predicted ones on the next bulk hydration.
+  const activitySeed: LocalActivity[] = useMemo(
+    () =>
+      initialActivity.map((a) => ({
+        id: a.id,
+        targetId: initialTarget.id,
+        workspaceId: initialTarget.workspaceId,
+        userId: a.userId,
+        userName: a.userName,
+        action: a.action,
+        payload: a.payload,
+        createdAt: a.createdAt,
+      })),
+    [initialActivity, initialTarget.id, initialTarget.workspaceId],
+  );
+  const activity = useLocalActivityForTarget(initialTarget.id, activitySeed);
 
   const [statusOpen, setStatusOpen] = useState(false);
   const [ownerOpen, setOwnerOpen] = useState(false);
