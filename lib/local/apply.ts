@@ -20,6 +20,7 @@
 //      captured pre-state back, undoing the predicted apply.
 
 import {
+  deleteLocalActivity,
   deleteLocalTarget,
   getLocalTarget,
   listLocalMembers,
@@ -93,6 +94,19 @@ function toLocalTarget(t: ServerTargetShape): LocalTarget {
 export async function applyMutationToLocalStore(
   params: ApplyParams,
 ): Promise<void> {
+  // When the server confirms a mutation, drop the predicted activity
+  // row we wrote at enqueue time. Otherwise the Target Detail activity
+  // log shows two entries for the same event (the predicted one AND
+  // the server-canonical one that arrives on the next bulk hydration).
+  if (params.source === "server") {
+    try {
+      await deleteLocalActivity(`predicted:${params.clientOpId}`);
+    } catch (_err) {
+      // Best-effort cleanup. If the row never existed (e.g. deleteTarget
+      // which doesn't write a predicted activity) deleteLocalActivity
+      // is a no-op anyway.
+    }
+  }
   switch (params.action) {
     case "updateTargetStatus":
       await applyStatus(params);

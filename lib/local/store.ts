@@ -341,6 +341,14 @@ export async function putLocalActivity(a: LocalActivity): Promise<void> {
   emit({ kind: "activity", id: a.id });
 }
 
+export async function deleteLocalActivity(id: string): Promise<void> {
+  if (isUnavailable()) return;
+  await withStore(STORES.activity, "readwrite", (store) =>
+    wrap(store.delete(id)),
+  );
+  emit({ kind: "activity", id });
+}
+
 export async function listLocalActivityForTarget(
   targetId: string,
 ): Promise<LocalActivity[]> {

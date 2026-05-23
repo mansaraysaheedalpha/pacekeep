@@ -34,6 +34,15 @@ import type {
 // applied locally. If IndexedDB is unavailable (SSR, no IDB), the
 // hook just returns the initial prop.
 //
+// First-load race guard: on the very first refresh after mount, if
+// the local store is empty but the seed contained data, we KEEP the
+// seed instead of overwriting it with []. Otherwise a fresh
+// workspace switch flashes empty during the moment between mount
+// and the bulk hydration completing. The "bulk" / "clear" event
+// from hydration fires a non-initial refresh which then writes
+// whatever the local store says — including empty if the workspace
+// is genuinely empty.
+//
 // Why subscribe-then-re-read instead of caching in a context: store
 // events fire from multiple places (drain, hydration, other tabs).
 // A single subscription per consumer keeps the data flow obvious
@@ -113,10 +122,17 @@ export function useLocalMembersForWorkspace(
 
   useEffect(() => {
     let cancelled = false;
+    let isFirstRefresh = true;
+    const initialHadData = initial.length > 0;
 
     const refresh = async () => {
       const next = await listLocalMembers(workspaceId);
       if (cancelled) return;
+      if (isFirstRefresh && next.length === 0 && initialHadData) {
+        isFirstRefresh = false;
+        return;
+      }
+      isFirstRefresh = false;
       next.sort((a, b) => {
         if (a.role !== b.role) return a.role === "admin" ? -1 : 1;
         return a.joinedAt.localeCompare(b.joinedAt);
@@ -139,7 +155,7 @@ export function useLocalMembersForWorkspace(
       cancelled = true;
       unsubscribe();
     };
-  }, [workspaceId]);
+  }, [workspaceId, initial]);
 
   return rows;
 }
@@ -161,6 +177,8 @@ export function useLocalMembershipsForUser(
 
   useEffect(() => {
     let cancelled = false;
+    let isFirstRefresh = true;
+    const initialHadData = initial.length > 0;
 
     const refresh = async () => {
       // Walk the member store by_user index, then look up each
@@ -188,7 +206,13 @@ export function useLocalMembershipsForUser(
         const w = await getLocalWorkspace(m.workspaceId);
         if (w) joined.push({ workspaceId: w.id, name: w.name, role: m.role });
       }
-      if (!cancelled) setRows(joined);
+      if (cancelled) return;
+      if (isFirstRefresh && joined.length === 0 && initialHadData) {
+        isFirstRefresh = false;
+        return;
+      }
+      isFirstRefresh = false;
+      setRows(joined);
     };
 
     void refresh();
@@ -207,7 +231,7 @@ export function useLocalMembershipsForUser(
       cancelled = true;
       unsubscribe();
     };
-  }, [userId]);
+  }, [userId, initial]);
 
   return rows;
 }
@@ -222,10 +246,18 @@ export function useLocalNotificationsForScope(
 
   useEffect(() => {
     let cancelled = false;
+    let isFirstRefresh = true;
+    const initialHadData = initial.length > 0;
 
     const refresh = async () => {
       const next = await listLocalNotifications({ userId, workspaceId });
-      if (!cancelled) setRows(next);
+      if (cancelled) return;
+      if (isFirstRefresh && next.length === 0 && initialHadData) {
+        isFirstRefresh = false;
+        return;
+      }
+      isFirstRefresh = false;
+      setRows(next);
     };
 
     void refresh();
@@ -244,7 +276,7 @@ export function useLocalNotificationsForScope(
       cancelled = true;
       unsubscribe();
     };
-  }, [userId, workspaceId]);
+  }, [userId, workspaceId, initial]);
 
   return rows;
 }
@@ -303,6 +335,9 @@ export function useLocalPlansWithCounts(
 
   useEffect(() => {
     let cancelled = false;
+    let isFirstRefresh = true;
+    const initialHadData =
+      !!initial.current || initial.upcoming.length > 0 || initial.past.length > 0;
 
     const refresh = async () => {
       const [plans, targets] = await Promise.all([
@@ -355,6 +390,12 @@ export function useLocalPlansWithCounts(
             new Date(b.endsOn).getTime() - new Date(a.endsOn).getTime(),
         );
 
+      const localHasData = !!current || upcoming.length > 0 || past.length > 0;
+      if (isFirstRefresh && !localHasData && initialHadData) {
+        isFirstRefresh = false;
+        return;
+      }
+      isFirstRefresh = false;
       setGrouped({ current, upcoming, past });
     };
 
@@ -375,7 +416,7 @@ export function useLocalPlansWithCounts(
       cancelled = true;
       unsubscribe();
     };
-  }, [workspaceId]);
+  }, [workspaceId, initial]);
 
   return grouped;
 }
@@ -391,10 +432,17 @@ export function useLocalTargetsForPlan(
 
   useEffect(() => {
     let cancelled = false;
+    let isFirstRefresh = true;
+    const initialHadData = initial.length > 0;
 
     const refresh = async () => {
       const next = await listLocalTargetsForPlan(planId);
       if (cancelled) return;
+      if (isFirstRefresh && next.length === 0 && initialHadData) {
+        isFirstRefresh = false;
+        return;
+      }
+      isFirstRefresh = false;
       next.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
       setRows(next);
     };
@@ -402,8 +450,6 @@ export function useLocalTargetsForPlan(
     void refresh();
 
     const unsubscribe = subscribeLocalStore((event) => {
-      // Any target change might affect this list (status / owner /
-      // due-date filter chips re-bucket). Bulk and clear always fire.
       if (
         event.kind === "target" ||
         event.kind === "bulk" ||
@@ -417,7 +463,7 @@ export function useLocalTargetsForPlan(
       cancelled = true;
       unsubscribe();
     };
-  }, [planId]);
+  }, [planId, initial]);
 
   return rows;
 }

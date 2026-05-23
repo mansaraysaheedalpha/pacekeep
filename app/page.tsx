@@ -12,7 +12,7 @@ import { getMembershipsForUser } from "@/lib/db/queries/workspaces";
 import { listJoinCodes } from "@/lib/db/queries/join-codes";
 import { countUnreadForUser } from "@/lib/db/queries/notifications";
 import { CurrentPlanScreen } from "@/components/current-plan/current-plan-screen";
-import { NoCurrentPlanState } from "@/components/current-plan/plan-empty-state";
+import { NoPlanHome } from "@/components/current-plan/no-plan-home";
 import { toClientTarget } from "@/components/current-plan/types";
 
 export const metadata: Metadata = { title: "Current Plan" };
@@ -54,9 +54,13 @@ export default async function HomePage() {
 
   if (!plan) {
     return (
-      <main className="flex min-h-screen flex-col bg-gray-50">
-        <NoCurrentPlanState />
-      </main>
+      <NoPlanHome
+        workspaceId={workspace.id}
+        workspaceName={workspace.name}
+        workspaceMemberships={workspaceMemberships}
+        unreadCount={unreadCount}
+        welcomeCode={welcomeCode}
+      />
     );
   }
 

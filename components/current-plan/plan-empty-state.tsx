@@ -1,6 +1,7 @@
 "use client";
 
-import { ListChecks } from "lucide-react";
+import Link from "next/link";
+import { ListChecks, Settings as SettingsIcon, UserCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 export function PlanEmptyState({
@@ -55,17 +56,52 @@ export function ReadOnlyEmptyState() {
   );
 }
 
-export function NoCurrentPlanState() {
+// Rendered as the body of the home page when the workspace has no plan
+// for today (typically a brand-new workspace right after sign-up, or
+// one whose last plan has ended). Primary CTA goes to /plans where the
+// New Plan sheet lives; secondary links keep the user from being
+// stranded with no nav.
+export function NoCurrentPlanState({
+  workspaceName,
+}: {
+  workspaceName?: string;
+} = {}) {
   return (
     <div className="flex flex-1 flex-col items-center justify-center px-6 py-12 text-center">
-      <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-gray-100 text-gray-400">
+      <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-[#2E7D45]/10 text-[#2E7D45]">
         <ListChecks className="h-7 w-7" aria-hidden />
       </div>
-      <h2 className="text-lg font-semibold text-gray-900">No current plan</h2>
+      <h2 className="text-lg font-semibold text-gray-900">
+        {workspaceName
+          ? `Welcome to ${workspaceName}`
+          : "No current plan"}
+      </h2>
       <p className="mt-2 max-w-xs text-sm text-gray-600">
-        Your workspace doesn&apos;t have a plan covering today. Plan management
-        is coming in the next slice.
+        Your team&apos;s workspace is ready. Create your first plan — a time
+        window (usually a month) — to start tracking targets.
       </p>
+      <Link
+        href="/plans"
+        className="mt-6 inline-flex h-12 items-center justify-center rounded-md bg-[#2E7D45] px-5 text-base font-medium text-white shadow-sm hover:bg-[#266b3a] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2E7D45] focus-visible:ring-offset-2"
+      >
+        Create your first plan
+      </Link>
+      <div className="mt-8 flex items-center gap-5 text-sm">
+        <Link
+          href="/settings"
+          className="inline-flex items-center gap-1.5 text-gray-600 hover:text-gray-900"
+        >
+          <SettingsIcon className="h-4 w-4" aria-hidden />
+          Workspace settings
+        </Link>
+        <Link
+          href="/profile"
+          className="inline-flex items-center gap-1.5 text-gray-600 hover:text-gray-900"
+        >
+          <UserCircle className="h-4 w-4" aria-hidden />
+          Profile
+        </Link>
+      </div>
     </div>
   );
 }

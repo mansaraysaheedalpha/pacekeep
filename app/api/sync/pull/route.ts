@@ -18,16 +18,18 @@
 //   preferences   — this user's notification preferences (created with
 //                    defaults if missing)
 //
-// Auth: standard session — same path other server routes use.
-//       getCurrentSession() guarantees the active session is still a
-//       member of session.workspaceId, so we don't have to re-check.
+// Auth: standard session. Uses getOptionalSession + explicit 401 (not
+// getCurrentSession + redirect) — route handlers can't redirect to
+// /signin and have the client recover gracefully. With 401 the client
+// just sees res.ok === false, logs, and falls back to the existing
+// server-rendered props for that page render.
 //
 // Returned shapes already match the LocalUser / LocalWorkspace / ...
 // types in lib/local/types.ts. The client just writes them to IndexedDB.
 
 import { NextResponse } from "next/server";
 
-import { getCurrentSession } from "@/lib/auth/session";
+import { getOptionalSession } from "@/lib/auth/session";
 import { prisma } from "@/lib/db/prisma";
 import { listMembers } from "@/lib/db/queries/members";
 import { getAllPlansWithCounts } from "@/lib/db/queries/plans";
@@ -43,7 +45,13 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const session = await getCurrentSession();
+  const session = await getOptionalSession();
+  if (!session) {
+    return NextResponse.json(
+      { ok: false, error: "unauth" },
+      { status: 401 },
+    );
+  }
 
   const [
     user,
