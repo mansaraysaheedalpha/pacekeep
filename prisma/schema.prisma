@@ -28,6 +28,11 @@ model User {
   triggeredNotifications  Notification[]           @relation("NotificationActor")
   notificationPreferences NotificationPreferences?
   appliedMutations        AppliedMutation[]
+  passwordResetTokens     PasswordResetToken[]
+  teamMemberships         TeamMember[]
+  assignedTasks           Task[]                   @relation("TaskAssignee")
+  createdTasks            Task[]                   @relation("TaskCreatedBy")
+  taskActivity            TaskActivity[]
 
   @@map("users")
 }
@@ -36,6 +41,9 @@ model Workspace {
   id        String   @id @default(cuid())
   name      String
   slug      String   @unique
+  // IETF locale tag (en, fr, fr-CI, pt, sw, krio). Drives AI digest
+  // language and date/time formatting. Existing rows default to 'en'.
+  locale    String   @default("en")
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
@@ -46,6 +54,10 @@ model Workspace {
   targetActivity TargetActivity[]
   notifications  Notification[]
   tombstones     Tombstone[]
+  teams          Team[]
+  teamMembers    TeamMember[]
+  tasks          Task[]
+  taskActivity   TaskActivity[]
 
   @@map("workspaces")
 }
@@ -118,34 +130,56 @@ enum TargetStatus {
   @@map("target_status")
 }
 
+// v2 transition: Target gains a team owner, an optional cadence, and an
+// optional date range that replaces the role currently played by Plan.
+// All v2 fields are nullable so v1 data (planId required, no team/cadence)
+// continues to validate. A follow-up data migration will backfill them
+// and tighten the constraints.
+enum TargetCadence {
+  week
+  month
+  quarter
+  year
+
+  @@map("target_cadence")
+}
+
 model Target {
-  id              String       @id @default(cuid())
-  planId          String       @map("plan_id")
-  workspaceId     String       @map("workspace_id")
+  id              String         @id @default(cuid())
+  planId          String         @map("plan_id")
+  workspaceId     String         @map("workspace_id")
+  teamId          String?        @map("team_id")
   title           String
   notes           String?
-  ownerUserId     String?      @map("owner_user_id")
-  status          TargetStatus @default(todo)
-  dueDate         DateTime?    @map("due_date") @db.Date
-  completedAt     DateTime?    @map("completed_at")
-  carriedOverFrom String?      @map("carried_over_from")
-  createdBy       String?      @map("created_by")
-  createdAt       DateTime     @default(now()) @map("created_at")
-  updatedAt       DateTime     @updatedAt @map("updated_at")
+  ownerUserId     String?        @map("owner_user_id")
+  status          TargetStatus   @default(todo)
+  cadence         TargetCadence?
+  startsOn        DateTime?      @map("starts_on") @db.Date
+  endsOn          DateTime?      @map("ends_on") @db.Date
+  dueDate         DateTime?      @map("due_date") @db.Date
+  completedAt     DateTime?      @map("completed_at")
+  carriedOverFrom String?        @map("carried_over_from")
+  createdBy       String?        @map("created_by")
+  createdAt       DateTime       @default(now()) @map("created_at")
+  updatedAt       DateTime       @updatedAt @map("updated_at")
 
   workspace     Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   plan          Plan             @relation(fields: [planId], references: [id], onDelete: Cascade)
+  team          Team?            @relation(fields: [teamId], references: [id], onDelete: SetNull)
   owner         User?            @relation("TargetOwner", fields: [ownerUserId], references: [id], onDelete: SetNull)
   creator       User?            @relation("TargetCreatedBy", fields: [createdBy], references: [id], onDelete: SetNull)
   carriedFrom   Target?          @relation("TargetCarriedOver", fields: [carriedOverFrom], references: [id], onDelete: SetNull)
   carriedTo     Target[]         @relation("TargetCarriedOver")
   activity      TargetActivity[]
   notifications Notification[]
+  tasks         Task[]
 
   @@index([workspaceId])
   @@index([planId])
   @@index([planId, status])
   @@index([ownerUserId])
+  @@index([teamId])
+  @@index([workspaceId, teamId])
   @@map("targets")
 }
 
@@ -291,4 +325,152 @@ model Tombstone {
   @@unique([workspaceId, entityType, entityId])
   @@index([workspaceId, deletedAt])
   @@map("tombstones")
+}
+
+// Email-based password reset. The client sends the raw token in the
+// URL; the server stores only a SHA-256 hash so a database read can't
+// be used to mint a hijacked reset.
+//
+// One-shot: usedAt is stamped on consumption; a second submit with
+// the same token is rejected. Expiry: 1 hour from issue. Cleanup
+// happens lazily — expired rows can be GC'd later if the table grows.
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  userId    String    @map("user_id")
+  tokenHash String    @unique @map("token_hash")
+  expiresAt DateTime  @map("expires_at")
+  usedAt    DateTime? @map("used_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("password_reset_tokens")
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// v2 restructure (see RESTRUCTURE.md): Teams group workspace members,
+// Targets gain a team owner + cadence + dates, and Tasks are the new
+// leaf execution unit (one assignee, dueDate + dueTime). Added as
+// additive tables alongside v1; data migration and read-path cutover
+// land in subsequent PRs.
+// ─────────────────────────────────────────────────────────────────────
+
+model Team {
+  id          String    @id @default(cuid())
+  workspaceId String    @map("workspace_id")
+  name        String
+  slug        String
+  archivedAt  DateTime? @map("archived_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  workspace Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  members   TeamMember[]
+  targets   Target[]
+
+  @@unique([workspaceId, slug])
+  @@index([workspaceId])
+  @@map("teams")
+}
+
+enum TeamRole {
+  team_admin
+  team_member
+
+  @@map("team_role")
+}
+
+model TeamMember {
+  workspaceId String   @map("workspace_id")
+  teamId      String   @map("team_id")
+  userId      String   @map("user_id")
+  role        TeamRole @default(team_member)
+  joinedAt    DateTime @default(now()) @map("joined_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  team      Team      @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([teamId, userId])
+  @@index([userId])
+  @@index([workspaceId, userId])
+  @@map("team_members")
+}
+
+enum TaskStatus {
+  todo
+  in_progress
+  done
+  blocked
+
+  @@map("task_status")
+}
+
+// A Task is one executable step under a Target. Exactly one assignee
+// (nullable so unassigned tasks are legal but discouraged). due_time
+// is a wall-clock time (no timezone) — interpret in the workspace
+// locale's timezone at display time.
+model Task {
+  id              String     @id @default(cuid())
+  targetId        String     @map("target_id")
+  workspaceId     String     @map("workspace_id")
+  title           String
+  notes           String?
+  assigneeUserId  String?    @map("assignee_user_id")
+  status          TaskStatus @default(todo)
+  dueDate         DateTime?  @map("due_date") @db.Date
+  // Wall-clock time 'HH:MM' (24h). No timezone — interpret in the
+  // workspace locale's timezone at display time. Validated by Zod at
+  // input. Stored as TEXT so the offline IndexedDB store can round-
+  // trip it without Date-object gymnastics.
+  dueTime         String?    @map("due_time")
+  completedAt     DateTime?  @map("completed_at")
+  carriedOverFrom String?    @map("carried_over_from")
+  createdBy       String?    @map("created_by")
+  createdAt       DateTime   @default(now()) @map("created_at")
+  updatedAt       DateTime   @updatedAt @map("updated_at")
+
+  workspace   Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  target      Target         @relation(fields: [targetId], references: [id], onDelete: Cascade)
+  assignee    User?          @relation("TaskAssignee", fields: [assigneeUserId], references: [id], onDelete: SetNull)
+  creator     User?          @relation("TaskCreatedBy", fields: [createdBy], references: [id], onDelete: SetNull)
+  carriedFrom Task?          @relation("TaskCarriedOver", fields: [carriedOverFrom], references: [id], onDelete: SetNull)
+  carriedTo   Task[]         @relation("TaskCarriedOver")
+  activity    TaskActivity[]
+
+  @@index([workspaceId])
+  @@index([targetId])
+  @@index([targetId, status])
+  @@index([assigneeUserId])
+  @@index([workspaceId, assigneeUserId, status])
+  @@map("tasks")
+}
+
+enum TaskActivityAction {
+  created
+  updated
+  status_changed
+  assigned
+  note_added
+
+  @@map("task_activity_action")
+}
+
+model TaskActivity {
+  id          String             @id @default(cuid())
+  taskId      String             @map("task_id")
+  workspaceId String             @map("workspace_id")
+  userId      String?            @map("user_id")
+  action      TaskActivityAction
+  payload     Json               @default("{}") @db.JsonB
+  createdAt   DateTime           @default(now()) @map("created_at")
+
+  task      Task      @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([taskId, createdAt])
+  @@index([workspaceId, createdAt])
+  @@map("task_activity")
 }

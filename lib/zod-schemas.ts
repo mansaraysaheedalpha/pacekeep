@@ -272,6 +272,28 @@ export const pushSubscriptionSchema = z.object({
 });
 export type PushSubscriptionInput = z.input<typeof pushSubscriptionSchema>;
 
+// Password reset (email-based, two-step).
+//
+// Step 1 — request the email. We only need the address.
+export const requestPasswordResetSchema = z.object({
+  email: z.string().trim().toLowerCase().email("Enter a valid email."),
+});
+export type RequestPasswordResetInput = z.input<typeof requestPasswordResetSchema>;
+
+// Step 2 — submit the new password with the raw token from the email URL.
+// Token shape: base64url, ~43 chars from 32 random bytes.
+export const completePasswordResetSchema = z.object({
+  token: z
+    .string()
+    .min(1, "Reset link is missing its token.")
+    .max(200, "Reset token looks malformed."),
+  newPassword: z
+    .string()
+    .min(8, "Password must be at least 8 characters.")
+    .max(200, "Password is too long."),
+});
+export type CompletePasswordResetInput = z.input<typeof completePasswordResetSchema>;
+
 export const updatePasswordSchema = z
   .object({
     currentPassword: z.string().min(1, "Enter your current password."),
