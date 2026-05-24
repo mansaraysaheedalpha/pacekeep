@@ -1,33 +1,33 @@
-// Bulk-pull endpoint for the L3 local-first read model. The client
-// calls this on sign-in and on workspace switch to seed IndexedDB
-// with everything needed to render the workspace's pages without a
-// server round-trip.
+// Bulk + delta pull endpoint for the L3 local-first read model.
 //
-// What it returns:
-//   user          — the signed-in user (id, name, email)
-//   memberships   — every workspace this user belongs to (id, name,
-//                    slug, role) so the workspace switcher and the
-//                    profile list work from local immediately
-//   workspace     — the *current* workspace's row
-//   members       — current-workspace members (denormalised name+email)
-//   plans         — all plans in the current workspace
-//   targets       — all targets in the current workspace
-//   activity      — recent target activity (last 200 rows, newest first)
-//   notifications — current workspace's last 50 notifications for this
-//                    user, plus the unread count
-//   preferences   — this user's notification preferences (created with
-//                    defaults if missing)
+// Two modes, decided by the optional ?since=<ISO> query parameter:
 //
-// Auth: standard session. Uses getOptionalSession + explicit 401 (not
-// getCurrentSession + redirect) — route handlers can't redirect to
-// /signin and have the client recover gracefully. With 401 the client
-// just sees res.ok === false, logs, and falls back to the existing
-// server-rendered props for that page render.
+//   FULL  (?since absent or invalid)
+//     Returns the entire workspace payload — user, workspace, all
+//     plans, all targets, last 200 activity rows, last 50
+//     notifications, members, memberships, preferences. The client
+//     clear-and-puts each scoped store.
 //
-// Returned shapes already match the LocalUser / LocalWorkspace / ...
-// types in lib/local/types.ts. The client just writes them to IndexedDB.
+//   DELTA (?since present, valid ISO)
+//     Returns only rows that have changed since the cursor:
+//       plans      — WHERE updatedAt > since
+//       targets    — WHERE updatedAt > since
+//       activity   — WHERE createdAt > since (append-only)
+//       tombstones — WHERE deletedAt > since (so the client can drop
+//                     hard-deleted rows from local)
+//     For entities without a per-row "updatedAt" suitable for delta
+//     (members, notifications, preferences, memberships, user,
+//     workspace) we still return the full small row set. They're
+//     bounded and cheap.
+//
+//     The client merges (put per row, not clear) and applies
+//     tombstones as local deletes. The cursor advances to
+//     serverTime regardless of mode.
+//
+// Auth: getOptionalSession + 401 (route handler safe — no redirect).
 
 import { NextResponse } from "next/server";
+import { TombstoneEntityType } from "@prisma/client";
 
 import { getOptionalSession } from "@/lib/auth/session";
 import { prisma } from "@/lib/db/prisma";
@@ -44,7 +44,14 @@ import { getTargetsForPlan } from "@/lib/db/queries/targets";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+function parseSince(raw: string | null): Date | null {
+  if (!raw) return null;
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return null;
+  return d;
+}
+
+export async function GET(req: Request) {
   const session = await getOptionalSession();
   if (!session) {
     return NextResponse.json(
@@ -53,51 +60,63 @@ export async function GET() {
     );
   }
 
-  const [
-    user,
-    workspace,
-    memberships,
-    members,
-    grouped,
-    notifications,
-    unreadCount,
-    preferences,
-  ] = await Promise.all([
-    prisma.user.findUnique({
-      where: { id: session.userId },
-      select: { id: true, name: true, email: true },
-    }),
-    prisma.workspace.findUnique({
-      where: { id: session.workspaceId },
-      select: { id: true, name: true, slug: true },
-    }),
-    getMembershipsForUser(session.userId),
-    listMembers(session.workspaceId),
-    getAllPlansWithCounts(session.workspaceId),
-    listNotificationsForUser({
-      workspaceId: session.workspaceId,
-      userId: session.userId,
-      limit: 50,
-    }),
-    countUnreadForUser({
-      workspaceId: session.workspaceId,
-      userId: session.userId,
-    }),
-    getOrCreatePreferences(session.userId),
-  ]);
+  const url = new URL(req.url);
+  const since = parseSince(url.searchParams.get("since"));
+  const isDelta = since !== null;
+
+  const [user, workspace, memberships, members, preferences, unreadCount] =
+    await Promise.all([
+      prisma.user.findUnique({
+        where: { id: session.userId },
+        select: { id: true, name: true, email: true },
+      }),
+      prisma.workspace.findUnique({
+        where: { id: session.workspaceId },
+        select: { id: true, name: true, slug: true },
+      }),
+      getMembershipsForUser(session.userId),
+      listMembers(session.workspaceId),
+      getOrCreatePreferences(session.userId),
+      countUnreadForUser({
+        workspaceId: session.workspaceId,
+        userId: session.userId,
+      }),
+    ]);
 
   if (!user || !workspace) {
-    return NextResponse.json({ ok: false, error: "session_invalid" }, { status: 401 });
+    return NextResponse.json(
+      { ok: false, error: "session_invalid" },
+      { status: 401 },
+    );
   }
 
-  // Flatten grouped plans into a single list — the client will group
-  // again from its own date logic. Including archived so the All Plans
-  // page can render past entries from local.
-  const plans = [
-    ...(grouped.current ? [grouped.current] : []),
-    ...grouped.upcoming,
-    ...grouped.past,
-  ].map((p) => ({
+  // --- Plans -------------------------------------------------------
+  // In delta mode, query plans directly with updatedAt > since (no
+  // grouping needed — client re-groups). In full mode, use the
+  // existing grouped helper to avoid drift between the two paths'
+  // includes.
+  let plansRows;
+  if (isDelta) {
+    plansRows = await prisma.plan.findMany({
+      where: { workspaceId: session.workspaceId, updatedAt: { gt: since } },
+      select: {
+        id: true,
+        workspaceId: true,
+        name: true,
+        startsOn: true,
+        endsOn: true,
+        archivedAt: true,
+      },
+    });
+  } else {
+    const grouped = await getAllPlansWithCounts(session.workspaceId);
+    plansRows = [
+      ...(grouped.current ? [grouped.current] : []),
+      ...grouped.upcoming,
+      ...grouped.past,
+    ];
+  }
+  const plans = plansRows.map((p) => ({
     id: p.id,
     workspaceId: p.workspaceId,
     name: p.name,
@@ -106,13 +125,37 @@ export async function GET() {
     archivedAt: p.archivedAt ? p.archivedAt.toISOString() : null,
   }));
 
-  // Pull targets for every plan in this workspace. For our scale
-  // (3-5 users, dozens of targets per plan) this is fine; later we
-  // could paginate per plan or push deltas only.
-  const targetsArrays = await Promise.all(
-    plans.map((p) => getTargetsForPlan(session.workspaceId, p.id)),
-  );
-  const targets = targetsArrays.flat().map((t) => ({
+  // --- Targets -----------------------------------------------------
+  let targetRows;
+  if (isDelta) {
+    targetRows = await prisma.target.findMany({
+      where: { workspaceId: session.workspaceId, updatedAt: { gt: since } },
+      select: {
+        id: true,
+        planId: true,
+        workspaceId: true,
+        title: true,
+        notes: true,
+        status: true,
+        dueDate: true,
+        completedAt: true,
+        ownerUserId: true,
+        carriedOverFrom: true,
+        createdBy: true,
+        createdAt: true,
+        updatedAt: true,
+        owner: { select: { id: true, name: true, email: true } },
+      },
+    });
+  } else {
+    // Walk plan-by-plan via the existing helper that already includes
+    // owner. Output shape matches the delta select above.
+    const arrays = await Promise.all(
+      plans.map((p) => getTargetsForPlan(session.workspaceId, p.id)),
+    );
+    targetRows = arrays.flat();
+  }
+  const targets = targetRows.map((t) => ({
     id: t.id,
     planId: t.planId,
     workspaceId: t.workspaceId,
@@ -129,14 +172,15 @@ export async function GET() {
     updatedAt: t.updatedAt.toISOString(),
   }));
 
-  // Recent activity across all targets. 200 rows is a soft cap; the
-  // detail page only renders the rows for one target, but pulling
-  // workspace-wide once is cheaper than per-target on demand.
+  // --- Activity ---------------------------------------------------
   const activityRows = await prisma.targetActivity.findMany({
-    where: { workspaceId: session.workspaceId },
+    where: {
+      workspaceId: session.workspaceId,
+      ...(isDelta ? { createdAt: { gt: since } } : {}),
+    },
     include: { user: { select: { id: true, name: true } } },
     orderBy: { createdAt: "desc" },
-    take: 200,
+    take: isDelta ? 500 : 200, // delta can spike on bursty activity; bigger cap
   });
   const activity = activityRows.map((row) => ({
     id: row.id,
@@ -152,22 +196,14 @@ export async function GET() {
     createdAt: row.createdAt.toISOString(),
   }));
 
-  const localMembers = members.map((m) => ({
+  // --- Notifications ---------------------------------------------
+  // Full pull either way — no per-row updatedAt to delta against
+  // (readAt updates would be missed by a createdAt > since filter).
+  const notifications = await listNotificationsForUser({
     workspaceId: session.workspaceId,
-    userId: m.userId,
-    name: m.name,
-    email: m.email,
-    role: m.role,
-    joinedAt: m.joinedAt.toISOString(),
-  }));
-
-  const localMemberships = memberships.map((m) => ({
-    id: m.workspace.id,
-    name: m.workspace.name,
-    slug: m.workspace.slug,
-    role: m.role,
-  }));
-
+    userId: session.userId,
+    limit: 50,
+  });
   const localNotifications = notifications.map((n) => ({
     id: n.id,
     workspaceId: n.workspaceId,
@@ -187,8 +223,49 @@ export async function GET() {
     createdAt: n.createdAt.toISOString(),
   }));
 
+  // --- Tombstones -------------------------------------------------
+  // Only relevant in delta mode. Full pulls clear-and-put anyway, so
+  // tombstone application would be redundant.
+  let tombstones: {
+    entityType: TombstoneEntityType;
+    entityId: string;
+    deletedAt: string;
+  }[] = [];
+  if (isDelta) {
+    const rows = await prisma.tombstone.findMany({
+      where: {
+        workspaceId: session.workspaceId,
+        deletedAt: { gt: since },
+      },
+      select: { entityType: true, entityId: true, deletedAt: true },
+      orderBy: { deletedAt: "asc" },
+    });
+    tombstones = rows.map((t) => ({
+      entityType: t.entityType,
+      entityId: t.entityId,
+      deletedAt: t.deletedAt.toISOString(),
+    }));
+  }
+
+  const localMembers = members.map((m) => ({
+    workspaceId: session.workspaceId,
+    userId: m.userId,
+    name: m.name,
+    email: m.email,
+    role: m.role,
+    joinedAt: m.joinedAt.toISOString(),
+  }));
+
+  const localMemberships = memberships.map((m) => ({
+    id: m.workspace.id,
+    name: m.workspace.name,
+    slug: m.workspace.slug,
+    role: m.role,
+  }));
+
   return NextResponse.json({
     ok: true,
+    mode: isDelta ? "delta" : "full",
     serverTime: new Date().toISOString(),
     user,
     workspace,
@@ -209,5 +286,6 @@ export async function GET() {
       notifyTargetCompletedByOther: preferences.notifyTargetCompletedByOther,
       notifyPlanActivity: preferences.notifyPlanActivity,
     },
+    tombstones,
   });
 }

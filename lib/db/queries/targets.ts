@@ -422,6 +422,24 @@ export async function deleteTargetInTx(
   const result = await tx.target.deleteMany({
     where: { id, workspaceId },
   });
+  if (result.count > 0) {
+    // Tombstone so delta-sync clients can drop the row from their
+    // local stores. Upsert because if the same target was previously
+    // deleted (and somehow recreated and re-deleted with the same id —
+    // shouldn't happen with cuids, but defensive) we just refresh the
+    // deletedAt timestamp.
+    await tx.tombstone.upsert({
+      where: {
+        workspaceId_entityType_entityId: {
+          workspaceId,
+          entityType: "target",
+          entityId: id,
+        },
+      },
+      create: { workspaceId, entityType: "target", entityId: id },
+      update: { deletedAt: new Date() },
+    });
+  }
   return result.count > 0;
 }
 

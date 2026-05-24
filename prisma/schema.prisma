@@ -45,6 +45,7 @@ model Workspace {
   targets        Target[]
   targetActivity TargetActivity[]
   notifications  Notification[]
+  tombstones     Tombstone[]
 
   @@map("workspaces")
 }
@@ -256,4 +257,38 @@ model AppliedMutation {
   @@unique([clientOpId, userId])
   @@index([userId, createdAt])
   @@map("applied_mutations")
+}
+
+// Delta-sync tombstones. Every time a row that the client caches in the
+// L3 read-model is hard-deleted server-side, we insert a tombstone here
+// so the next /api/sync/pull?since=… can tell the client "drop this row
+// from your local store." Without tombstones the client would never
+// learn about deletes without a full pull.
+//
+// Only entity types that can be hard-deleted are tracked:
+//   target — via deleteTarget
+//   member — via removeMember and leaveWorkspace
+// Workspace deletion isn't tracked because Cascade would delete the
+// tombstone too; the user is redirected out of the workspace anyway.
+// JoinCode "delete" is actually revokedAt = now (soft); the row stays.
+// Plans aren't deletable. Notifications aren't deleted in normal flow.
+enum TombstoneEntityType {
+  target
+  member
+
+  @@map("tombstone_entity_type")
+}
+
+model Tombstone {
+  id          String              @id @default(cuid())
+  workspaceId String              @map("workspace_id")
+  entityType  TombstoneEntityType @map("entity_type")
+  entityId    String              @map("entity_id")
+  deletedAt   DateTime            @default(now()) @map("deleted_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, entityType, entityId])
+  @@index([workspaceId, deletedAt])
+  @@map("tombstones")
 }

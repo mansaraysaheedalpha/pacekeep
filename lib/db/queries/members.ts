@@ -197,6 +197,17 @@ export async function removeMember(params: {
     await tx.workspaceMember.delete({
       where: { workspaceId_userId: { workspaceId, userId: targetUserId } },
     });
+    await tx.tombstone.upsert({
+      where: {
+        workspaceId_entityType_entityId: {
+          workspaceId,
+          entityType: "member",
+          entityId: targetUserId,
+        },
+      },
+      create: { workspaceId, entityType: "member", entityId: targetUserId },
+      update: { deletedAt: new Date() },
+    });
     return { ok: true as const };
   });
 }
@@ -222,6 +233,17 @@ export async function leaveWorkspace(params: {
 
     await tx.workspaceMember.delete({
       where: { workspaceId_userId: { workspaceId, userId } },
+    });
+    await tx.tombstone.upsert({
+      where: {
+        workspaceId_entityType_entityId: {
+          workspaceId,
+          entityType: "member",
+          entityId: userId,
+        },
+      },
+      create: { workspaceId, entityType: "member", entityId: userId },
+      update: { deletedAt: new Date() },
     });
     return { ok: true as const };
   });

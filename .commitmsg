@@ -1,44 +1,73 @@
-feat(v1.1.C): ex-member orphan targets — admin banner + bulk fix
+feat(v1.1.D): delta sync — /api/sync/pull?since=… + tombstones
 
-Targets owned by users who've left the workspace previously had no
-admin signal (only the cron's skippedExMember counter knew). Admins
-now see them on the Settings page with a one-tap "Unassign all"
-fix.
+Closes the last v1.1 gap. /api/sync/pull now supports incremental
+syncs: the client sends ?since=<ISO> from its local sync cursor,
+the server returns only rows that changed since that timestamp
+plus tombstones for hard-deleted rows. Hydration after the first
+pull is now bytes-on-the-wire proportional to actual change, not
+to total workspace size.
 
-Server (lib/db/queries/members.ts)
-- listOrphanedTargets(workspaceId) — two-step query: list owned
-  targets in this workspace, then subtract those whose owner is
-  still a member. Cheap at our scale; cleaner than wrestling a
-  not-in-relation filter into a single Prisma where.
-- unassignOrphanedTargets(workspaceId) — bulk updateMany to null
-  out owner_user_id, then a best-effort createMany of activity
-  rows with payload.reason="ex_member_cleanup" so the history
-  records the change. Activity failures don't fail the action.
+Schema (prisma + 20260523000000_add_tombstones)
+- New `tombstones` table: id, workspaceId, entityType, entityId,
+  deletedAt. UNIQUE(workspaceId, entityType, entityId) so a row's
+  tombstone is upsertable; indexed by (workspaceId, deletedAt)
+  for the delta query.
+- New enum TombstoneEntityType: {target, member}. Only entities
+  that can be hard-deleted are tracked. WorkspaceJoinCode "delete"
+  is actually revokedAt = now (soft), and plans / notifications
+  aren't deleted in normal flow.
+- Workspace cascade is intentional: when a workspace itself is
+  deleted, its tombstones go with it. The user is redirected out
+  anyway, so they don't need to learn about the deletion via
+  delta sync.
 
-Action (app/_actions/members.ts)
-- unassignOrphanedTargetsAction — admin-only; revalidates /,
-  /plans, and /settings so the new "Unassigned" state shows up
-  everywhere immediately.
+Tombstone writes (in-transaction with the delete)
+- lib/db/queries/targets.ts deleteTargetInTx: upserts a "target"
+  tombstone after a successful delete.
+- lib/db/queries/members.ts removeMember + leaveWorkspace: same
+  pattern with "member" tombstones, keyed by userId.
 
-Server-rendered prop (app/settings/page.tsx)
-- listOrphanedTargets fetched alongside the existing parallel
-  Promise.all. Always pulled (cheap) but the UI gates on
-  session.role === "admin".
+Endpoint (app/api/sync/pull/route.ts)
+- Accepts ?since=<ISO>. Invalid or absent → full pull (current
+  behavior, backward-compatible). Present + valid → delta pull.
+- Delta queries:
+    plans       — WHERE workspaceId AND updatedAt > since
+    targets     — WHERE workspaceId AND updatedAt > since
+    activity    — WHERE workspaceId AND createdAt > since (cap 500)
+    tombstones  — WHERE workspaceId AND deletedAt > since
+- Always-full entities (small / no clean delta key): user,
+  workspace, memberships, members, notifications, preferences,
+  unreadCount.
+- Response includes mode: "full" | "delta" + tombstones array
+  (empty in full mode).
 
-UI (components/settings/settings-screen.tsx)
-- New optional `orphanedTargets` prop + OrphanedTargetEntry type.
-- Amber-toned banner under the page header. Shows the count, an
-  inline list when ≤ 3 orphans (with title + ex-owner name), and
-  a single "Unassign all (N)" button. Hidden for members and
-  when count is 0.
-- onCleanOrphans wraps the action call in useTransition + a local
-  orphanCleaning flag so the button disables during the request.
+Client (lib/local/hydrate.ts)
+- hydrateFromServer reads the local sync cursor and sends
+  ?since=cursor.lastPulledAt. If no cursor (first ever pull after
+  sign-in / workspace switch / force=true), sends no `since`.
+- Two write paths:
+    applyFullToLocalStore — clear-and-put per scoped store (the
+      previous behavior).
+    applyDeltaToLocalStore — merge changed rows (put without
+      clear), apply tombstones as local deletes, still clear-and-
+      put the bounded entities (members + notifications) that
+      can't be deltaed cleanly.
+- Cursor advances to payload.serverTime after every successful
+  pull regardless of mode.
+- Backward-compat: the cursor is shared with the L1 / L2 / L3
+  install — older entries from before this slab simply produce a
+  delta request that the new endpoint handles correctly.
 
-What admins can do now
-- See orphaned targets per workspace.
-- Bulk-unassign with one click.
-- A new owner can be picked from the standard Target Detail owner
-  picker afterward (now that the target has no owner, it shows
-  "Unassigned" everywhere).
+What this changes in practice
+- Steady-state hydration after a successful pull transfers only
+  the rows that actually changed. For a typical Pacekeep
+  workspace with hundreds of targets and dozens of mutations per
+  day, payload size drops from ~30-100KB to a few KB on
+  incremental pulls.
+- Deletes finally propagate via sync: a target deleted on one
+  device is dropped from the local store on the next device's
+  hydration without needing a full pull.
+- The first pull after sign-in / workspace switch is still
+  always a full sync — the new endpoint supports both paths.
 
 Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>

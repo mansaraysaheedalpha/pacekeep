@@ -1,14 +1,28 @@
 "use client";
 
 // Pull the current user's workspace data from the server and write
-// every row into the L3 local read-model store. Called on sign-in and
-// on workspace switch via HydrationController.
+// every row into the L3 local read-model store. Called on sign-in,
+// workspace switch, and reconnect via HydrationController.
 //
-// Idempotent: re-runs overwrite existing rows. Safe to call many
-// times — the only cost is one server round-trip + a batch of
-// IndexedDB writes. We track lastPulledAt per (userId, workspaceId)
-// in a sync cursor so a future delta-sync slab can ask "give me
-// everything since X" instead of pulling the world.
+// Two modes:
+//
+//   FULL  — sent when there's no sync cursor yet. Server returns the
+//           entire workspace payload; client clear-and-puts each
+//           scoped store. This is the first pull after sign-in /
+//           workspace switch / sign-up.
+//
+//   DELTA — sent when a cursor exists. Server returns only rows that
+//           changed since the cursor, plus tombstones for hard-
+//           deleted rows. Client merges (put, don't clear) for the
+//           delta entities, applies tombstones as local deletes, and
+//           still clear-and-puts the bounded entities (members,
+//           notifications, preferences) since they don't have a
+//           clean updatedAt to delta against.
+//
+// The cursor advances to the server's `serverTime` after every
+// successful pull regardless of mode.
+
+import { TombstoneEntityType } from "@prisma/client";
 
 import {
   isIdbUnavailable,
@@ -16,6 +30,7 @@ import {
   LOCAL_STORES,
 } from "./db";
 import {
+  getLocalSyncCursor,
   putLocalSyncCursor,
   subscribeLocalStore,
 } from "./store";
@@ -32,11 +47,10 @@ import type {
 
 export type PullPayload = {
   ok: true;
+  mode: "full" | "delta";
   serverTime: string;
   user: LocalUser;
   workspace: LocalWorkspace;
-  // Membership rows have a slightly different shape on the wire
-  // (one per workspace this user belongs to). We translate below.
   memberships: { id: string; name: string; slug: string; role: "admin" | "member" }[];
   members: LocalMember[];
   plans: LocalPlan[];
@@ -45,14 +59,18 @@ export type PullPayload = {
   notifications: LocalNotification[];
   unreadCount: number;
   preferences: LocalPreferences;
+  // Only populated in delta mode. Each entry tells the client which
+  // local row to drop (one of these entity types).
+  tombstones: {
+    entityType: TombstoneEntityType;
+    entityId: string;
+    deletedAt: string;
+  }[];
 };
 
 type PullResponse = PullPayload | { ok: false; error: string };
 
-// Single in-flight pull per (userId, workspaceId) so two near-simultaneous
-// triggers (mount + online event) don't double-pull.
 const inflight = new Map<string, Promise<void>>();
-
 function key(userId: string, workspaceId: string): string {
   return `${userId}:${workspaceId}`;
 }
@@ -60,8 +78,9 @@ function key(userId: string, workspaceId: string): string {
 export async function hydrateFromServer(params: {
   userId: string;
   workspaceId: string;
-  // Skip the cache-staleness gate; force a fresh pull regardless of
-  // how recently we synced. Used by manual "refresh" affordances.
+  // Skip the sync-cursor and force a fresh full pull. Used by manual
+  // refresh affordances and after a workspace deletion / sign-out
+  // recovery where the local store may be in a bad state.
   force?: boolean;
 }): Promise<void> {
   if (isIdbUnavailable()) return;
@@ -71,7 +90,20 @@ export async function hydrateFromServer(params: {
 
   const promise = (async () => {
     try {
-      const res = await fetch("/api/sync/pull", {
+      // Read the prior cursor — if we have one and aren't forcing a
+      // full pull, request a delta.
+      let url = "/api/sync/pull";
+      if (!params.force) {
+        const cursor = await getLocalSyncCursor(
+          params.userId,
+          params.workspaceId,
+        );
+        if (cursor) {
+          url = `/api/sync/pull?since=${encodeURIComponent(cursor.lastPulledAt)}`;
+        }
+      }
+
+      const res = await fetch(url, {
         method: "GET",
         credentials: "same-origin",
         cache: "no-store",
@@ -80,10 +112,10 @@ export async function hydrateFromServer(params: {
       const payload = (await res.json()) as PullResponse;
       if (!payload.ok) return;
 
-      // Verify the server agrees on the session shape we're hydrating
-      // for. If the user switched workspaces mid-pull, the server's
-      // current workspace might differ from the one we asked about.
-      // Skip writing — the next trigger will pull for the right scope.
+      // Verify the server agrees on the session shape we asked for.
+      // If the user switched workspaces mid-pull, the server's current
+      // workspace differs from the one we requested; skip writing
+      // and let the next trigger pull for the right scope.
       if (
         payload.user.id !== params.userId ||
         payload.workspace.id !== params.workspaceId
@@ -91,7 +123,11 @@ export async function hydrateFromServer(params: {
         return;
       }
 
-      await writePullToLocalStore(payload);
+      if (payload.mode === "delta") {
+        await applyDeltaToLocalStore(payload);
+      } else {
+        await applyFullToLocalStore(payload);
+      }
 
       await putLocalSyncCursor({
         userId: params.userId,
@@ -99,9 +135,6 @@ export async function hydrateFromServer(params: {
         lastPulledAt: payload.serverTime,
       });
     } catch (err) {
-      // Offline / 401 / parse errors — leave the local store as-is.
-      // The OfflineIndicator will surface offline-ness; the next
-      // online event re-triggers hydration via the controller.
       console.warn("[hydrate] pull failed", err);
     } finally {
       inflight.delete(k);
@@ -112,12 +145,11 @@ export async function hydrateFromServer(params: {
   return promise;
 }
 
-// One big transaction across all read-model stores. We choose
-// "clear + write" over "diff + patch" for simplicity: the bulk pull
-// is canonical for what the workspace contains at server-time. A
-// future delta-sync slab will switch to "merge by updatedAt" so we
-// don't blow away locally-queued mutations not yet drained.
-async function writePullToLocalStore(payload: PullPayload): Promise<void> {
+// --- FULL ---------------------------------------------------------
+
+// First-pull / no-cursor / force=true. Replaces each scoped store
+// wholesale.
+async function applyFullToLocalStore(payload: PullPayload): Promise<void> {
   const db = await openPacekeepDb();
   const stores = [
     LOCAL_STORES.user,
@@ -136,12 +168,8 @@ async function writePullToLocalStore(payload: PullPayload): Promise<void> {
     tx.onerror = () => reject(tx.error);
     tx.onabort = () => reject(tx.error ?? new Error("hydrate tx aborted"));
 
-    // User: just put.
     tx.objectStore(LOCAL_STORES.user).put(payload.user);
 
-    // Workspaces: put the current workspace. Other workspaces the user
-    // belongs to come from memberships — also put a stub for each so
-    // the workspace switcher can name them without an extra pull.
     tx.objectStore(LOCAL_STORES.workspaces).put(payload.workspace);
     for (const m of payload.memberships) {
       if (m.id === payload.workspace.id) continue;
@@ -152,28 +180,15 @@ async function writePullToLocalStore(payload: PullPayload): Promise<void> {
       });
     }
 
-    // Members for the current workspace — replace everything for this
-    // (workspaceId,) scope. Easiest to clear-and-put for THIS
-    // workspace's members only, without touching other workspaces'
-    // member rows.
     const membersStore = tx.objectStore(LOCAL_STORES.members);
-    const membersIdx = membersStore.index("by_workspace");
-    const deleteReq = membersIdx.openKeyCursor(
+    clearScopedThenPut(
+      membersStore,
+      "by_workspace",
       IDBKeyRange.only(payload.workspace.id),
-    );
-    deleteReq.onsuccess = () => {
-      const cursor = deleteReq.result;
-      if (cursor) {
-        membersStore.delete(cursor.primaryKey);
-        cursor.continue();
-      } else {
+      () => {
         for (const m of payload.members) membersStore.put(m);
-      }
-    };
-
-    // Memberships also produce a row in members for OTHER workspaces
-    // so the switcher knows the user's role there. We model this with
-    // a synthetic member row keyed by [otherWsId, userId].
+      },
+    );
     for (const m of payload.memberships) {
       if (m.id === payload.workspace.id) continue;
       membersStore.put({
@@ -186,83 +201,174 @@ async function writePullToLocalStore(payload: PullPayload): Promise<void> {
       });
     }
 
-    // Plans for this workspace — replace.
     const plansStore = tx.objectStore(LOCAL_STORES.plans);
-    const plansIdx = plansStore.index("by_workspace");
-    const plansDel = plansIdx.openKeyCursor(
+    clearScopedThenPut(
+      plansStore,
+      "by_workspace",
       IDBKeyRange.only(payload.workspace.id),
-    );
-    plansDel.onsuccess = () => {
-      const cursor = plansDel.result;
-      if (cursor) {
-        plansStore.delete(cursor.primaryKey);
-        cursor.continue();
-      } else {
+      () => {
         for (const p of payload.plans) plansStore.put(p);
-      }
-    };
-
-    // Targets for this workspace — replace.
-    const targetsStore = tx.objectStore(LOCAL_STORES.targets);
-    const targetsIdx = targetsStore.index("by_workspace");
-    const targetsDel = targetsIdx.openKeyCursor(
-      IDBKeyRange.only(payload.workspace.id),
+      },
     );
-    targetsDel.onsuccess = () => {
-      const cursor = targetsDel.result;
-      if (cursor) {
-        targetsStore.delete(cursor.primaryKey);
-        cursor.continue();
-      } else {
-        for (const t of payload.targets) targetsStore.put(t);
-      }
-    };
 
-    // Activity: just put (no easy "delete by workspace" — the rows
-    // share keyspace with other workspaces if we ever support per-
-    // user sync; for now the put-only is fine since the server cap
-    // bounds the row count).
+    const targetsStore = tx.objectStore(LOCAL_STORES.targets);
+    clearScopedThenPut(
+      targetsStore,
+      "by_workspace",
+      IDBKeyRange.only(payload.workspace.id),
+      () => {
+        for (const t of payload.targets) targetsStore.put(t);
+      },
+    );
+
     const activityStore = tx.objectStore(LOCAL_STORES.activity);
     for (const a of payload.activity) activityStore.put(a);
 
-    // Notifications: replace for this user+workspace scope. The
-    // by_user_workspace_createdAt index lets us scan the right range.
     const notifsStore = tx.objectStore(LOCAL_STORES.notifications);
-    const notifsIdx = notifsStore.index("by_user_workspace_createdAt");
-    const notifsDel = notifsIdx.openKeyCursor(
+    clearScopedThenPut(
+      notifsStore,
+      "by_user_workspace_createdAt",
       IDBKeyRange.bound(
         [payload.user.id, payload.workspace.id, ""],
         [payload.user.id, payload.workspace.id, "￿"],
       ),
-    );
-    notifsDel.onsuccess = () => {
-      const cursor = notifsDel.result;
-      if (cursor) {
-        notifsStore.delete(cursor.primaryKey);
-        cursor.continue();
-      } else {
+      () => {
         for (const n of payload.notifications) notifsStore.put(n);
-      }
-    };
+      },
+    );
 
     tx.objectStore(LOCAL_STORES.preferences).put(payload.preferences);
   });
 
-  // Single bulk event so subscribers re-read once rather than per-store.
-  // We piggy-back on subscribeLocalStore's existing channel by emitting
-  // a "bulk" event after the tx commits.
   emitBulk(payload.user.id, payload.workspace.id);
 }
 
-// We import subscribeLocalStore for the side-effect of opening the
-// channel; emit a bulk event without needing to expose the channel.
-// Quick-and-dirty: dispatch via the same window event subscribers
-// already listen for.
+// --- DELTA --------------------------------------------------------
+
+// Subsequent pulls with a cursor. Merge changed rows (put), apply
+// tombstones (delete), and still clear-and-put the bounded entities
+// that can't be deltaed cleanly (members, notifications).
+async function applyDeltaToLocalStore(payload: PullPayload): Promise<void> {
+  const db = await openPacekeepDb();
+  const stores = [
+    LOCAL_STORES.user,
+    LOCAL_STORES.workspaces,
+    LOCAL_STORES.members,
+    LOCAL_STORES.plans,
+    LOCAL_STORES.targets,
+    LOCAL_STORES.activity,
+    LOCAL_STORES.notifications,
+    LOCAL_STORES.preferences,
+  ];
+
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(stores, "readwrite");
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error ?? new Error("hydrate tx aborted"));
+
+    tx.objectStore(LOCAL_STORES.user).put(payload.user);
+    tx.objectStore(LOCAL_STORES.workspaces).put(payload.workspace);
+    for (const m of payload.memberships) {
+      if (m.id === payload.workspace.id) continue;
+      tx.objectStore(LOCAL_STORES.workspaces).put({
+        id: m.id,
+        name: m.name,
+        slug: m.slug,
+      });
+    }
+
+    // Members & notifications: full replace (small + no clean delta key).
+    const membersStore = tx.objectStore(LOCAL_STORES.members);
+    clearScopedThenPut(
+      membersStore,
+      "by_workspace",
+      IDBKeyRange.only(payload.workspace.id),
+      () => {
+        for (const m of payload.members) membersStore.put(m);
+      },
+    );
+    for (const m of payload.memberships) {
+      if (m.id === payload.workspace.id) continue;
+      membersStore.put({
+        workspaceId: m.id,
+        userId: payload.user.id,
+        name: payload.user.name,
+        email: payload.user.email,
+        role: m.role,
+        joinedAt: payload.serverTime,
+      });
+    }
+
+    const notifsStore = tx.objectStore(LOCAL_STORES.notifications);
+    clearScopedThenPut(
+      notifsStore,
+      "by_user_workspace_createdAt",
+      IDBKeyRange.bound(
+        [payload.user.id, payload.workspace.id, ""],
+        [payload.user.id, payload.workspace.id, "￿"],
+      ),
+      () => {
+        for (const n of payload.notifications) notifsStore.put(n);
+      },
+    );
+
+    // Plans / targets / activity: merge (put, don't clear). Existing
+    // rows that weren't updated stay; updated rows get overwritten;
+    // new rows get inserted.
+    const plansStore = tx.objectStore(LOCAL_STORES.plans);
+    for (const p of payload.plans) plansStore.put(p);
+
+    const targetsStore = tx.objectStore(LOCAL_STORES.targets);
+    for (const t of payload.targets) targetsStore.put(t);
+
+    const activityStore = tx.objectStore(LOCAL_STORES.activity);
+    for (const a of payload.activity) activityStore.put(a);
+
+    // Tombstones: each one tells us a server-side hard-delete happened
+    // since the last pull. Apply as a local delete on the right store.
+    for (const t of payload.tombstones) {
+      switch (t.entityType) {
+        case "target":
+          targetsStore.delete(t.entityId);
+          break;
+        case "member":
+          // member rows are keyed by [workspaceId, userId]; the entityId
+          // is the userId.
+          membersStore.delete([payload.workspace.id, t.entityId]);
+          break;
+      }
+    }
+
+    tx.objectStore(LOCAL_STORES.preferences).put(payload.preferences);
+  });
+
+  emitBulk(payload.user.id, payload.workspace.id);
+}
+
+// --- helpers ------------------------------------------------------
+
+function clearScopedThenPut(
+  store: IDBObjectStore,
+  indexName: string,
+  range: IDBKeyRange,
+  onCleared: () => void,
+): void {
+  const idx = store.index(indexName);
+  const req = idx.openKeyCursor(range);
+  req.onsuccess = () => {
+    const cursor = req.result;
+    if (cursor) {
+      store.delete(cursor.primaryKey);
+      cursor.continue();
+    } else {
+      onCleared();
+    }
+  };
+}
+
 function emitBulk(userId: string, workspaceId: string): void {
   if (typeof window === "undefined") return;
-  // Touch the import so tree-shaking doesn't drop it. The channel
-  // initialisation happens on first subscribe; the bulk emit below
-  // goes through the same window event.
   void subscribeLocalStore;
   window.dispatchEvent(
     new CustomEvent("pacekeep:local-store-change", {
