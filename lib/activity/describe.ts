@@ -57,7 +57,6 @@ export function describeActivity(row: ActivityLikeRow): string {
           ? `Carried over from ${planName}`
           : "Carried over from a previous plan";
       }
-      if (str(p, "source") === "seed") return "Seeded";
       return "Created the target";
     }
     case "status_changed": {
@@ -103,14 +102,17 @@ export function describeActivity(row: ActivityLikeRow): string {
   }
 }
 
-// Notification → human-readable line. Notifications are *about* targets so we
-// take the target title separately; the payload may carry extras like the
-// actor's name.
+// Notification → human-readable line. Notifications are *about* a
+// target OR a task; we take both titles separately. taskTitle is read
+// from the joined task relation (or from `payload.taskTitle` as a
+// fallback for older rows that pre-date the FK column). The payload
+// may carry extras like the actor's name.
 export type NotificationLikeRow = {
   kind: NotificationKind;
   payload: Record<string, unknown> | null;
   actorName: string | null;
   targetTitle: string | null;
+  taskTitle?: string | null;
 };
 
 export function describeNotification(row: NotificationLikeRow): {
@@ -118,33 +120,93 @@ export function describeNotification(row: NotificationLikeRow): {
   body: string;
 } {
   const actor = row.actorName ?? "Someone";
-  const title = row.targetTitle ?? "a target";
+  const targetTitle = row.targetTitle ?? "a target";
+  const taskTitle = row.taskTitle ?? "a task";
   switch (row.kind) {
     case "target_assigned":
       return {
         title: "Target assigned",
-        body: `${actor} assigned “${title}” to you`,
+        body: `${actor} assigned “${targetTitle}” to you`,
       };
     case "target_completed_by_other":
       return {
         title: "Target completed",
-        body: `${actor} marked “${title}” as done`,
+        body: `${actor} marked “${targetTitle}” as done`,
       };
     case "target_due_soon":
       return {
         title: "Due tomorrow",
-        body: `“${title}” is due tomorrow`,
+        body: `“${targetTitle}” is due tomorrow`,
       };
     case "target_overdue":
       return {
         title: "Overdue",
-        body: `“${title}” is overdue`,
+        body: `“${targetTitle}” is overdue`,
       };
     case "plan_activity":
       return {
         title: "Plan activity",
-        body: `${actor} updated “${title}”`,
+        body: `${actor} updated “${targetTitle}”`,
       };
+    case "task_assigned":
+      return {
+        title: "Task assigned",
+        body: `${actor} assigned “${taskTitle}” to you`,
+      };
+    case "task_completed_by_other":
+      return {
+        title: "Task completed",
+        body: `${actor} marked “${taskTitle}” as done`,
+      };
+    case "task_due_soon":
+      return {
+        title: "Due tomorrow",
+        body: `“${taskTitle}” is due tomorrow`,
+      };
+    case "task_overdue":
+      return {
+        title: "Overdue",
+        body: `“${taskTitle}” is overdue`,
+      };
+    case "team_digest": {
+      const teamName =
+        typeof row.payload?.teamName === "string"
+          ? (row.payload.teamName as string)
+          : "your team";
+      const done =
+        typeof row.payload?.completedCount === "number"
+          ? (row.payload.completedCount as number)
+          : 0;
+      const blocked =
+        typeof row.payload?.blockedCount === "number"
+          ? (row.payload.blockedCount as number)
+          : 0;
+      const overdue =
+        typeof row.payload?.overdueCount === "number"
+          ? (row.payload.overdueCount as number)
+          : 0;
+      const bits: string[] = [];
+      bits.push(`${done} done`);
+      if (blocked > 0) bits.push(`${blocked} blocked`);
+      if (overdue > 0) bits.push(`${overdue} overdue`);
+      return {
+        title: `${teamName} — weekly digest`,
+        body: `Last 7 days: ${bits.join(" · ")}`,
+      };
+    }
+    case "workspace_digest_rollup": {
+      const workspaceName =
+        typeof row.payload?.workspaceName === "string"
+          ? (row.payload.workspaceName as string)
+          : "your workspace";
+      const teams = Array.isArray(row.payload?.teams)
+        ? (row.payload.teams as unknown[]).length
+        : 0;
+      return {
+        title: `${workspaceName} — weekly rollup`,
+        body: `${teams} ${teams === 1 ? "team" : "teams"} this week`,
+      };
+    }
     default:
       return {
         title: "Notification",
@@ -162,4 +224,16 @@ export const NOTIFICATION_TONE: Record<
   target_due_soon: "warn",
   target_overdue: "danger",
   plan_activity: "neutral",
+  // Task counterparts inherit the same tone semantics as their target
+  // siblings — see fan-out.ts.
+  task_assigned: "info",
+  task_completed_by_other: "success",
+  task_due_soon: "warn",
+  task_overdue: "danger",
+  // Weekly digest — informational by default. Could switch to "warn"
+  // automatically if the digest payload reports overdue > 0; left
+  // neutral for now to avoid stressing admins whose team simply has
+  // a few overdue tasks at any given time.
+  team_digest: "info",
+  workspace_digest_rollup: "info",
 };

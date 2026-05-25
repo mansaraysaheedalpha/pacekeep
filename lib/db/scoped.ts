@@ -10,6 +10,13 @@ const TENANT_MODELS = new Set<string>([
   "Target",
   "TargetActivity",
   "Notification",
+  // v2 restructure (RESTRUCTURE.md) — teams group workspace members,
+  // tasks are the leaf execution unit. All carry workspace_id; tombstone
+  // tracking for team/task hard-deletes will follow in a later migration.
+  "Team",
+  "TeamMember",
+  "Task",
+  "TaskActivity",
 ]);
 
 // scopedDb returns a Prisma client whose reads and writes are automatically
@@ -18,7 +25,6 @@ const TENANT_MODELS = new Set<string>([
 // Rule: server actions, route handlers, and pages MUST go through scopedDb
 // for any model in TENANT_MODELS. The raw `prisma` import is reserved for:
 //   - user/workspace lookups during auth (no workspace context yet)
-//   - the seed script
 //   - admin/migration tooling
 export function scopedDb(workspaceId: string) {
   if (!workspaceId) {

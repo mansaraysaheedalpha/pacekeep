@@ -41,6 +41,7 @@ import type {
   LocalPlan,
   LocalPreferences,
   LocalTarget,
+  LocalTask,
   LocalUser,
   LocalWorkspace,
 } from "./types";
@@ -55,6 +56,7 @@ export type PullPayload = {
   members: LocalMember[];
   plans: LocalPlan[];
   targets: LocalTarget[];
+  tasks: LocalTask[];
   activity: LocalActivity[];
   notifications: LocalNotification[];
   unreadCount: number;
@@ -157,6 +159,7 @@ async function applyFullToLocalStore(payload: PullPayload): Promise<void> {
     LOCAL_STORES.members,
     LOCAL_STORES.plans,
     LOCAL_STORES.targets,
+    LOCAL_STORES.tasks,
     LOCAL_STORES.activity,
     LOCAL_STORES.notifications,
     LOCAL_STORES.preferences,
@@ -221,6 +224,16 @@ async function applyFullToLocalStore(payload: PullPayload): Promise<void> {
       },
     );
 
+    const tasksStore = tx.objectStore(LOCAL_STORES.tasks);
+    clearScopedThenPut(
+      tasksStore,
+      "by_workspace",
+      IDBKeyRange.only(payload.workspace.id),
+      () => {
+        for (const t of payload.tasks) tasksStore.put(t);
+      },
+    );
+
     const activityStore = tx.objectStore(LOCAL_STORES.activity);
     for (const a of payload.activity) activityStore.put(a);
 
@@ -256,6 +269,7 @@ async function applyDeltaToLocalStore(payload: PullPayload): Promise<void> {
     LOCAL_STORES.members,
     LOCAL_STORES.plans,
     LOCAL_STORES.targets,
+    LOCAL_STORES.tasks,
     LOCAL_STORES.activity,
     LOCAL_STORES.notifications,
     LOCAL_STORES.preferences,
@@ -322,6 +336,9 @@ async function applyDeltaToLocalStore(payload: PullPayload): Promise<void> {
     const targetsStore = tx.objectStore(LOCAL_STORES.targets);
     for (const t of payload.targets) targetsStore.put(t);
 
+    const tasksStore = tx.objectStore(LOCAL_STORES.tasks);
+    for (const t of payload.tasks) tasksStore.put(t);
+
     const activityStore = tx.objectStore(LOCAL_STORES.activity);
     for (const a of payload.activity) activityStore.put(a);
 
@@ -331,6 +348,9 @@ async function applyDeltaToLocalStore(payload: PullPayload): Promise<void> {
       switch (t.entityType) {
         case "target":
           targetsStore.delete(t.entityId);
+          break;
+        case "task":
+          tasksStore.delete(t.entityId);
           break;
         case "member":
           // member rows are keyed by [workspaceId, userId]; the entityId

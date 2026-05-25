@@ -10,6 +10,7 @@ import {
   Copy,
   Eye,
   EyeOff,
+  MessageCircle,
   MoreVertical,
   Trash2,
 } from "lucide-react";
@@ -32,10 +33,17 @@ import {
 import { revokeJoinCodeAction } from "@/app/_actions/join-codes";
 import {
   leaveWorkspaceAction,
+  updateWorkspaceLocaleAction,
   updateWorkspaceNameAction,
 } from "@/app/_actions/workspaces";
+import {
+  WORKSPACE_LOCALES,
+  type WorkspaceLocaleValue,
+} from "@/lib/zod-schemas";
+import { joinCodeShareMessage, whatsappShareUrl } from "@/lib/whatsapp";
 import { GenerateCodeSheet } from "./generate-code-sheet";
 import { DeleteWorkspaceSheet } from "./delete-workspace-sheet";
+import { TeamsSection, type SettingsTeam } from "./teams-section";
 
 export type SettingsMember = {
   userId: string;
@@ -71,8 +79,9 @@ export function SettingsScreen({
   codePrefix,
   counts,
   orphanedTargets = [],
+  teams = [],
 }: {
-  workspace: { id: string; name: string };
+  workspace: { id: string; name: string; locale: string };
   currentUserId: string;
   myRole: "admin" | "member";
   members: SettingsMember[];
@@ -84,6 +93,10 @@ export function SettingsScreen({
   // Empty for members; populated for admins only when there's
   // actually something to surface.
   orphanedTargets?: OrphanedTargetEntry[];
+  // v2: teams within this workspace, both active and archived.
+  // Visible to every member; "New team" is gated to admins inside the
+  // section component.
+  teams?: SettingsTeam[];
 }) {
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -115,6 +128,8 @@ export function SettingsScreen({
   const [removeConfirmFor, setRemoveConfirmFor] = useState<SettingsMember | null>(null);
   const [, startTransition] = useTransition();
   const [orphanCleaning, setOrphanCleaning] = useState(false);
+  const [localeOpen, setLocaleOpen] = useState(false);
+  const [pendingLocale, setPendingLocale] = useState<string | null>(null);
 
   function onCleanOrphans() {
     if (orphanCleaning) return;
@@ -163,6 +178,22 @@ export function SettingsScreen({
     });
   }
 
+  // Build the wa.me share URL on the client so we can use the live
+  // origin without depending on NEXT_PUBLIC_SITE_URL being set. On
+  // mobile this opens the WhatsApp app via deep-link; on desktop it
+  // opens WhatsApp Web. Renders to a new tab so the user keeps their
+  // place in Pacekeep if the destination fails to launch.
+  function onShareCodeOnWhatsApp(c: SettingsJoinCode) {
+    const origin =
+      typeof window !== "undefined" ? window.location.origin : "";
+    const text = joinCodeShareMessage({
+      workspaceName: workspace.name,
+      code: c.code,
+      origin,
+    });
+    window.open(whatsappShareUrl(text), "_blank", "noopener,noreferrer");
+  }
+
   function onChangeRole(m: SettingsMember, next: "admin" | "member") {
     setMemberMenuFor(null);
     startTransition(async () => {
@@ -186,6 +217,24 @@ export function SettingsScreen({
       const res = await removeMemberAction({ userId: target.userId });
       if (!res.ok) {
         setBannerError(res.fieldErrors.form ?? "Could not remove member.");
+        return;
+      }
+      router.refresh();
+    });
+  }
+
+  function onPickLocale(next: WorkspaceLocaleValue) {
+    if (next === workspace.locale) {
+      setLocaleOpen(false);
+      return;
+    }
+    setPendingLocale(next);
+    startTransition(async () => {
+      const res = await updateWorkspaceLocaleAction({ locale: next });
+      setPendingLocale(null);
+      setLocaleOpen(false);
+      if (!res.ok) {
+        setBannerError(res.fieldErrors.form ?? "Could not change language.");
         return;
       }
       router.refresh();
@@ -358,6 +407,30 @@ export function SettingsScreen({
             </div>
           )}
         </div>
+        {/* Workspace language — drives the language of the weekly team
+            digest's AI summary + suggestions. UI labels stay English. */}
+        <div className="mt-3 flex items-center justify-between rounded-2xl border border-gray-200 bg-white p-4">
+          <div>
+            <p className="text-xs font-medium uppercase tracking-wide text-gray-500">
+              Language
+            </p>
+            <p className="mt-0.5 text-sm font-medium text-gray-900">
+              {LOCALE_LABEL[workspace.locale] ?? "English"}
+            </p>
+            <p className="mt-1 text-xs text-gray-500">
+              Used for the AI team digest. UI labels stay in English for now.
+            </p>
+          </div>
+          {isAdmin && (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setLocaleOpen(true)}
+            >
+              Change
+            </Button>
+          )}
+        </div>
       </SettingsSection>
 
       {/* Members */}
@@ -428,6 +501,9 @@ export function SettingsScreen({
         </ul>
       </SettingsSection>
 
+      {/* Teams */}
+      <TeamsSection teams={teams} isAdmin={isAdmin} />
+
       {/* Join codes (admin only) */}
       {isAdmin && (
         <SettingsSection
@@ -463,6 +539,15 @@ export function SettingsScreen({
                           ) : (
                             <Copy className="h-3.5 w-3.5" />
                           )}
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Share on WhatsApp"
+                          title="Share on WhatsApp"
+                          onClick={() => onShareCodeOnWhatsApp(c)}
+                          className="grid h-7 w-7 place-items-center rounded-full text-gray-500 hover:bg-emerald-50 hover:text-emerald-600"
+                        >
+                          <MessageCircle className="h-3.5 w-3.5" />
                         </button>
                       </div>
                       <p className="mt-0.5 text-xs text-gray-500">
@@ -547,6 +632,44 @@ export function SettingsScreen({
           </button>
         )}
       </SettingsSection>
+
+      {/* Language picker */}
+      <Sheet
+        open={localeOpen}
+        onClose={() => (pendingLocale ? undefined : setLocaleOpen(false))}
+        title="Workspace language"
+      >
+        <p className="mb-3 text-xs text-gray-500">
+          The weekly AI team digest will be written in this language. Task
+          and target titles stay as written.
+        </p>
+        <ul className="space-y-1">
+          {WORKSPACE_LOCALES.map((code) => {
+            const selected = workspace.locale === code;
+            const isPending = pendingLocale === code;
+            return (
+              <li key={code}>
+                <button
+                  type="button"
+                  onClick={() => onPickLocale(code)}
+                  disabled={pendingLocale !== null}
+                  className={cn(
+                    "flex w-full items-center justify-between rounded-lg px-3 py-3 text-left text-sm font-medium hover:bg-gray-50 disabled:opacity-60",
+                    selected ? "text-[#2E7D45]" : "text-gray-800",
+                  )}
+                >
+                  <span>{LOCALE_LABEL[code]}</span>
+                  {isPending ? (
+                    <span className="text-xs text-gray-500">Saving…</span>
+                  ) : selected ? (
+                    <span className="text-xs">✓</span>
+                  ) : null}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </Sheet>
 
       {/* — Sheets — */}
       <GenerateCodeSheet
@@ -693,6 +816,17 @@ function SheetItem({
     </button>
   );
 }
+
+// Human labels for the locale codes the workspace picker offers.
+// Keep aligned with LANGUAGE_NAMES in lib/notifications/llm-summary.ts —
+// these labels are display-only; the prompt-side mapping is authoritative.
+const LOCALE_LABEL: Record<string, string> = {
+  en: "English",
+  fr: "French",
+  pt: "Portuguese",
+  sw: "Swahili",
+  kri: "Krio",
+};
 
 function SettingsSection({
   title,

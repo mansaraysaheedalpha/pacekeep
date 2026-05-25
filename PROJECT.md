@@ -8,7 +8,7 @@ This file is the single source of truth for the project. Every Claude Code sessi
 
 Pacekeep is a phone-first PWA for small startup teams (3–5 people) to track monthly target plans. Users sign up with a workspace join code, create plans (time windows like "Month 1: May 19 – Jun 18"), and track targets inside each plan. Multi-tenant: each workspace is one company.
 
-Two initial workspaces seeded at first deploy: **AgriConnect** (an agricultural logistics company in Sierra Leone) and **Tabempa Engineering Limited** (a software development company).
+The database starts empty. There is no seed — every workspace is created by a real sign-up via `/signup` → "Start a team".
 
 ---
 
@@ -17,7 +17,7 @@ Two initial workspaces seeded at first deploy: **AgriConnect** (an agricultural 
 - **Framework:** Next.js 16 (App Router, server components, server actions)
 - **Language:** TypeScript everywhere, strict mode
 - **Database:** Neon (managed Postgres). Connection via `DATABASE_URL` env var.
-- **ORM:** Prisma 6 (locked — do not bump to Prisma 7 without a discussion). All schema in `prisma/schema.prisma`. All queries go through a tenant-scoped helper (see Multi-Tenant Safety below). DB columns use `snake_case` via `@map`; Prisma fields use `camelCase`. Seed runner is `tsx`. The seed runs manually (via `vercel env pull` + local seed), not in the build. The build script applies migrations automatically (`prisma migrate deploy && next build`).
+- **ORM:** Prisma 6 (locked — do not bump to Prisma 7 without a discussion). All schema in `prisma/schema.prisma`. All queries go through a tenant-scoped helper (see Multi-Tenant Safety below). DB columns use `snake_case` via `@map`; Prisma fields use `camelCase`. There is no seed script — the DB starts empty and is populated by real sign-ups. The build script applies migrations automatically (`prisma migrate deploy && next build`).
 - **Auth:** NextAuth (Auth.js v5 beta — intentional; do not downgrade to v4). Credentials provider only (email + password + workspace join code on sign-up). No OAuth providers in v1. The edge-safe config (`auth.config.ts`) is separate from the node-runtime config (`auth.ts`) because the password hasher cannot run in Edge. The proxy (`proxy.ts`, renamed from `middleware.ts` per Next 16) uses only the edge-safe config.
 - **Password hashing:** `bcryptjs` (pure JS). Not `bcrypt` (native bindings — avoids node-gyp issues on Windows).
 - **Styling:** Tailwind CSS + shadcn/ui components. No custom CSS files. Brand color: green `#2E7D45` for primary actions and emphasis.
@@ -200,10 +200,4 @@ NEXTAUTH_URL=http://localhost:3000   # In production, set to deployed URL
 
 ## Seeding
 
-A seed script at `prisma/seed.ts` runs after `prisma migrate dev` and creates:
-
-- Two workspaces: AgriConnect and Tabempa Engineering Limited
-- One admin user per workspace as a placeholder (will be overridden when real users sign up)
-- One initial join code per workspace (visible in console output for the developer to use during testing)
-
-The seed script is idempotent — running it multiple times produces the same end state.
+There is no seed script. The database starts empty after migrations are applied. Workspaces and users are created exclusively by real sign-ups via `/signup` — pick "Start a team" for the first run on a fresh database. This keeps dev and production behaviour identical: no placeholder accounts, no hand-coded sample data.

@@ -10,6 +10,7 @@ const INBOX_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 const notificationInclude = {
   actor: { select: { id: true, name: true } },
   target: { select: { id: true, title: true } },
+  task: { select: { id: true, title: true } },
   plan: { select: { id: true, name: true } },
 } satisfies Prisma.NotificationInclude;
 
@@ -93,6 +94,8 @@ export type PreferencesPatch = Partial<{
   notifyTargetOverdue: boolean;
   notifyTargetCompletedByOther: boolean;
   notifyPlanActivity: boolean;
+  notifyTeamDigest: boolean;
+  notifyWorkspaceDigestRollup: boolean;
 }>;
 
 export async function updatePreferences(userId: string, patch: PreferencesPatch) {
@@ -144,10 +147,18 @@ export async function clearPushSubscription(userId: string) {
     });
 }
 
-// For the cron route. Returns candidates; the cron itself filters out any
-// whose owner has since left the workspace (we can't express that join in a
-// single Prisma `where` without a correlated subquery). Archived plans are
-// excluded here directly.
+// For the cron route. Returns candidates; the cron itself filters out
+// any whose owner has since left the workspace (we can't express that
+// join in a single Prisma `where` without a correlated subquery).
+//
+// "Archived" exclusion is now an OR so v2 targets (planId = null) are
+// not silently skipped: include either a plan-less v2 target or a v1
+// target whose plan is still active. Cadence-aware read-only state
+// for v2 targets will land separately.
+const ACTIVE_PLAN_OR_NO_PLAN = {
+  OR: [{ planId: null }, { plan: { archivedAt: null } }],
+} satisfies Prisma.TargetWhereInput;
+
 export async function findTargetsDueOn(date: Date) {
   // Date-only comparison — the target.dueDate column is @db.Date.
   return prisma.target.findMany({
@@ -155,7 +166,7 @@ export async function findTargetsDueOn(date: Date) {
       dueDate: { equals: date },
       status: { not: "done" },
       ownerUserId: { not: null },
-      plan: { archivedAt: null },
+      ...ACTIVE_PLAN_OR_NO_PLAN,
     },
     include: {
       owner: { select: { id: true, name: true } },
@@ -170,11 +181,42 @@ export async function findTargetsOverdue(before: Date) {
       dueDate: { lt: before },
       status: { not: "done" },
       ownerUserId: { not: null },
-      plan: { archivedAt: null },
+      ...ACTIVE_PLAN_OR_NO_PLAN,
     },
     include: {
       owner: { select: { id: true, name: true } },
       plan: { select: { id: true, name: true } },
+    },
+  });
+}
+
+// v2 cron candidates: tasks (the leaf execution unit). Mirrors the
+// target helpers above — same dedupe contract enforced by partial
+// unique indexes at the DB level, see migration 20260525040000.
+export async function findTasksDueOn(date: Date) {
+  return prisma.task.findMany({
+    where: {
+      dueDate: { equals: date },
+      status: { not: "done" },
+      assigneeUserId: { not: null },
+    },
+    include: {
+      assignee: { select: { id: true, name: true } },
+      target: { select: { id: true, title: true } },
+    },
+  });
+}
+
+export async function findTasksOverdue(before: Date) {
+  return prisma.task.findMany({
+    where: {
+      dueDate: { lt: before },
+      status: { not: "done" },
+      assigneeUserId: { not: null },
+    },
+    include: {
+      assignee: { select: { id: true, name: true } },
+      target: { select: { id: true, title: true } },
     },
   });
 }

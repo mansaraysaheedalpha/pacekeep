@@ -24,6 +24,8 @@ export default async function NotificationsPage() {
         createdAt: n.createdAt.toISOString(),
         targetId: n.targetId,
         targetTitle: n.target?.title ?? null,
+        taskId: n.taskId,
+        taskTitle: n.task?.title ?? null,
         planId: n.planId,
         planName: n.plan?.name ?? null,
         actorName: n.actor?.name ?? null,

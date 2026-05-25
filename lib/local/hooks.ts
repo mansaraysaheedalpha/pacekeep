@@ -4,13 +4,17 @@ import { useEffect, useState } from "react";
 
 import {
   getLocalTarget,
+  getLocalTask,
   getLocalWorkspace,
   listLocalActivityForTarget,
   listLocalMembers,
   listLocalNotifications,
   listLocalPlans,
   listLocalTargetsForPlan,
+  listLocalTargetsForTeam,
   listLocalTargetsForWorkspace,
+  listLocalTasksForTarget,
+  listLocalTasksForWorkspace,
   putLocalNotification,
   subscribeLocalStore,
   type LocalStoreEvent,
@@ -23,6 +27,7 @@ import type {
   LocalNotification,
   LocalPlan,
   LocalTarget,
+  LocalTask,
 } from "./types";
 
 // React hooks that subscribe to the L3 local read-model store.
@@ -347,8 +352,11 @@ export function useLocalPlansWithCounts(
       if (cancelled) return;
 
       // Count totalTargets and doneTargets per plan in a single pass.
+      // v2 targets have no plan — skip them; their counts surface via
+      // their owning team, not their (absent) plan.
       const counts = new Map<string, { total: number; done: number }>();
       for (const t of targets) {
+        if (t.planId === null) continue;
         const c = counts.get(t.planId) ?? { total: 0, done: 0 };
         c.total += 1;
         if (t.status === "done") c.done += 1;
@@ -421,6 +429,54 @@ export function useLocalPlansWithCounts(
   return grouped;
 }
 
+// Targets for a team, ordered by updatedAt DESC to match the
+// team-detail "recent targets" list contract. A predicted-apply
+// from createTarget lands with `updatedAt = now` and sorts to the
+// top naturally.
+export function useLocalTargetsForTeam(
+  teamId: string,
+  initial: LocalTarget[],
+): LocalTarget[] {
+  const [rows, setRows] = useState<LocalTarget[]>(initial);
+
+  useEffect(() => {
+    let cancelled = false;
+    let isFirstRefresh = true;
+    const initialHadData = initial.length > 0;
+
+    const refresh = async () => {
+      const next = await listLocalTargetsForTeam(teamId);
+      if (cancelled) return;
+      if (isFirstRefresh && next.length === 0 && initialHadData) {
+        isFirstRefresh = false;
+        return;
+      }
+      isFirstRefresh = false;
+      next.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      setRows(next);
+    };
+
+    void refresh();
+
+    const unsubscribe = subscribeLocalStore((event) => {
+      if (
+        event.kind === "target" ||
+        event.kind === "bulk" ||
+        event.kind === "clear"
+      ) {
+        void refresh();
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [teamId, initial]);
+
+  return rows;
+}
+
 // Targets for a plan, ordered by createdAt ASC to match the server's
 // canonical order. The createdTargets-via-clientOpId from the dispatcher
 // have current timestamps so they sort to the end naturally.
@@ -466,4 +522,191 @@ export function useLocalTargetsForPlan(
   }, [planId, initial]);
 
   return rows;
+}
+
+// --- Tasks ------------------------------------------------------------
+
+// Single-task subscription. Mirrors useLocalTarget — seeds from a
+// server-rendered row, then re-reads from IndexedDB on mount and on
+// every task store-change.
+export function useLocalTask(id: string, initial: LocalTask): LocalTask {
+  const [row, setRow] = useState<LocalTask>(initial);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const refresh = async () => {
+      const next = await getLocalTask(id);
+      if (!cancelled && next) setRow(next);
+    };
+
+    void refresh();
+
+    const unsubscribe = subscribeLocalStore((event) => {
+      if (matchesTask(event, id)) void refresh();
+    });
+
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [id]);
+
+  return row;
+}
+
+// Tasks under a target, ordered by createdAt ASC to match the server's
+// canonical order. Same first-load race guard as useLocalTargetsForPlan:
+// if the local store is empty on first refresh but the seed had data,
+// keep the seed rather than flash empty.
+export function useLocalTasksForTarget(
+  targetId: string,
+  initial: LocalTask[],
+): LocalTask[] {
+  const [rows, setRows] = useState<LocalTask[]>(initial);
+
+  useEffect(() => {
+    let cancelled = false;
+    let isFirstRefresh = true;
+    const initialHadData = initial.length > 0;
+
+    const refresh = async () => {
+      const next = await listLocalTasksForTarget(targetId);
+      if (cancelled) return;
+      if (isFirstRefresh && next.length === 0 && initialHadData) {
+        isFirstRefresh = false;
+        return;
+      }
+      isFirstRefresh = false;
+      next.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      setRows(next);
+    };
+
+    void refresh();
+
+    const unsubscribe = subscribeLocalStore((event) => {
+      if (
+        event.kind === "task" ||
+        event.kind === "bulk" ||
+        event.kind === "clear"
+      ) {
+        void refresh();
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [targetId, initial]);
+
+  return rows;
+}
+
+// Cross-target task list for the "My tasks" home view. Filters
+// workspace-wide tasks down to the current user's assignments at
+// read time — workspace-task counts are small enough that the extra
+// filter is cheaper than maintaining a compound index.
+export function useLocalTasksForUser(
+  workspaceId: string,
+  userId: string,
+  initial: LocalTask[],
+): LocalTask[] {
+  const [rows, setRows] = useState<LocalTask[]>(initial);
+
+  useEffect(() => {
+    let cancelled = false;
+    let isFirstRefresh = true;
+    const initialHadData = initial.length > 0;
+
+    const refresh = async () => {
+      const next = await listLocalTasksForWorkspace(workspaceId);
+      if (cancelled) return;
+      if (isFirstRefresh && next.length === 0 && initialHadData) {
+        isFirstRefresh = false;
+        return;
+      }
+      isFirstRefresh = false;
+      const mine = next.filter((t) => t.assigneeUserId === userId);
+      setRows(mine);
+    };
+
+    void refresh();
+
+    const unsubscribe = subscribeLocalStore((event) => {
+      if (
+        event.kind === "task" ||
+        event.kind === "bulk" ||
+        event.kind === "clear"
+      ) {
+        void refresh();
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [workspaceId, userId, initial]);
+
+  return rows;
+}
+
+function matchesTask(event: LocalStoreEvent, id: string): boolean {
+  if (event.kind === "bulk") return true;
+  if (event.kind === "clear") return true;
+  if (event.kind === "task" && (event.id === id || event.id === undefined)) {
+    return true;
+  }
+  return false;
+}
+
+// Map of targetId → target title for every target in the workspace.
+// Used by the "My tasks" home view to render `in <target title>` under
+// each task row without forcing every consumer to subscribe to the
+// targets store independently.
+export function useLocalTargetTitlesForWorkspace(
+  workspaceId: string,
+  initial: Record<string, string>,
+): Record<string, string> {
+  const [titles, setTitles] =
+    useState<Record<string, string>>(initial);
+
+  useEffect(() => {
+    let cancelled = false;
+    let isFirstRefresh = true;
+    const initialHadData = Object.keys(initial).length > 0;
+
+    const refresh = async () => {
+      const rows = await listLocalTargetsForWorkspace(workspaceId);
+      if (cancelled) return;
+      if (isFirstRefresh && rows.length === 0 && initialHadData) {
+        isFirstRefresh = false;
+        return;
+      }
+      isFirstRefresh = false;
+      const next: Record<string, string> = {};
+      for (const r of rows) next[r.id] = r.title;
+      setTitles(next);
+    };
+
+    void refresh();
+
+    const unsubscribe = subscribeLocalStore((event) => {
+      if (
+        event.kind === "target" ||
+        event.kind === "bulk" ||
+        event.kind === "clear"
+      ) {
+        void refresh();
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [workspaceId, initial]);
+
+  return titles;
 }

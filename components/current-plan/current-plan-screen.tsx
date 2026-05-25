@@ -7,6 +7,7 @@ import {
   ArrowLeft,
   Archive,
   CalendarDays,
+  ListChecks,
   Menu,
   MoreVertical,
   Plus,
@@ -271,6 +272,16 @@ export function CurrentPlanScreen({
       {/* Top-bar hamburger sheet: Plans / Settings / Profile */}
       <Sheet open={navOpen} onClose={() => setNavOpen(false)} title="Menu">
         <ul className="space-y-1">
+          <li>
+            <Link
+              href="/my-tasks"
+              onClick={() => setNavOpen(false)}
+              className="flex w-full items-center gap-3 rounded-lg px-3 py-3 text-sm font-medium text-gray-800 hover:bg-gray-50"
+            >
+              <ListChecks className="h-4 w-4 text-gray-500" />
+              My tasks
+            </Link>
+          </li>
           <li>
             <Link
               href="/plans"

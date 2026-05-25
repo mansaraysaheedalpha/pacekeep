@@ -1,6 +1,11 @@
 import "server-only";
 
-import { Prisma, TargetStatus, type Notification } from "@prisma/client";
+import {
+  Prisma,
+  TargetStatus,
+  type Notification,
+  type TargetCadence,
+} from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import type { Tx } from "@/lib/db/idempotency";
 import { todayUtc } from "@/lib/date";
@@ -35,9 +40,13 @@ const targetSelect = {
   id: true,
   planId: true,
   workspaceId: true,
+  teamId: true,
   title: true,
   notes: true,
   status: true,
+  cadence: true,
+  startsOn: true,
+  endsOn: true,
   dueDate: true,
   completedAt: true,
   ownerUserId: true,
@@ -85,7 +94,17 @@ export async function getTargetActivity(workspaceId: string, targetId: string) {
 export type CreateTargetParams = {
   workspaceId: string;
   userId: string;
-  planId: string;
+  // v1 shape — when planId is provided we verify the plan and inherit
+  // its read-only state.
+  planId?: string | null;
+  // v2 shape — teamId + cadence + (startsOn, endsOn) replace the role
+  // played by Plan. The action layer's Zod refine guarantees that at
+  // least one shape is complete; this layer trusts that and writes
+  // whatever fields it was given.
+  teamId?: string | null;
+  cadence?: TargetCadence | null;
+  startsOn?: Date | null;
+  endsOn?: Date | null;
   title: string;
   notes?: string | null;
   ownerUserId?: string | null;
@@ -96,20 +115,51 @@ export async function createTargetInTx(
   tx: Tx,
   params: CreateTargetParams,
 ): Promise<TargetWithRelations | null> {
-  const { workspaceId, userId, planId, ...rest } = params;
+  const {
+    workspaceId,
+    userId,
+    planId,
+    teamId,
+    cadence,
+    startsOn,
+    endsOn,
+    ...rest
+  } = params;
 
-  // Verify the plan belongs to this workspace before writing the target.
-  const plan = await tx.plan.findFirst({
-    where: { id: planId, workspaceId },
-    select: { id: true, archivedAt: true, endsOn: true },
-  });
-  if (!plan) return null;
-  assertPlanWritable(plan);
+  // v1 path: planId provided. Verify the plan and apply the read-only
+  // guard.
+  if (planId) {
+    const plan = await tx.plan.findFirst({
+      where: { id: planId, workspaceId },
+      select: { id: true, archivedAt: true, endsOn: true },
+    });
+    if (!plan) return null;
+    assertPlanWritable(plan);
+  }
+
+  // v2 path: a teamId may be supplied (with or without planId). When
+  // present, the team must belong to this workspace and not be
+  // archived. We don't enforce "team_admin can write here" — any
+  // workspace member can create a target attached to any team in
+  // their workspace. Tightening to team-membership-required is a
+  // policy choice we can layer in later.
+  if (teamId) {
+    const team = await tx.team.findFirst({
+      where: { id: teamId, workspaceId },
+      select: { id: true, archivedAt: true },
+    });
+    if (!team) return null;
+    if (team.archivedAt) return null;
+  }
 
   const target = await tx.target.create({
     data: {
       workspaceId,
-      planId,
+      planId: planId ?? null,
+      teamId: teamId ?? null,
+      cadence: cadence ?? null,
+      startsOn: startsOn ?? null,
+      endsOn: endsOn ?? null,
       title: rest.title,
       notes: rest.notes ?? null,
       ownerUserId: rest.ownerUserId ?? null,
@@ -129,6 +179,12 @@ export async function createTargetInTx(
         title: target.title,
         ownerUserId: target.ownerUserId,
         dueDate: target.dueDate ? target.dueDate.toISOString() : null,
+        // v2 context, when present, in the same activity row so the
+        // "Created" timeline entry can show team/cadence/dates.
+        teamId: target.teamId,
+        cadence: target.cadence,
+        startsOn: target.startsOn ? target.startsOn.toISOString() : null,
+        endsOn: target.endsOn ? target.endsOn.toISOString() : null,
       },
     },
   });
@@ -149,6 +205,12 @@ export type UpdateTargetParams = {
   title?: string;
   notes?: string | null;
   dueDate?: Date | null;
+  // v2 patches. Each is optional; `null` for the nullable ones means
+  // "explicitly clear this field" (e.g. detach from team, drop cadence).
+  teamId?: string | null;
+  cadence?: TargetCadence | null;
+  startsOn?: Date | null;
+  endsOn?: Date | null;
 };
 
 export async function updateTargetInTx(
@@ -162,14 +224,38 @@ export async function updateTargetInTx(
     select: targetSelect,
   });
   if (!current) return null;
-  const plan = await tx.plan.findFirst({
-    where: { id: current.planId, workspaceId },
-    select: { archivedAt: true, endsOn: true },
-  });
-  if (plan) assertPlanWritable(plan);
+  // v1 read-only guard still applies when the target has a Plan. v2
+  // targets without a plan are always writable (a cadence-aware
+  // read-only state will land alongside the cadence rollover work).
+  if (current.planId) {
+    const plan = await tx.plan.findFirst({
+      where: { id: current.planId, workspaceId },
+      select: { archivedAt: true, endsOn: true },
+    });
+    if (plan) assertPlanWritable(plan);
+  }
 
-  const data: Prisma.TargetUpdateInput = {};
-  const changed: Record<string, { from: Prisma.InputJsonValue | null; to: Prisma.InputJsonValue | null }> = {};
+  // If reassigning to a new team, verify the destination team is in
+  // this workspace and not archived. Detaching (teamId: null) is
+  // always allowed.
+  if (patch.teamId) {
+    const team = await tx.team.findFirst({
+      where: { id: patch.teamId, workspaceId },
+      select: { id: true, archivedAt: true },
+    });
+    if (!team) return null;
+    if (team.archivedAt) return null;
+  }
+
+  // Unchecked variant lets us set FK scalars (teamId) directly. We
+  // don't use any of the relation connect/disconnect operations in
+  // this patch so the looser type is fine — and clearer than wrapping
+  // every FK in { connect: { id } } / { disconnect: true }.
+  const data: Prisma.TargetUncheckedUpdateInput = {};
+  const changed: Record<
+    string,
+    { from: Prisma.InputJsonValue | null; to: Prisma.InputJsonValue | null }
+  > = {};
   let didNotesAdd = false;
 
   if (patch.title !== undefined && patch.title !== current.title) {
@@ -191,6 +277,36 @@ export async function updateTargetInTx(
       changed.dueDate = {
         from: current.dueDate ? current.dueDate.toISOString() : null,
         to: patch.dueDate ? patch.dueDate.toISOString() : null,
+      };
+    }
+  }
+  if (patch.teamId !== undefined && patch.teamId !== current.teamId) {
+    data.teamId = patch.teamId;
+    changed.teamId = { from: current.teamId, to: patch.teamId };
+  }
+  if (patch.cadence !== undefined && patch.cadence !== current.cadence) {
+    data.cadence = patch.cadence;
+    changed.cadence = { from: current.cadence, to: patch.cadence };
+  }
+  if (patch.startsOn !== undefined) {
+    const currentMs = current.startsOn ? current.startsOn.getTime() : null;
+    const nextMs = patch.startsOn ? patch.startsOn.getTime() : null;
+    if (currentMs !== nextMs) {
+      data.startsOn = patch.startsOn;
+      changed.startsOn = {
+        from: current.startsOn ? current.startsOn.toISOString() : null,
+        to: patch.startsOn ? patch.startsOn.toISOString() : null,
+      };
+    }
+  }
+  if (patch.endsOn !== undefined) {
+    const currentMs = current.endsOn ? current.endsOn.getTime() : null;
+    const nextMs = patch.endsOn ? patch.endsOn.getTime() : null;
+    if (currentMs !== nextMs) {
+      data.endsOn = patch.endsOn;
+      changed.endsOn = {
+        from: current.endsOn ? current.endsOn.toISOString() : null,
+        to: patch.endsOn ? patch.endsOn.toISOString() : null,
       };
     }
   }
@@ -250,11 +366,13 @@ export async function updateTargetStatusInTx(
     select: targetSelect,
   });
   if (!current) return null;
-  const plan = await tx.plan.findFirst({
-    where: { id: current.planId, workspaceId },
-    select: { archivedAt: true, endsOn: true },
-  });
-  if (plan) assertPlanWritable(plan);
+  if (current.planId) {
+    const plan = await tx.plan.findFirst({
+      where: { id: current.planId, workspaceId },
+      select: { archivedAt: true, endsOn: true },
+    });
+    if (plan) assertPlanWritable(plan);
+  }
   if (current.status === status) {
     return { target: current, notifications: [] };
   }
@@ -329,11 +447,13 @@ export async function assignTargetInTx(
     select: targetSelect,
   });
   if (!current) return null;
-  const plan = await tx.plan.findFirst({
-    where: { id: current.planId, workspaceId },
-    select: { archivedAt: true, endsOn: true },
-  });
-  if (plan) assertPlanWritable(plan);
+  if (current.planId) {
+    const plan = await tx.plan.findFirst({
+      where: { id: current.planId, workspaceId },
+      select: { archivedAt: true, endsOn: true },
+    });
+    if (plan) assertPlanWritable(plan);
+  }
   if (current.ownerUserId === ownerUserId) {
     return { target: current, notifications: [] };
   }
@@ -412,11 +532,13 @@ export async function deleteTargetInTx(
     select: { id: true, planId: true },
   });
   if (!target) return false;
-  const plan = await tx.plan.findFirst({
-    where: { id: target.planId, workspaceId },
-    select: { archivedAt: true, endsOn: true },
-  });
-  if (plan) assertPlanWritable(plan);
+  if (target.planId) {
+    const plan = await tx.plan.findFirst({
+      where: { id: target.planId, workspaceId },
+      select: { archivedAt: true, endsOn: true },
+    });
+    if (plan) assertPlanWritable(plan);
+  }
   // Cascade in the schema removes TargetActivity rows automatically. No
   // farewell activity row — the target no longer exists to attach it to.
   const result = await tx.target.deleteMany({

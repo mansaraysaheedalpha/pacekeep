@@ -10,6 +10,7 @@ import {
   listOrphanedTargets,
 } from "@/lib/db/queries/members";
 import { listJoinCodes } from "@/lib/db/queries/join-codes";
+import { getTeamsForWorkspace } from "@/lib/db/queries/teams";
 import { prefixForSlug } from "@/lib/join-code";
 import { SettingsScreen } from "@/components/settings/settings-screen";
 
@@ -18,15 +19,19 @@ export const metadata: Metadata = { title: "Workspace settings" };
 export default async function SettingsPage() {
   const session = await getCurrentSession();
 
-  const [workspace, members, codes, counts, orphanedTargets] = await Promise.all([
-    getWorkspaceById(session.workspaceId),
-    listMembers(session.workspaceId),
-    listJoinCodes(session.workspaceId),
-    getWorkspaceCounts(session.workspaceId),
-    // Admins-only data, but cheap enough to fetch unconditionally.
-    // The UI gates the banner on session.role anyway.
-    listOrphanedTargets(session.workspaceId),
-  ]);
+  const [workspace, members, codes, counts, orphanedTargets, teams] =
+    await Promise.all([
+      getWorkspaceById(session.workspaceId),
+      listMembers(session.workspaceId),
+      listJoinCodes(session.workspaceId),
+      getWorkspaceCounts(session.workspaceId),
+      // Admins-only data, but cheap enough to fetch unconditionally.
+      // The UI gates the banner on session.role anyway.
+      listOrphanedTargets(session.workspaceId),
+      // Includes archived so the settings UI can show them under a
+      // collapsed "Show archived" affordance.
+      getTeamsForWorkspace(session.workspaceId, { includeArchived: true }),
+    ]);
 
   if (!workspace) {
     return (
@@ -38,7 +43,11 @@ export default async function SettingsPage() {
 
   return (
     <SettingsScreen
-      workspace={{ id: workspace.id, name: workspace.name }}
+      workspace={{
+        id: workspace.id,
+        name: workspace.name,
+        locale: workspace.locale,
+      }}
       currentUserId={session.userId}
       myRole={session.role}
       members={members.map((m) => ({
@@ -72,6 +81,14 @@ export default async function SettingsPage() {
         id: o.id,
         title: o.title,
         ownerName: o.ownerName,
+      }))}
+      teams={teams.map((t) => ({
+        id: t.id,
+        name: t.name,
+        slug: t.slug,
+        memberCount: t.memberCount,
+        targetCount: t.targetCount,
+        archivedAt: t.archivedAt ? t.archivedAt.toISOString() : null,
       }))}
     />
   );

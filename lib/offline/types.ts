@@ -4,16 +4,32 @@
 // (e.g., to share the action-name string union with the server action
 // dispatcher) without pulling IndexedDB DOM types.
 
-// Mutations we know how to queue and replay. Mirrors the five target
-// actions in app/_actions/targets.ts. New mutations must be added here
-// AND in the action dispatcher in Slab 3, AND in the server action's
-// withIdempotency `action` label.
+// Mutations we know how to queue and replay. Mirrors the server-action
+// surface in app/_actions/{targets,tasks,notifications}.ts. New
+// mutations must be added here AND in the action dispatcher, AND in the
+// server action's withIdempotency `action` label.
 export const QUEUEABLE_ACTIONS = [
   "updateTargetStatus",
   "updateTarget",
   "assignTarget",
   "createTarget",
   "deleteTarget",
+  // v2 task mutations. Same predicted-apply + snapshot-rollback contract
+  // as their target counterparts; the L3 local store wiring lands in a
+  // follow-up PR.
+  "createTask",
+  "updateTask",
+  "updateTaskStatus",
+  "assignTask",
+  "deleteTask",
+  // v2 team mutations. Workspace-admin and team-admin gated at the
+  // server-action layer; same idempotency contract.
+  "createTeam",
+  "updateTeam",
+  "archiveTeam",
+  "addTeamMember",
+  "removeTeamMember",
+  "updateTeamMemberRole",
   "markNotificationRead",
 ] as const;
 export type QueueableAction = (typeof QUEUEABLE_ACTIONS)[number];

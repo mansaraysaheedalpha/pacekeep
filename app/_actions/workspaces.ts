@@ -11,6 +11,7 @@ import {
   getMembershipRole,
   getMembershipsForUser,
   joinWorkspaceByCode,
+  updateWorkspaceLocale,
   updateWorkspaceName,
 } from "@/lib/db/queries/workspaces";
 import { leaveWorkspace } from "@/lib/db/queries/members";
@@ -18,10 +19,12 @@ import {
   deleteWorkspaceSchema,
   joinWorkspaceSchema,
   switchWorkspaceSchema,
+  updateWorkspaceLocaleSchema,
   updateWorkspaceNameSchema,
   type DeleteWorkspaceInput,
   type JoinWorkspaceInput,
   type SwitchWorkspaceInput,
+  type UpdateWorkspaceLocaleInput,
   type UpdateWorkspaceNameInput,
 } from "@/lib/zod-schemas";
 
@@ -117,6 +120,33 @@ export async function updateWorkspaceNameAction(
   if (!updated) return { ok: false, fieldErrors: { form: "Workspace not found." } };
   revalidatePath("/", "layout");
   return { ok: true, data: { id: updated.id, name: updated.name } };
+}
+
+// ─── Workspace locale ────────────────────────────────────────────────────
+// Drives the language of LLM-generated content (the weekly team digest's
+// summary + suggestions today). Admin-only — same gate as renaming the
+// workspace, since it affects every team admin in the workspace.
+
+export async function updateWorkspaceLocaleAction(
+  raw: UpdateWorkspaceLocaleInput,
+): Promise<ActionResult<{ id: string; locale: string }, "locale">> {
+  const session = await getCurrentSession();
+  if (session.role !== "admin") {
+    return {
+      ok: false,
+      fieldErrors: { form: "Only admins can change the workspace language." },
+    };
+  }
+  const parsed = updateWorkspaceLocaleSchema.safeParse(raw);
+  if (!parsed.success) return { ok: false, fieldErrors: fromZod(parsed.error) };
+
+  const updated = await updateWorkspaceLocale(
+    session.workspaceId,
+    parsed.data.locale,
+  );
+  if (!updated) return { ok: false, fieldErrors: { form: "Workspace not found." } };
+  revalidatePath("/", "layout");
+  return { ok: true, data: { id: updated.id, locale: updated.locale } };
 }
 
 // ─── Delete workspace ─────────────────────────────────────────────────────

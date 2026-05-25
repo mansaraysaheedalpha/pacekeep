@@ -16,6 +16,8 @@ import { markAllReadAction } from "@/app/_actions/notifications";
 import { dispatchMutation } from "@/lib/offline/drain";
 import type { NotificationKind } from "@prisma/client";
 import { InboxOnboardingBanner } from "./onboarding-banner";
+import { TeamDigestCard } from "./team-digest-card";
+import { WorkspaceDigestRollupCard } from "./workspace-digest-rollup-card";
 import {
   markLocalNotificationsAllReadFor,
   useLocalNotificationsForScope,
@@ -33,6 +35,8 @@ export type InboxRow = {
   createdAt: string;
   targetId: string | null;
   targetTitle: string | null;
+  taskId: string | null;
+  taskTitle: string | null;
   planId: string | null;
   planName: string | null;
   actorName: string | null;
@@ -154,6 +158,29 @@ export function NotificationsInbox({
       ) : (
         <ul className="divide-y divide-gray-100">
           {rows.map((row) => {
+            // Digest kinds get their own expand-to-see-details cards.
+            // Every other kind renders as the standard one-line row.
+            if (row.kind === "team_digest") {
+              return (
+                <li key={row.id}>
+                  <TeamDigestCard
+                    row={row}
+                    onInteract={() => markRead(row)}
+                  />
+                </li>
+              );
+            }
+            if (row.kind === "workspace_digest_rollup") {
+              return (
+                <li key={row.id}>
+                  <WorkspaceDigestRollupCard
+                    row={row}
+                    onInteract={() => markRead(row)}
+                  />
+                </li>
+              );
+            }
+
             const desc = describeNotification(rowAsLike(row));
             const tone = NOTIFICATION_TONE[row.kind] ?? "neutral";
             const unread = !row.readAt;
@@ -205,10 +232,18 @@ function rowAsLike(row: LocalNotification): NotificationLikeRow {
     kind: row.kind,
     payload: row.payload,
     actorName: row.actorName,
+    // Fall back to payload-stored title for older rows (the FK column
+    // and join landed in migration 20260525040000; pre-existing rows
+    // may still carry titles only in payload).
     targetTitle:
       row.targetTitle ??
       (typeof row.payload?.targetTitle === "string"
         ? (row.payload.targetTitle as string)
+        : null),
+    taskTitle:
+      row.taskTitle ??
+      (typeof row.payload?.taskTitle === "string"
+        ? (row.payload.taskTitle as string)
         : null),
   };
 }

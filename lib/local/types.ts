@@ -7,7 +7,11 @@
 // All dates are ISO strings. All ids are cuids/uuids — strings.
 
 import type { TargetActivityAction, NotificationKind } from "@prisma/client";
-import type { TargetStatusValue } from "@/lib/zod-schemas";
+import type {
+  TargetCadenceValue,
+  TargetStatusValue,
+  TaskStatusValue,
+} from "@/lib/zod-schemas";
 
 export type LocalUser = {
   id: string;
@@ -41,8 +45,17 @@ export type LocalPlan = {
 
 export type LocalTarget = {
   id: string;
-  planId: string;
+  // Nullable since the v2 write path — v2 targets attach to a Team +
+  // cadence instead of a Plan. ClientTarget (in components/) is the
+  // canonical client shape; this mirrors it.
+  planId: string | null;
   workspaceId: string;
+  // v2: team-owning + cadence + date window. All nullable for v1
+  // back-compat (v1 targets had only planId).
+  teamId: string | null;
+  cadence: TargetCadenceValue | null;
+  startsOn: string | null;
+  endsOn: string | null;
   title: string;
   notes: string | null;
   status: TargetStatusValue;
@@ -52,6 +65,26 @@ export type LocalTarget = {
   ownerName: string | null;
   createdBy: string | null;
   carriedOverFrom: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+// v2 Task — leaf execution unit. Mirrors components/target-detail/types.ts
+// ClientTask plus the createdBy field that the local store rounds-trips
+// through queue + hydrate. Dates ISO; dueTime is wall-clock HH:MM.
+export type LocalTask = {
+  id: string;
+  targetId: string;
+  workspaceId: string;
+  title: string;
+  notes: string | null;
+  status: TaskStatusValue;
+  dueDate: string | null;
+  dueTime: string | null;
+  completedAt: string | null;
+  assigneeUserId: string | null;
+  assigneeName: string | null;
+  createdBy: string | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -74,6 +107,11 @@ export type LocalNotification = {
   kind: NotificationKind;
   targetId: string | null;
   targetTitle: string | null;
+  // v2: task notifications carry the leaf id + title resolved
+  // server-side via the join in lib/db/queries/notifications.ts.
+  // Nullable so target_* / plan_activity rows can keep these as null.
+  taskId: string | null;
+  taskTitle: string | null;
   planId: string | null;
   planName: string | null;
   actorUserId: string | null;
@@ -92,6 +130,8 @@ export type LocalPreferences = {
   notifyTargetOverdue: boolean;
   notifyTargetCompletedByOther: boolean;
   notifyPlanActivity: boolean;
+  notifyTeamDigest: boolean;
+  notifyWorkspaceDigestRollup: boolean;
 };
 
 // Bookkeeping row: when was this workspace's data last hydrated from

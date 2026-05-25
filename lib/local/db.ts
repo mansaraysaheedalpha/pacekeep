@@ -13,7 +13,7 @@
 // and gets a complete schema.
 
 export const DB_NAME = "pacekeep";
-export const DB_VERSION = 2;
+export const DB_VERSION = 4;
 
 // Store names — referenced by both queue.ts and store.ts.
 export const QUEUE_STORE = "mutations";
@@ -23,6 +23,7 @@ export const LOCAL_STORES = {
   members: "local_members",
   plans: "local_plans",
   targets: "local_targets",
+  tasks: "local_tasks",
   activity: "local_activity",
   notifications: "local_notifications",
   preferences: "local_preferences",
@@ -100,6 +101,34 @@ export function openPacekeepDb(): Promise<IDBDatabase> {
           db.createObjectStore(LOCAL_STORES.syncCursors, {
             keyPath: ["userId", "workspaceId"],
           });
+        }
+      }
+
+      // --- v3: v2 tasks store -----------------------------------------
+      // by_target — for the per-target Tasks section under target detail.
+      // by_workspace — for the "My tasks" cross-target view (filtered
+      //   client-side by assigneeUserId; an explicit by_workspace_assignee
+      //   compound index would be tidier, but workspace task counts are
+      //   small enough that a single workspace cursor is cheap).
+      if (oldVersion < 3) {
+        if (!db.objectStoreNames.contains(LOCAL_STORES.tasks)) {
+          const t = db.createObjectStore(LOCAL_STORES.tasks, { keyPath: "id" });
+          t.createIndex("by_target", "targetId");
+          t.createIndex("by_workspace", "workspaceId");
+        }
+      }
+
+      // --- v4: by_team index on the existing targets store ----------
+      // Drives useLocalTargetsForTeam (team-detail recent-targets list).
+      // Existing target rows are indexed automatically when the index
+      // is created — no migration of data needed.
+      if (oldVersion < 4) {
+        const tx = req.transaction;
+        if (tx && db.objectStoreNames.contains(LOCAL_STORES.targets)) {
+          const targets = tx.objectStore(LOCAL_STORES.targets);
+          if (!targets.indexNames.contains("by_team")) {
+            targets.createIndex("by_team", "teamId");
+          }
         }
       }
     };

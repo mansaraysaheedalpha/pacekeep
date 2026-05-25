@@ -146,7 +146,11 @@ enum TargetCadence {
 
 model Target {
   id              String         @id @default(cuid())
-  planId          String         @map("plan_id")
+  // planId is nullable as of the v2 write path: v1 targets attach to a
+  // monthly Plan; v2 targets attach to a Team plus an explicit cadence
+  // and date window. The application layer enforces "at least one of
+  // (planId) OR (teamId + cadence + startsOn + endsOn)".
+  planId          String?        @map("plan_id")
   workspaceId     String         @map("workspace_id")
   teamId          String?        @map("team_id")
   title           String
@@ -164,7 +168,7 @@ model Target {
   updatedAt       DateTime       @updatedAt @map("updated_at")
 
   workspace     Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  plan          Plan             @relation(fields: [planId], references: [id], onDelete: Cascade)
+  plan          Plan?            @relation(fields: [planId], references: [id], onDelete: Cascade)
   team          Team?            @relation(fields: [teamId], references: [id], onDelete: SetNull)
   owner         User?            @relation("TargetOwner", fields: [ownerUserId], references: [id], onDelete: SetNull)
   creator       User?            @relation("TargetCreatedBy", fields: [createdBy], references: [id], onDelete: SetNull)
@@ -217,6 +221,21 @@ enum NotificationKind {
   target_overdue
   target_completed_by_other
   plan_activity
+  // v2: per-task counterparts. The associated task id now uses the
+  // dedicated taskId FK column on Notification (added in migration
+  // 20260525040000). Payload still carries actorName / titles for
+  // push and back-compat.
+  task_assigned
+  task_due_soon
+  task_overdue
+  task_completed_by_other
+  // v2: weekly per-team digest minted by /api/cron/team-digest.
+  // Payload shape is documented in lib/db/queries/team-digest.ts.
+  team_digest
+  // v2: workspace-admin opt-in rollup bundling every team's digest
+  // for the workspace into a single notification. Same cron, same
+  // schedule. Payload carries the per-team mini-digests.
+  workspace_digest_rollup
 
   @@map("notification_kind")
 }
@@ -227,6 +246,12 @@ model Notification {
   userId      String           @map("user_id")
   kind        NotificationKind
   targetId    String?          @map("target_id")
+  // v2: nullable FK so task_assigned / task_due_soon / task_overdue /
+  // task_completed_by_other can reference a specific Task. The
+  // payload-only approach used in the additive task NotificationKind
+  // migration is superseded once this column exists — see migration
+  // 20260525040000.
+  taskId      String?          @map("task_id")
   planId      String?          @map("plan_id")
   actorUserId String?          @map("actor_user_id")
   payload     Json             @default("{}") @db.JsonB
@@ -236,14 +261,16 @@ model Notification {
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   user      User      @relation("NotificationRecipient", fields: [userId], references: [id], onDelete: Cascade)
   target    Target?   @relation(fields: [targetId], references: [id], onDelete: SetNull)
+  task      Task?     @relation(fields: [taskId], references: [id], onDelete: SetNull)
   plan      Plan?     @relation(fields: [planId], references: [id], onDelete: SetNull)
   actor     User?     @relation("NotificationActor", fields: [actorUserId], references: [id], onDelete: SetNull)
 
   @@index([userId, createdAt(sort: Desc)])
   @@index([userId, workspaceId, createdAt(sort: Desc)])
-  // Per-target dedupe for due-soon / overdue is enforced by PARTIAL UNIQUE
-  // INDEXES added in the migration SQL — Prisma's schema language doesn't
-  // model partial indexes yet (v6). See migration for the WHERE clauses.
+  // Per-target and per-task dedupe for due-soon / overdue is enforced
+  // by PARTIAL UNIQUE INDEXES added in migration SQL — Prisma 6's
+  // schema language doesn't model partial indexes. See migrations
+  // 20260521000000 and 20260525040000 for the WHERE clauses.
   @@map("notifications")
 }
 
@@ -256,6 +283,13 @@ model NotificationPreferences {
   notifyTargetOverdue          Boolean   @default(true) @map("notify_target_overdue")
   notifyTargetCompletedByOther Boolean   @default(false) @map("notify_target_completed_by_other")
   notifyPlanActivity           Boolean   @default(false) @map("notify_plan_activity")
+  // v2: opt out of the weekly per-team digest. Default on because
+  // it's the primary signal for team admins about their team's state.
+  notifyTeamDigest             Boolean   @default(true) @map("notify_team_digest")
+  // v2: opt INTO the workspace-admin rollup. Default off because
+  // workspace admins are often also team admins (where the per-team
+  // digest already lands) — they should choose the bundled view.
+  notifyWorkspaceDigestRollup  Boolean   @default(false) @map("notify_workspace_digest_rollup")
   pushSubscription             Json?     @map("push_subscription") @db.JsonB
   pushSubscriptionUpdatedAt    DateTime? @map("push_subscription_updated_at")
   createdAt                    DateTime  @default(now()) @map("created_at")
@@ -309,6 +343,7 @@ model AppliedMutation {
 enum TombstoneEntityType {
   target
   member
+  task
 
   @@map("tombstone_entity_type")
 }
@@ -431,13 +466,14 @@ model Task {
   createdAt       DateTime   @default(now()) @map("created_at")
   updatedAt       DateTime   @updatedAt @map("updated_at")
 
-  workspace   Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  target      Target         @relation(fields: [targetId], references: [id], onDelete: Cascade)
-  assignee    User?          @relation("TaskAssignee", fields: [assigneeUserId], references: [id], onDelete: SetNull)
-  creator     User?          @relation("TaskCreatedBy", fields: [createdBy], references: [id], onDelete: SetNull)
-  carriedFrom Task?          @relation("TaskCarriedOver", fields: [carriedOverFrom], references: [id], onDelete: SetNull)
-  carriedTo   Task[]         @relation("TaskCarriedOver")
-  activity    TaskActivity[]
+  workspace     Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  target        Target         @relation(fields: [targetId], references: [id], onDelete: Cascade)
+  assignee      User?          @relation("TaskAssignee", fields: [assigneeUserId], references: [id], onDelete: SetNull)
+  creator       User?          @relation("TaskCreatedBy", fields: [createdBy], references: [id], onDelete: SetNull)
+  carriedFrom   Task?          @relation("TaskCarriedOver", fields: [carriedOverFrom], references: [id], onDelete: SetNull)
+  carriedTo     Task[]         @relation("TaskCarriedOver")
+  activity      TaskActivity[]
+  notifications Notification[]
 
   @@index([workspaceId])
   @@index([targetId])

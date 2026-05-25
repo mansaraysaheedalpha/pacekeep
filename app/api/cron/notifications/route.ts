@@ -10,11 +10,15 @@ import { todayUtc } from "@/lib/date";
 import {
   findTargetsDueOn,
   findTargetsOverdue,
+  findTasksDueOn,
+  findTasksOverdue,
   isMemberOfWorkspace,
 } from "@/lib/db/queries/notifications";
 import {
   notifyTargetDueSoon,
   notifyTargetOverdue,
+  notifyTaskDueSoon,
+  notifyTaskOverdue,
 } from "@/lib/notifications/fan-out";
 import { dispatchPushForNotifications } from "@/lib/notifications/push";
 
@@ -45,13 +49,22 @@ export async function GET(req: NextRequest) {
   const today = todayUtc(now);
   const tomorrow = new Date(today.getTime() + 24 * 60 * 60 * 1000);
 
-  const dueTomorrow = await findTargetsDueOn(tomorrow);
-  const overdue = await findTargetsOverdue(today);
+  const [
+    targetsDueTomorrow,
+    targetsOverdue,
+    tasksDueTomorrow,
+    tasksOverdue,
+  ] = await Promise.all([
+    findTargetsDueOn(tomorrow),
+    findTargetsOverdue(today),
+    findTasksDueOn(tomorrow),
+    findTasksOverdue(today),
+  ]);
 
   const minted = [];
   let skippedExMember = 0;
 
-  for (const t of dueTomorrow) {
+  for (const t of targetsDueTomorrow) {
     if (!t.ownerUserId) continue;
     const stillMember = await isMemberOfWorkspace({
       workspaceId: t.workspaceId,
@@ -71,7 +84,7 @@ export async function GET(req: NextRequest) {
     if (n) minted.push(n);
   }
 
-  for (const t of overdue) {
+  for (const t of targetsOverdue) {
     if (!t.ownerUserId) continue;
     const stillMember = await isMemberOfWorkspace({
       workspaceId: t.workspaceId,
@@ -91,14 +104,62 @@ export async function GET(req: NextRequest) {
     if (n) minted.push(n);
   }
 
-  // Push fan-out is fire-and-forget but we await the dispatch so the cron
-  // doesn't return before the network calls start (Vercel's serverless can
-  // freeze background work after the response).
+  // v2 leaves — tasks. Same ex-member filter as the target loop, and
+  // the per-(user, task) partial unique indexes give us free dedupe
+  // when the cron is retried within the same day.
+  for (const t of tasksDueTomorrow) {
+    if (!t.assigneeUserId) continue;
+    const stillMember = await isMemberOfWorkspace({
+      workspaceId: t.workspaceId,
+      userId: t.assigneeUserId,
+    });
+    if (!stillMember) {
+      skippedExMember++;
+      continue;
+    }
+    const n = await notifyTaskDueSoon({
+      workspaceId: t.workspaceId,
+      taskId: t.id,
+      targetId: t.targetId,
+      taskTitle: t.title,
+      assigneeUserId: t.assigneeUserId,
+    });
+    if (n) minted.push(n);
+  }
+
+  for (const t of tasksOverdue) {
+    if (!t.assigneeUserId) continue;
+    const stillMember = await isMemberOfWorkspace({
+      workspaceId: t.workspaceId,
+      userId: t.assigneeUserId,
+    });
+    if (!stillMember) {
+      skippedExMember++;
+      continue;
+    }
+    const n = await notifyTaskOverdue({
+      workspaceId: t.workspaceId,
+      taskId: t.id,
+      targetId: t.targetId,
+      taskTitle: t.title,
+      assigneeUserId: t.assigneeUserId,
+    });
+    if (n) minted.push(n);
+  }
+
+  // Push fan-out is fire-and-forget but we await the dispatch so the
+  // cron doesn't return before the network calls start (Vercel's
+  // serverless can freeze background work after the response).
   await dispatchPushForNotifications(minted);
 
   return NextResponse.json({
     ok: true,
-    scanned: { dueTomorrow: dueTomorrow.length, overdue: overdue.length },
+    scanned: {
+      targetsDueTomorrow: targetsDueTomorrow.length,
+      targetsOverdue: targetsOverdue.length,
+      tasksDueTomorrow: tasksDueTomorrow.length,
+      tasksOverdue: tasksOverdue.length,
+    },
     minted: minted.length,
     skippedExMember,
   });

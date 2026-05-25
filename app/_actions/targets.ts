@@ -45,7 +45,7 @@ function fromZod<K extends string>(error: ZodError): FieldErrors<K> {
   return out;
 }
 
-function revalidateTarget(id: string, planId?: string) {
+function revalidateTarget(id: string, planId?: string | null) {
   revalidatePath("/");
   revalidatePath("/plans");
   revalidatePath(`/targets/${id}`);
@@ -95,7 +95,11 @@ export async function createTargetAction(
         createTargetInTx(tx, {
           workspaceId: session.workspaceId,
           userId: session.userId,
-          planId: parsed.data.planId,
+          planId: parsed.data.planId ?? null,
+          teamId: parsed.data.teamId ?? null,
+          cadence: parsed.data.cadence ?? null,
+          startsOn: parsed.data.startsOn ?? null,
+          endsOn: parsed.data.endsOn ?? null,
           title: parsed.data.title,
           notes: parsed.data.notes ?? null,
           ownerUserId: parsed.data.ownerUserId ?? null,
@@ -106,10 +110,15 @@ export async function createTargetAction(
   if (!result.ok) return { ok: false, fieldErrors: { form: READ_ONLY_ERR } };
   const target = result.value.value;
   if (!target) {
-    return { ok: false, fieldErrors: { form: "Plan not found in this workspace." } };
+    return {
+      ok: false,
+      fieldErrors: {
+        form: "Plan, team, or owner not found in this workspace.",
+      },
+    };
   }
 
-  revalidateTarget(target.id, target.planId);
+  revalidateTarget(target.id, target.planId ?? undefined);
   return { ok: true, data: target };
 }
 
@@ -135,14 +144,25 @@ export async function updateTargetAction(
           title: parsed.data.title,
           notes: parsed.data.notes ?? undefined,
           dueDate: parsed.data.dueDate ?? undefined,
+          teamId: parsed.data.teamId,
+          cadence: parsed.data.cadence,
+          startsOn: parsed.data.startsOn,
+          endsOn: parsed.data.endsOn,
         }),
     ),
   );
   if (!result.ok) return { ok: false, fieldErrors: { form: READ_ONLY_ERR } };
   const target = result.value.value;
-  if (!target) return { ok: false, fieldErrors: { form: "Target not found." } };
+  if (!target) {
+    return {
+      ok: false,
+      fieldErrors: {
+        form: "Target not found, or destination team is invalid or archived.",
+      },
+    };
+  }
 
-  revalidateTarget(target.id, target.planId);
+  revalidateTarget(target.id, target.planId ?? undefined);
   return { ok: true, data: target };
 }
 

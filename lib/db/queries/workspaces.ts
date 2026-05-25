@@ -27,7 +27,7 @@ export async function getMembershipsForUser(userId: string) {
 export async function getWorkspaceById(workspaceId: string) {
   return prisma.workspace.findUnique({
     where: { id: workspaceId },
-    select: { id: true, name: true, slug: true },
+    select: { id: true, name: true, slug: true, locale: true },
   });
 }
 
@@ -51,7 +51,22 @@ export async function updateWorkspaceName(workspaceId: string, name: string) {
   if (r.count === 0) return null;
   return prisma.workspace.findUnique({
     where: { id: workspaceId },
-    select: { id: true, name: true, slug: true },
+    select: { id: true, name: true, slug: true, locale: true },
+  });
+}
+
+export async function updateWorkspaceLocale(
+  workspaceId: string,
+  locale: string,
+) {
+  const r = await prisma.workspace.updateMany({
+    where: { id: workspaceId },
+    data: { locale },
+  });
+  if (r.count === 0) return null;
+  return prisma.workspace.findUnique({
+    where: { id: workspaceId },
+    select: { id: true, name: true, slug: true, locale: true },
   });
 }
 
@@ -128,8 +143,8 @@ export async function joinWorkspaceByCode(params: {
         throw new JoinError({ kind: "code", reason: "exhausted" });
       }
 
-      // First member of a freshly-seeded workspace becomes admin (mirrors
-      // signup). Avoids the no-admin-ever chicken-and-egg.
+      // First member of a workspace becomes admin (mirrors signup). Avoids
+      // the no-admin-ever chicken-and-egg.
       const existingMembers = await tx.workspaceMember.count({
         where: { workspaceId: codeRow.workspaceId },
       });

@@ -35,7 +35,9 @@ import type { TargetStatusValue } from "@/lib/zod-schemas";
 import { ActivityLog } from "./activity-log";
 import { OwnerPicker } from "./owner-picker";
 import { StatusPicker } from "./status-picker";
-import type { ClientActivityRow } from "./types";
+import { TasksSection } from "./tasks-section";
+import type { ClientActivityRow, ClientTask } from "./types";
+import { targetShareMessage, whatsappShareUrl } from "@/lib/whatsapp";
 import { showNetworkErrorToast, showToast } from "@/components/ui/toast";
 import { dispatchMutation } from "@/lib/offline/drain";
 import {
@@ -65,6 +67,7 @@ export function TargetDetailScreen({
   workspaceName,
   initialTarget,
   initialActivity,
+  initialTasks = [],
   members,
   readOnly = false,
   unreadCount = 0,
@@ -73,6 +76,11 @@ export function TargetDetailScreen({
   workspaceName: string;
   initialTarget: ClientTarget;
   initialActivity: ClientActivityRow[];
+  // Server-rendered tasks under this target. Mutations route through
+  // the L2 dispatcher; the page does router.refresh() on apply, which
+  // re-renders this prop. L3 local-store wiring for tasks is a future
+  // chunk — until then there's no optimistic UI for task changes.
+  initialTasks?: ClientTask[];
   members: ClientMember[];
   readOnly?: boolean;
   unreadCount?: number;
@@ -112,6 +120,7 @@ export function TargetDetailScreen({
 
   const [statusOpen, setStatusOpen] = useState(false);
   const [ownerOpen, setOwnerOpen] = useState(false);
+  const [optionsOpen, setOptionsOpen] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState(initialTarget.title);
@@ -326,6 +335,23 @@ export function TargetDetailScreen({
     }
   }
 
+  // --- share -----------------------------------------------------------
+  // Builds the wa.me URL on the client so the link uses live origin
+  // without depending on NEXT_PUBLIC_SITE_URL. Tap recipients land on
+  // the target detail page (or /signin if not authed).
+  function onShareOnWhatsApp() {
+    setOptionsOpen(false);
+    const origin =
+      typeof window !== "undefined" ? window.location.origin : "";
+    const text = targetShareMessage({
+      title: target.title,
+      dueDate: target.dueDate,
+      origin,
+      targetId: target.id,
+    });
+    window.open(whatsappShareUrl(text), "_blank", "noopener,noreferrer");
+  }
+
   // --- delete ----------------------------------------------------------
   function onDelete() {
     setConfirmDeleteOpen(false);
@@ -382,8 +408,8 @@ export function TargetDetailScreen({
           ) : (
             <button
               type="button"
-              aria-label="More"
-              onClick={() => setConfirmDeleteOpen(true)}
+              aria-label="More options"
+              onClick={() => setOptionsOpen(true)}
               className="grid h-10 w-10 place-items-center rounded-full text-gray-700 hover:bg-gray-100"
             >
               <MoreVertical className="h-5 w-5" />
@@ -518,6 +544,15 @@ export function TargetDetailScreen({
         />
       </section>
 
+      <TasksSection
+        initialTasks={initialTasks}
+        members={members}
+        currentUserId={currentUserId}
+        workspaceId={target.workspaceId}
+        targetId={target.id}
+        readOnly={readOnly}
+      />
+
       <section className="mt-6 px-5">
         <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500">
           Activity
@@ -567,6 +602,36 @@ export function TargetDetailScreen({
             </Button>
           </div>
         </div>
+      </Sheet>
+
+      <Sheet
+        open={optionsOpen}
+        onClose={() => setOptionsOpen(false)}
+        title="Target options"
+      >
+        <ul className="space-y-1">
+          <li>
+            <button
+              type="button"
+              onClick={onShareOnWhatsApp}
+              className="flex w-full items-center rounded-lg px-3 py-3 text-left text-sm font-medium text-gray-800 hover:bg-gray-50"
+            >
+              Share on WhatsApp
+            </button>
+          </li>
+          <li>
+            <button
+              type="button"
+              onClick={() => {
+                setOptionsOpen(false);
+                setConfirmDeleteOpen(true);
+              }}
+              className="flex w-full items-center rounded-lg px-3 py-3 text-left text-sm font-medium text-rose-700 hover:bg-rose-50"
+            >
+              Delete target
+            </button>
+          </li>
+        </ul>
       </Sheet>
 
       <Sheet

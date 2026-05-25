@@ -100,6 +100,11 @@ async function decorateCounts(
   });
   const counts = new Map<string, { total: number; done: number }>();
   for (const g of grouped) {
+    // groupBy widens planId to nullable since the column is now
+    // nullable. The `where: { planId: { in: ids } }` filter excludes
+    // null rows already, so this is a type-only narrow — defensive
+    // continue rather than non-null assertion.
+    if (g.planId === null) continue;
     const c = counts.get(g.planId) ?? { total: 0, done: 0 };
     c.total += g._count._all;
     if (g.status === TargetStatus.done) c.done += g._count._all;

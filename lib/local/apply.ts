@@ -22,24 +22,33 @@
 import {
   deleteLocalActivity,
   deleteLocalTarget,
+  deleteLocalTask,
   getLocalNotification,
   getLocalTarget,
+  getLocalTask,
   listLocalMembers,
   putLocalActivity,
   putLocalNotification,
   putLocalTarget,
+  putLocalTask,
   swapLocalTargetAtomically,
+  swapLocalTaskAtomically,
 } from "./store";
 import type {
   LocalActivity,
   LocalNotification,
   LocalTarget,
+  LocalTask,
 } from "./types";
 import type {
   QueuedMutation,
   QueueableAction,
 } from "@/lib/offline/types";
-import type { TargetStatusValue } from "@/lib/zod-schemas";
+import type {
+  TargetCadenceValue,
+  TargetStatusValue,
+  TaskStatusValue,
+} from "@/lib/zod-schemas";
 
 export type ApplySource = "predicted" | "server";
 
@@ -57,10 +66,18 @@ export type ApplyParams = {
 // through the action result, dates are ISO strings and relations are
 // nested objects. This type captures what we actually receive on the
 // client, not what Prisma claims to return.
+//
+// planId is nullable since v2 (targets attach to a team + cadence
+// instead of a plan). teamId / cadence / startsOn / endsOn carry the
+// v2 grouping data.
 type ServerTargetShape = {
   id: string;
-  planId: string;
+  planId: string | null;
   workspaceId: string;
+  teamId: string | null;
+  cadence: TargetCadenceValue | null;
+  startsOn: string | null;
+  endsOn: string | null;
   title: string;
   notes: string | null;
   status: TargetStatusValue;
@@ -80,6 +97,10 @@ function toLocalTarget(t: ServerTargetShape): LocalTarget {
     id: t.id,
     planId: t.planId,
     workspaceId: t.workspaceId,
+    teamId: t.teamId,
+    cadence: t.cadence,
+    startsOn: t.startsOn,
+    endsOn: t.endsOn,
     title: t.title,
     notes: t.notes,
     status: t.status,
@@ -89,6 +110,45 @@ function toLocalTarget(t: ServerTargetShape): LocalTarget {
     ownerName: t.owner?.name ?? null,
     createdBy: t.createdBy,
     carriedOverFrom: t.carriedOverFrom,
+    createdAt: t.createdAt,
+    updatedAt: t.updatedAt,
+  };
+}
+
+// Server returns TaskWithRelations; client-side JSON shape after the
+// action result round-trip. Mirrors ServerTargetShape — assignee join
+// becomes the flattened assigneeName on the local row.
+type ServerTaskShape = {
+  id: string;
+  targetId: string;
+  workspaceId: string;
+  title: string;
+  notes: string | null;
+  status: TaskStatusValue;
+  dueDate: string | null;
+  dueTime: string | null;
+  completedAt: string | null;
+  assigneeUserId: string | null;
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+  assignee?: { id: string; name: string; email: string } | null;
+};
+
+function toLocalTask(t: ServerTaskShape): LocalTask {
+  return {
+    id: t.id,
+    targetId: t.targetId,
+    workspaceId: t.workspaceId,
+    title: t.title,
+    notes: t.notes,
+    status: t.status,
+    dueDate: t.dueDate,
+    dueTime: t.dueTime,
+    completedAt: t.completedAt,
+    assigneeUserId: t.assigneeUserId,
+    assigneeName: t.assignee?.name ?? null,
+    createdBy: t.createdBy,
     createdAt: t.createdAt,
     updatedAt: t.updatedAt,
   };
@@ -126,6 +186,31 @@ export async function applyMutationToLocalStore(
     case "deleteTarget":
       await applyDelete(params);
       return;
+    case "createTask":
+      await applyTaskCreate(params);
+      return;
+    case "updateTask":
+      await applyTaskUpdate(params);
+      return;
+    case "updateTaskStatus":
+      await applyTaskStatus(params);
+      return;
+    case "assignTask":
+      await applyTaskAssign(params);
+      return;
+    case "deleteTask":
+      await applyTaskDelete(params);
+      return;
+    case "createTeam":
+    case "updateTeam":
+    case "archiveTeam":
+    case "addTeamMember":
+    case "removeTeamMember":
+    case "updateTeamMemberRole":
+      // Team mutations don't currently have a local read-model store —
+      // they read from server props via router.refresh(). Local-store
+      // predicted apply for teams is a separate chunk if needed.
+      return;
     case "markNotificationRead":
       await applyMarkRead(params);
       return;
@@ -159,11 +244,18 @@ async function applyUpdate(params: ApplyParams): Promise<void> {
     await putLocalTarget(toLocalTarget(params.serverResult as ServerTargetShape));
     return;
   }
+  // Accept the v2 patch fields too (teamId / cadence / startsOn /
+  // endsOn). Each is optional; undefined leaves the existing value
+  // untouched, null explicitly clears (matching the server contract).
   const args = params.args as {
     id: string;
     title?: string;
     notes?: string | null;
     dueDate?: string | null;
+    teamId?: string | null;
+    cadence?: TargetCadenceValue | null;
+    startsOn?: string | null;
+    endsOn?: string | null;
   };
   const existing = await getLocalTarget(args.id);
   if (!existing) return;
@@ -177,6 +269,20 @@ async function applyUpdate(params: ApplyParams): Promise<void> {
         ? existing.dueDate
         : args.dueDate
           ? new Date(`${args.dueDate}T00:00:00.000Z`).toISOString()
+          : null,
+    teamId: args.teamId === undefined ? existing.teamId : args.teamId,
+    cadence: args.cadence === undefined ? existing.cadence : args.cadence,
+    startsOn:
+      args.startsOn === undefined
+        ? existing.startsOn
+        : args.startsOn
+          ? new Date(`${args.startsOn}T00:00:00.000Z`).toISOString()
+          : null,
+    endsOn:
+      args.endsOn === undefined
+        ? existing.endsOn
+        : args.endsOn
+          ? new Date(`${args.endsOn}T00:00:00.000Z`).toISOString()
           : null,
     updatedAt: new Date().toISOString(),
   });
@@ -216,8 +322,18 @@ async function applyCreate(params: ApplyParams): Promise<void> {
     await swapLocalTargetAtomically(params.clientOpId, next);
     return;
   }
+  // Createtarget accepts EITHER v1 args (planId required) or v2 args
+  // (teamId + cadence + startsOn + endsOn — see createTargetSchema's
+  // .refine in lib/zod-schemas.ts). LocalTarget now carries the v2
+  // fields, so the predicted row includes them when present — the
+  // team-detail recent-targets list reads from the local store and
+  // expects them populated.
   const args = params.args as {
-    planId: string;
+    planId?: string;
+    teamId?: string;
+    cadence?: TargetCadenceValue;
+    startsOn?: string;
+    endsOn?: string;
     title: string;
     notes?: string;
     ownerUserId?: string;
@@ -231,8 +347,16 @@ async function applyCreate(params: ApplyParams): Promise<void> {
   const now = new Date().toISOString();
   await putLocalTarget({
     id: params.clientOpId, // temporary id — replaced on server-confirm
-    planId: args.planId,
+    planId: args.planId ?? null,
     workspaceId: params.workspaceId,
+    teamId: args.teamId ?? null,
+    cadence: args.cadence ?? null,
+    startsOn: args.startsOn
+      ? new Date(`${args.startsOn}T00:00:00.000Z`).toISOString()
+      : null,
+    endsOn: args.endsOn
+      ? new Date(`${args.endsOn}T00:00:00.000Z`).toISOString()
+      : null,
     title: args.title,
     notes: args.notes ?? null,
     status: "todo",
@@ -256,6 +380,130 @@ async function applyDelete(params: ApplyParams): Promise<void> {
   await deleteLocalTarget(args.id);
 }
 
+// ── Task handlers ────────────────────────────────────────────────────
+// Mirror the target handlers above. Server-confirm uses toLocalTask
+// on the action's TaskWithRelations response; predicted apply builds
+// the row from local state + the args.
+
+async function applyTaskStatus(params: ApplyParams): Promise<void> {
+  if (params.source === "server" && params.serverResult) {
+    await putLocalTask(toLocalTask(params.serverResult as ServerTaskShape));
+    return;
+  }
+  const args = params.args as { id: string; status: TaskStatusValue };
+  const existing = await getLocalTask(args.id);
+  if (!existing) return;
+  const completedAt =
+    args.status === "done"
+      ? existing.completedAt ?? new Date().toISOString()
+      : null;
+  await putLocalTask({
+    ...existing,
+    status: args.status,
+    completedAt,
+    updatedAt: new Date().toISOString(),
+  });
+}
+
+async function applyTaskUpdate(params: ApplyParams): Promise<void> {
+  if (params.source === "server" && params.serverResult) {
+    await putLocalTask(toLocalTask(params.serverResult as ServerTaskShape));
+    return;
+  }
+  const args = params.args as {
+    id: string;
+    title?: string;
+    notes?: string | null;
+    dueDate?: string | null;
+    dueTime?: string | null;
+  };
+  const existing = await getLocalTask(args.id);
+  if (!existing) return;
+  await putLocalTask({
+    ...existing,
+    title: args.title ?? existing.title,
+    notes: args.notes === undefined ? existing.notes : args.notes,
+    dueDate:
+      args.dueDate === undefined
+        ? existing.dueDate
+        : args.dueDate
+          ? new Date(`${args.dueDate}T00:00:00.000Z`).toISOString()
+          : null,
+    dueTime: args.dueTime === undefined ? existing.dueTime : args.dueTime,
+    updatedAt: new Date().toISOString(),
+  });
+}
+
+async function applyTaskAssign(params: ApplyParams): Promise<void> {
+  if (params.source === "server" && params.serverResult) {
+    await putLocalTask(toLocalTask(params.serverResult as ServerTaskShape));
+    return;
+  }
+  const args = params.args as { id: string; assigneeUserId: string | null };
+  const existing = await getLocalTask(args.id);
+  if (!existing) return;
+  let assigneeName: string | null = null;
+  if (args.assigneeUserId) {
+    const members = await listLocalMembers(params.workspaceId);
+    assigneeName =
+      members.find((m) => m.userId === args.assigneeUserId)?.name ?? null;
+  }
+  await putLocalTask({
+    ...existing,
+    assigneeUserId: args.assigneeUserId,
+    assigneeName,
+    updatedAt: new Date().toISOString(),
+  });
+}
+
+async function applyTaskCreate(params: ApplyParams): Promise<void> {
+  if (params.source === "server" && params.serverResult) {
+    // Server-confirmed: swap predicted (clientOpId) for the real
+    // (server cuid) row in one transaction so the list doesn't blink.
+    const next = toLocalTask(params.serverResult as ServerTaskShape);
+    await swapLocalTaskAtomically(params.clientOpId, next);
+    return;
+  }
+  const args = params.args as {
+    targetId: string;
+    title: string;
+    notes?: string;
+    assigneeUserId?: string;
+    dueDate?: string;
+    dueTime?: string;
+  };
+  let assigneeName: string | null = null;
+  if (args.assigneeUserId) {
+    const members = await listLocalMembers(params.workspaceId);
+    assigneeName =
+      members.find((m) => m.userId === args.assigneeUserId)?.name ?? null;
+  }
+  const now = new Date().toISOString();
+  await putLocalTask({
+    id: params.clientOpId, // temporary id — swapped on server-confirm
+    targetId: args.targetId,
+    workspaceId: params.workspaceId,
+    title: args.title,
+    notes: args.notes ?? null,
+    status: "todo",
+    dueDate: args.dueDate
+      ? new Date(`${args.dueDate}T00:00:00.000Z`).toISOString()
+      : null,
+    dueTime: args.dueTime ?? null,
+    completedAt: null,
+    assigneeUserId: args.assigneeUserId ?? null,
+    assigneeName,
+    createdBy: params.userId,
+    createdAt: now,
+    updatedAt: now,
+  });
+}
+
+async function applyTaskDelete(params: ApplyParams): Promise<void> {
+  const args = params.args as { id: string };
+  await deleteLocalTask(args.id);
+}
+
 async function applyMarkRead(params: ApplyParams): Promise<void> {
   // Predicted and server both write readAt=now into the local
   // notification row. The server response shape is just { id } so
@@ -273,10 +521,17 @@ async function applyMarkRead(params: ApplyParams): Promise<void> {
 // What we save before applying a predicted mutation, so we can roll
 // back on conflict. The shape varies per action; the discriminant is
 // `kind`. Stored as JSON inside the queue row.
+//
+// Note: `kind: "create"` is implicitly the target-create variant for
+// backwards compatibility with any queue entries minted before tasks
+// existed. Task creates use the explicit `kind: "task_create"`.
 export type MutationSnapshot =
   | { kind: "target_before"; target: LocalTarget }
   | { kind: "target_was_absent"; id: string }
   | { kind: "create"; tempId: string }
+  | { kind: "task_before"; task: LocalTask }
+  | { kind: "task_was_absent"; id: string }
+  | { kind: "task_create"; tempId: string }
   | { kind: "notification_before"; notification: LocalNotification }
   | { kind: "notification_was_absent"; id: string };
 
@@ -304,6 +559,20 @@ export async function captureSnapshot(
     const target = await getLocalTarget(id);
     if (target) return { kind: "target_before", target };
     return { kind: "target_was_absent", id };
+  }
+  if (action === "createTask") {
+    return { kind: "task_create", tempId: clientOpId };
+  }
+  if (
+    action === "updateTaskStatus" ||
+    action === "updateTask" ||
+    action === "assignTask" ||
+    action === "deleteTask"
+  ) {
+    const id = (args as { id: string }).id;
+    const task = await getLocalTask(id);
+    if (task) return { kind: "task_before", task };
+    return { kind: "task_was_absent", id };
   }
   if (action === "markNotificationRead") {
     const id = (args as { id: string }).id;
@@ -334,6 +603,19 @@ export async function restoreSnapshot(
     case "create":
       // Drop the predicted-create temp row.
       await deleteLocalTarget(s.tempId);
+      return;
+    case "task_before":
+      await putLocalTask(s.task);
+      return;
+    case "task_was_absent":
+      // Predicted apply wrote a row that wasn't local-cached before —
+      // undo by deleting. Defensive; status/update/assign won't reach
+      // this in practice because they no-op on missing rows.
+      await deleteLocalTask(s.id);
+      return;
+    case "task_create":
+      // Drop the predicted-create temp row from the tasks store.
+      await deleteLocalTask(s.tempId);
       return;
     case "notification_before":
       // Put the pre-mark-read row back (readAt was null; restoring

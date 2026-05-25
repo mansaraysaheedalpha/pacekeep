@@ -7,6 +7,21 @@ import {
   updateTargetAction,
   updateTargetStatusAction,
 } from "@/app/_actions/targets";
+import {
+  assignTaskAction,
+  createTaskAction,
+  deleteTaskAction,
+  updateTaskAction,
+  updateTaskStatusAction,
+} from "@/app/_actions/tasks";
+import {
+  addTeamMemberAction,
+  archiveTeamAction,
+  createTeamAction,
+  removeTeamMemberAction,
+  updateTeamAction,
+  updateTeamMemberRoleAction,
+} from "@/app/_actions/teams";
 import { markNotificationReadAction } from "@/app/_actions/notifications";
 
 import type { QueueableAction } from "./types";
@@ -56,6 +71,50 @@ export async function executeMutation(params: {
     case "deleteTarget":
       return deleteTargetAction(
         payload as Parameters<typeof deleteTargetAction>[0],
+      );
+    case "createTask":
+      return createTaskAction(
+        payload as Parameters<typeof createTaskAction>[0],
+      );
+    case "updateTask":
+      return updateTaskAction(
+        payload as Parameters<typeof updateTaskAction>[0],
+      );
+    case "updateTaskStatus":
+      return updateTaskStatusAction(
+        payload as Parameters<typeof updateTaskStatusAction>[0],
+      );
+    case "assignTask":
+      return assignTaskAction(
+        payload as Parameters<typeof assignTaskAction>[0],
+      );
+    case "deleteTask":
+      return deleteTaskAction(
+        payload as Parameters<typeof deleteTaskAction>[0],
+      );
+    case "createTeam":
+      return createTeamAction(
+        payload as Parameters<typeof createTeamAction>[0],
+      );
+    case "updateTeam":
+      return updateTeamAction(
+        payload as Parameters<typeof updateTeamAction>[0],
+      );
+    case "archiveTeam":
+      return archiveTeamAction(
+        payload as Parameters<typeof archiveTeamAction>[0],
+      );
+    case "addTeamMember":
+      return addTeamMemberAction(
+        payload as Parameters<typeof addTeamMemberAction>[0],
+      );
+    case "removeTeamMember":
+      return removeTeamMemberAction(
+        payload as Parameters<typeof removeTeamMemberAction>[0],
+      );
+    case "updateTeamMemberRole":
+      return updateTeamMemberRoleAction(
+        payload as Parameters<typeof updateTeamMemberRoleAction>[0],
       );
     case "markNotificationRead":
       return markNotificationReadAction(

@@ -39,6 +39,7 @@ Environment variables to set in the Vercel dashboard (Project → Settings → E
 | `RESEND_API_KEY` | API key from <https://resend.com>. Powers password-reset emails. Without it the reset flow still mints tokens but logs the email to the server console instead of sending |
 | `RESEND_FROM` | Verified sender, e.g. `Pacekeep <noreply@pacekeep.app>`. Must be a domain you've verified in Resend |
 | `NEXT_PUBLIC_SITE_URL` | Public origin used to build the link inside reset emails. On Vercel, `VERCEL_URL` is used automatically if this is unset |
+| `ANTHROPIC_API_KEY` | Anthropic API key. Powers the LLM polish layer on the weekly team digest (`/api/cron/team-digest` → `lib/notifications/llm-summary.ts`). Optional: without it, the cron still ships the structured digest; only the AI-summary section in the inbox card is omitted |
 
 ### Password reset emails
 
@@ -51,6 +52,21 @@ Without `RESEND_API_KEY` / `RESEND_FROM` set, the would-be email is logged to th
 The push fan-out is configured by env. Without VAPID keys set, push silently no-ops and the inbox at `/notifications` still works — push is progressive enhancement.
 
 The cron at `/api/cron/notifications` runs daily at 07:00 UTC (see `vercel.json`). It scans for targets due tomorrow / past due and mints `target_due_soon` / `target_overdue` notifications. Idempotent — partial unique indexes in the `add_notifications` migration prevent duplicates if the cron re-runs the same day.
+
+### Weekly team digest
+
+A second cron at `/api/cron/team-digest` runs Mondays at 08:00 UTC. For every non-archived team it builds a structured weekly digest (completed last week, in-progress, blocked, overdue, stalled owners, per-target progress) and mints a `team_digest` notification for each team admin.
+
+If `ANTHROPIC_API_KEY` is set, the cron also calls Claude (Opus 4.7 by default — see `MODEL_ID` in `lib/notifications/llm-summary.ts` if you want to swap for Haiku 4.5) to produce a 1-2 sentence English summary and 0-3 specific "what to ask the team next" suggestions, stored on the same notification payload. The inbox card renders both — AI summary at the top of the expanded view, structured sections below. Failures (timeout, refusal, no key) degrade silently to the structured-only view.
+
+### Stale-data GC
+
+A third cron at `/api/cron/gc-stale-data` runs daily at 03:00 UTC. It deletes rows that are bounded by application contract but unbounded by schema:
+
+- **`applied_mutations`** — L2 idempotency cache. TTL 30 days. The L2 client queue purges resolved entries after 30 seconds, so any 30-day row is well past useful; the GC just keeps the table bounded. A past-TTL retry misses the lookup and the mutation re-applies — by design.
+- **`password_reset_tokens`** — auth tokens. TTL 7 days. Active TTL is 1 hour (`expiresAt`); the 7-day cutoff just bounds the table against high-volume password-reset campaigns. Tokens are stored as sha256 hashes, so old rows have no inherent secrecy concern beyond table size.
+
+The two deletes run independently via `Promise.allSettled` — one failing doesn't block the other. Response payload reports per-table counts (and any error code).
 
 To test the cron locally:
 ```powershell

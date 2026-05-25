@@ -39,8 +39,6 @@ import {
   getOrCreatePreferences,
   listNotificationsForUser,
 } from "@/lib/db/queries/notifications";
-import { getTargetsForPlan } from "@/lib/db/queries/targets";
-
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
@@ -134,6 +132,10 @@ export async function GET(req: Request) {
         id: true,
         planId: true,
         workspaceId: true,
+        teamId: true,
+        cadence: true,
+        startsOn: true,
+        endsOn: true,
         title: true,
         notes: true,
         status: true,
@@ -148,17 +150,41 @@ export async function GET(req: Request) {
       },
     });
   } else {
-    // Walk plan-by-plan via the existing helper that already includes
-    // owner. Output shape matches the delta select above.
-    const arrays = await Promise.all(
-      plans.map((p) => getTargetsForPlan(session.workspaceId, p.id)),
-    );
-    targetRows = arrays.flat();
+    // Workspace-scoped — covers both v1 (plan-bound) and v2 (no plan,
+    // team + cadence instead) targets in one query. The previous
+    // plan-by-plan walk silently dropped every v2 target.
+    targetRows = await prisma.target.findMany({
+      where: { workspaceId: session.workspaceId },
+      select: {
+        id: true,
+        planId: true,
+        workspaceId: true,
+        teamId: true,
+        cadence: true,
+        startsOn: true,
+        endsOn: true,
+        title: true,
+        notes: true,
+        status: true,
+        dueDate: true,
+        completedAt: true,
+        ownerUserId: true,
+        carriedOverFrom: true,
+        createdBy: true,
+        createdAt: true,
+        updatedAt: true,
+        owner: { select: { id: true, name: true, email: true } },
+      },
+    });
   }
   const targets = targetRows.map((t) => ({
     id: t.id,
     planId: t.planId,
     workspaceId: t.workspaceId,
+    teamId: t.teamId,
+    cadence: t.cadence,
+    startsOn: t.startsOn ? t.startsOn.toISOString() : null,
+    endsOn: t.endsOn ? t.endsOn.toISOString() : null,
     title: t.title,
     notes: t.notes,
     status: t.status,
@@ -168,6 +194,50 @@ export async function GET(req: Request) {
     ownerName: t.owner?.name ?? null,
     createdBy: t.createdBy,
     carriedOverFrom: t.carriedOverFrom,
+    createdAt: t.createdAt.toISOString(),
+    updatedAt: t.updatedAt.toISOString(),
+  }));
+
+  // --- Tasks ------------------------------------------------------
+  // v2 leaf execution unit. Same delta strategy as targets: filter on
+  // updatedAt > since in delta mode, full workspace scan otherwise.
+  // Includes the assignee join for the assigneeName field the local
+  // store carries.
+  const taskRows = await prisma.task.findMany({
+    where: {
+      workspaceId: session.workspaceId,
+      ...(isDelta ? { updatedAt: { gt: since } } : {}),
+    },
+    select: {
+      id: true,
+      targetId: true,
+      workspaceId: true,
+      title: true,
+      notes: true,
+      status: true,
+      dueDate: true,
+      dueTime: true,
+      completedAt: true,
+      assigneeUserId: true,
+      assignee: { select: { id: true, name: true } },
+      createdBy: true,
+      createdAt: true,
+      updatedAt: true,
+    },
+  });
+  const tasks = taskRows.map((t) => ({
+    id: t.id,
+    targetId: t.targetId,
+    workspaceId: t.workspaceId,
+    title: t.title,
+    notes: t.notes,
+    status: t.status,
+    dueDate: t.dueDate ? t.dueDate.toISOString() : null,
+    dueTime: t.dueTime,
+    completedAt: t.completedAt ? t.completedAt.toISOString() : null,
+    assigneeUserId: t.assigneeUserId,
+    assigneeName: t.assignee?.name ?? null,
+    createdBy: t.createdBy,
     createdAt: t.createdAt.toISOString(),
     updatedAt: t.updatedAt.toISOString(),
   }));
@@ -211,6 +281,8 @@ export async function GET(req: Request) {
     kind: n.kind,
     targetId: n.targetId,
     targetTitle: n.target?.title ?? null,
+    taskId: n.taskId,
+    taskTitle: n.task?.title ?? null,
     planId: n.planId,
     planName: n.plan?.name ?? null,
     actorUserId: n.actorUserId,
@@ -273,6 +345,7 @@ export async function GET(req: Request) {
     members: localMembers,
     plans,
     targets,
+    tasks,
     activity,
     notifications: localNotifications,
     unreadCount,
@@ -285,6 +358,8 @@ export async function GET(req: Request) {
       notifyTargetOverdue: preferences.notifyTargetOverdue,
       notifyTargetCompletedByOther: preferences.notifyTargetCompletedByOther,
       notifyPlanActivity: preferences.notifyPlanActivity,
+      notifyTeamDigest: preferences.notifyTeamDigest,
+      notifyWorkspaceDigestRollup: preferences.notifyWorkspaceDigestRollup,
     },
     tombstones,
   });

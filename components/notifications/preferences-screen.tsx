@@ -20,6 +20,8 @@ type Prefs = {
   notifyTargetOverdue: boolean;
   notifyTargetCompletedByOther: boolean;
   notifyPlanActivity: boolean;
+  notifyTeamDigest: boolean;
+  notifyWorkspaceDigestRollup: boolean;
 };
 
 type PerKindKey = Exclude<keyof Prefs, "pushEnabled" | "hasPushSubscription">;
@@ -33,6 +35,16 @@ const PER_KIND_ROWS: { key: PerKindKey; label: string; hint?: string }[] = [
     key: "notifyPlanActivity",
     label: "Any activity in plans I'm part of",
     hint: "Can be noisy",
+  },
+  {
+    key: "notifyTeamDigest",
+    label: "Weekly team digest",
+    hint: "Mondays — sent only if you're a team admin",
+  },
+  {
+    key: "notifyWorkspaceDigestRollup",
+    label: "Weekly workspace rollup",
+    hint: "Mondays — opt-in bundle of every team's digest (workspace admins)",
   },
 ];
 

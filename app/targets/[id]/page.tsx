@@ -9,9 +9,11 @@ import {
   getTargetById,
   getWorkspaceMembers,
 } from "@/lib/db/queries/targets";
+import { getTasksForTarget } from "@/lib/db/queries/tasks";
 import { countUnreadForUser } from "@/lib/db/queries/notifications";
 import { TargetDetailScreen } from "@/components/target-detail/target-detail-screen";
 import { toClientTarget } from "@/components/current-plan/types";
+import type { ClientTask } from "@/components/target-detail/types";
 
 export async function generateMetadata({
   params,
@@ -44,19 +46,26 @@ export default async function TargetDetailPage({
   const target = await getTargetById(session.workspaceId, id);
   if (!target) notFound();
 
-  const [workspace, activity, members, plan, unreadCount] = await Promise.all([
-    prisma.workspace.findUnique({
-      where: { id: session.workspaceId },
-      select: { name: true },
-    }),
-    getTargetActivity(session.workspaceId, target.id),
-    getWorkspaceMembers(session.workspaceId),
-    getPlanById(session.workspaceId, target.planId),
-    countUnreadForUser({
-      workspaceId: session.workspaceId,
-      userId: session.userId,
-    }),
-  ]);
+  const [workspace, activity, members, plan, unreadCount, tasks] =
+    await Promise.all([
+      prisma.workspace.findUnique({
+        where: { id: session.workspaceId },
+        select: { name: true },
+      }),
+      getTargetActivity(session.workspaceId, target.id),
+      getWorkspaceMembers(session.workspaceId),
+      // v2 targets have no plan — skip the lookup and let `plan` stay
+      // null. The read-only state derives from the plan when present;
+      // v2 targets are always writable until cadence-aware locking lands.
+      target.planId
+        ? getPlanById(session.workspaceId, target.planId)
+        : Promise.resolve(null),
+      countUnreadForUser({
+        workspaceId: session.workspaceId,
+        userId: session.userId,
+      }),
+      getTasksForTarget(session.workspaceId, target.id),
+    ]);
 
   if (!workspace) redirect("/signin");
   const readOnly = plan ? isPlanReadOnly(plan) : false;
@@ -80,6 +89,22 @@ export default async function TargetDetailPage({
         userId: m.user.id,
         name: m.user.name,
         email: m.user.email,
+      }))}
+      initialTasks={tasks.map<ClientTask>((t) => ({
+        id: t.id,
+        targetId: t.targetId,
+        workspaceId: t.workspaceId,
+        title: t.title,
+        notes: t.notes,
+        status: t.status,
+        dueDate: t.dueDate ? t.dueDate.toISOString() : null,
+        dueTime: t.dueTime,
+        completedAt: t.completedAt ? t.completedAt.toISOString() : null,
+        assigneeUserId: t.assigneeUserId,
+        assigneeName: t.assignee?.name ?? null,
+        createdBy: t.createdBy,
+        createdAt: t.createdAt.toISOString(),
+        updatedAt: t.updatedAt.toISOString(),
       }))}
       readOnly={readOnly}
       unreadCount={unreadCount}

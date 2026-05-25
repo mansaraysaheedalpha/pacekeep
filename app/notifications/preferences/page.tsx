@@ -22,6 +22,8 @@ export default async function PreferencesPage() {
         notifyTargetOverdue: prefs.notifyTargetOverdue,
         notifyTargetCompletedByOther: prefs.notifyTargetCompletedByOther,
         notifyPlanActivity: prefs.notifyPlanActivity,
+        notifyTeamDigest: prefs.notifyTeamDigest,
+        notifyWorkspaceDigestRollup: prefs.notifyWorkspaceDigestRollup,
       }}
     />
   );

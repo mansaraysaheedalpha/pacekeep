@@ -35,7 +35,9 @@ export async function listMembers(workspaceId: string): Promise<WorkspaceMemberR
 export type OrphanedTargetRow = {
   id: string;
   title: string;
-  planId: string;
+  // Nullable as of the v2 write path — orphaned v2 targets have no
+  // plan, just a team + cadence. UI renders accordingly.
+  planId: string | null;
   ownerUserId: string;
   ownerName: string | null;
 };

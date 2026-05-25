@@ -107,6 +107,12 @@ export function NewTargetSheet({
           id: res.clientOpId,
           planId,
           workspaceId,
+          // v1-shape optimistic row — created via the v1 new-target-sheet
+          // which doesn't surface team/cadence/dates yet.
+          teamId: null,
+          cadence: null,
+          startsOn: null,
+          endsOn: null,
           title: values.title,
           notes: args.notes ?? null,
           status: "todo",

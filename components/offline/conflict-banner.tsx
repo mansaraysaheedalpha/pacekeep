@@ -109,6 +109,28 @@ function describeFailure(row: QueuedMutation): string {
       return "Couldn't create target";
     case "deleteTarget":
       return "Couldn't delete target";
+    case "createTask":
+      return "Couldn't create task";
+    case "updateTask":
+      return "Couldn't save edit";
+    case "updateTaskStatus":
+      return "Couldn't change task status";
+    case "assignTask":
+      return "Couldn't reassign task";
+    case "deleteTask":
+      return "Couldn't delete task";
+    case "createTeam":
+      return "Couldn't create team";
+    case "updateTeam":
+      return "Couldn't rename team";
+    case "archiveTeam":
+      return "Couldn't archive team";
+    case "addTeamMember":
+      return "Couldn't add team member";
+    case "removeTeamMember":
+      return "Couldn't remove team member";
+    case "updateTeamMemberRole":
+      return "Couldn't change team role";
     case "markNotificationRead":
       return "Couldn't mark notification read";
   }

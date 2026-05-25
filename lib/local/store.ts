@@ -26,6 +26,7 @@ import type {
   LocalPreferences,
   LocalSyncCursor,
   LocalTarget,
+  LocalTask,
   LocalUser,
   LocalWorkspace,
 } from "./types";
@@ -37,6 +38,9 @@ const IDX = {
   plansByWorkspace: "by_workspace",
   targetsByPlan: "by_plan",
   targetsByWorkspace: "by_workspace",
+  targetsByTeam: "by_team",
+  tasksByTarget: "by_target",
+  tasksByWorkspace: "by_workspace",
   activityByTarget: "by_target_createdAt",
   notificationsByUserCreated: "by_user_workspace_createdAt",
 } as const;
@@ -106,6 +110,7 @@ function getChannel(): BroadcastChannel | null {
 export type LocalStoreEvent = {
   kind:
     | "target"
+    | "task"
     | "plan"
     | "workspace"
     | "member"
@@ -314,6 +319,17 @@ export async function listLocalTargetsForWorkspace(
   );
 }
 
+export async function listLocalTargetsForTeam(
+  teamId: string,
+): Promise<LocalTarget[]> {
+  if (isUnavailable()) return [];
+  return cursorAll<LocalTarget>(
+    STORES.targets,
+    IDX.targetsByTeam,
+    IDBKeyRange.only(teamId),
+  );
+}
+
 // Delete a temp target row + insert the server-confirmed row in ONE
 // IndexedDB transaction with a single change event. Without this,
 // createTarget's "delete temp, put real" sequence briefly orphaned the
@@ -331,6 +347,68 @@ export async function swapLocalTargetAtomically(
   });
   // Single event for the whole swap.
   emit({ kind: "target", id: next.id, workspaceId: next.workspaceId });
+}
+
+// --- Tasks ------------------------------------------------------------
+
+export async function putLocalTask(t: LocalTask): Promise<void> {
+  if (isUnavailable()) return;
+  await withStore(STORES.tasks, "readwrite", (store) => wrap(store.put(t)));
+  emit({ kind: "task", id: t.id, workspaceId: t.workspaceId });
+}
+
+export async function deleteLocalTask(id: string): Promise<void> {
+  if (isUnavailable()) return;
+  await withStore(STORES.tasks, "readwrite", (store) =>
+    wrap(store.delete(id)),
+  );
+  emit({ kind: "task", id });
+}
+
+export async function getLocalTask(id: string): Promise<LocalTask | null> {
+  if (isUnavailable()) return null;
+  return (await withStore(STORES.tasks, "readonly", (store) =>
+    wrap(store.get(id)),
+  )) as LocalTask | null;
+}
+
+export async function listLocalTasksForTarget(
+  targetId: string,
+): Promise<LocalTask[]> {
+  if (isUnavailable()) return [];
+  return cursorAll<LocalTask>(
+    STORES.tasks,
+    IDX.tasksByTarget,
+    IDBKeyRange.only(targetId),
+  );
+}
+
+export async function listLocalTasksForWorkspace(
+  workspaceId: string,
+): Promise<LocalTask[]> {
+  if (isUnavailable()) return [];
+  return cursorAll<LocalTask>(
+    STORES.tasks,
+    IDX.tasksByWorkspace,
+    IDBKeyRange.only(workspaceId),
+  );
+}
+
+// Same atomic-swap pattern as swapLocalTargetAtomically — used by the
+// L2 dispatcher's apply path when a createTask mutation resolves with
+// a real server-side id, replacing the predicted clientOpId-keyed row.
+export async function swapLocalTaskAtomically(
+  tempId: string,
+  next: LocalTask,
+): Promise<void> {
+  if (isUnavailable()) return;
+  await withStore(STORES.tasks, "readwrite", async (store) => {
+    if (tempId !== next.id) {
+      await wrapIdbRequest(store.delete(tempId));
+    }
+    await wrapIdbRequest(store.put(next));
+  });
+  emit({ kind: "task", id: next.id, workspaceId: next.workspaceId });
 }
 
 // --- Activity ---------------------------------------------------------

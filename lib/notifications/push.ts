@@ -100,6 +100,11 @@ function payloadForNotification(
   const payload = (n.payload as Record<string, unknown> | null) ?? null;
   const targetTitle =
     typeof payload?.targetTitle === "string" ? payload.targetTitle : null;
+  // Task title comes from payload only here — Notification (the bare
+  // model row) has no task join. Fan-out helpers stash it in payload
+  // exactly so push can render it without an extra query.
+  const taskTitle =
+    typeof payload?.taskTitle === "string" ? payload.taskTitle : null;
   const actorName =
     typeof payload?.actorName === "string" ? payload.actorName : null;
   const row: NotificationLikeRow = {
@@ -107,8 +112,12 @@ function payloadForNotification(
     payload,
     actorName,
     targetTitle,
+    taskTitle,
   };
   const described = describeNotification(row);
+  // Task notifications still resolve to the parent target's page —
+  // tasks live there in the UI today. When a per-task detail route
+  // lands, switch on n.taskId first.
   const url = n.targetId
     ? `/targets/${n.targetId}`
     : n.planId

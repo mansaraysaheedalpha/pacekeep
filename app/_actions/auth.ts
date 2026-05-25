@@ -135,9 +135,9 @@ export async function signUpAction(formData: FormData): Promise<AuthActionResult
         },
       });
 
-      // First member of a freshly-seeded workspace becomes admin. Otherwise
-      // there's no path to ever reach admin status from inside the app, since
-      // promoting members is itself an admin-only action.
+      // First member of a workspace becomes admin. Otherwise there's no path
+      // to ever reach admin status from inside the app, since promoting members
+      // is itself an admin-only action.
       const existingMembers = await tx.workspaceMember.count({
         where: { workspaceId: code.workspaceId },
       });

@@ -169,16 +169,18 @@ export async function drainQueue(params: {
             workspaceId: params.workspaceId,
             status: "pending",
           });
-          // For a createTarget conflict, later mutations referencing the
-          // temp id (next.clientOpId) targeted the row that just got
-          // un-created. Skip them — restoreSnapshot deleted the temp
-          // row, so the predicted apply would write a new row from
-          // partial args. Cleaner to leave the queue and let the user
-          // dismiss A; then the drain processes them and they'll fail
-          // on the server with "target not found", which surfaces a
-          // second conflict the user can also dismiss.
+          // For a createTarget / createTask conflict, later mutations
+          // that referenced the temp id (next.clientOpId) targeted the
+          // row that just got un-created. Skip them — restoreSnapshot
+          // deleted the temp row, so a re-apply would write a new row
+          // from partial args. Cleaner to leave the queue and let the
+          // user dismiss A; the drain then processes the followups and
+          // each fails on the server with "row not found", surfacing
+          // its own conflict the user dismisses individually.
           const targetIdToReplay =
-            next.action === "createTarget" ? null : next.targetId;
+            next.action === "createTarget" || next.action === "createTask"
+              ? null
+              : next.targetId;
           if (targetIdToReplay) {
             for (const m of followups) {
               if (m.clientOpId === next.clientOpId) continue;
