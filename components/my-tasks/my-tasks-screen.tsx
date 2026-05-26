@@ -42,6 +42,7 @@ export type MyTaskRow = {
   id: string;
   targetId: string;
   targetTitle: string;
+  teamName: string | null;
   title: string;
   status: TaskStatusValue;
   dueDate: string | null;
@@ -95,6 +96,7 @@ export function MyTasksScreen({
   workspaceName,
   initialTasks,
   initialTargetTitles,
+  initialTargetTeamNames,
   currentUserId,
   workspaceId,
   unreadCount = 0,
@@ -105,6 +107,12 @@ export function MyTasksScreen({
   // task store and the title map re-derives from the targets store.
   initialTasks: LocalTask[];
   initialTargetTitles: Record<string, string>;
+  // Static lookup by targetId. Team names rarely change mid-session
+  // and there's no team store in L3 (yet), so we render whatever the
+  // server passed at first paint. Tasks whose target has no team
+  // (legacy v1 plan-only targets) get null and the row hides the
+  // team chip rather than rendering "in <target> · ".
+  initialTargetTeamNames: Record<string, string | null>;
   currentUserId: string;
   workspaceId: string;
   unreadCount?: number;
@@ -129,13 +137,14 @@ export function MyTasksScreen({
         id: t.id,
         targetId: t.targetId,
         targetTitle: titles[t.targetId] ?? "",
+        teamName: initialTargetTeamNames[t.targetId] ?? null,
         title: t.title,
         status: t.status,
         dueDate: t.dueDate,
         dueTime: t.dueTime,
         completedAt: t.completedAt,
       })),
-    [liveTasks, titles],
+    [liveTasks, titles, initialTargetTeamNames],
   );
 
   const { active, done, buckets } = useMemo(() => {
@@ -432,6 +441,12 @@ function TaskItem({
         </p>
         <p className="mt-0.5 truncate text-xs text-gray-500">
           in {task.targetTitle}
+          {task.teamName ? (
+            <>
+              {" · "}
+              <span className="text-gray-600">{task.teamName}</span>
+            </>
+          ) : null}
         </p>
         {dueLine ? (
           <p

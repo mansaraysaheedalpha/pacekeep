@@ -55,11 +55,19 @@ export async function getTasksForTarget(
 
 // Cross-target task list for the "My tasks" home view: every task in
 // the workspace assigned to this user, with the parent target's title
-// joined so each row can show what it's for. Includes done tasks; the
-// UI buckets them separately.
+// AND its team name joined so each row can show "<task> · in <target>
+// · <team>". Cross-team my-tasks is the whole point of this view —
+// the team name disambiguates when the same user has work in multiple
+// teams. Includes done tasks; the UI buckets them separately.
 const taskWithTargetSelect = {
   ...taskSelect,
-  target: { select: { id: true, title: true } },
+  target: {
+    select: {
+      id: true,
+      title: true,
+      team: { select: { id: true, name: true } },
+    },
+  },
 } satisfies Prisma.TaskSelect;
 
 export type TaskWithTarget = Prisma.TaskGetPayload<{

@@ -50,8 +50,13 @@ export default async function MyTasksPage() {
   }));
 
   const initialTargetTitles: Record<string, string> = {};
+  // Targets without a team (legacy v1 targets still pinned to a Plan)
+  // map to null, which the UI renders as "No team" so the row still
+  // reads cleanly. We do not silently drop teamless tasks.
+  const initialTargetTeamNames: Record<string, string | null> = {};
   for (const t of tasks) {
     initialTargetTitles[t.targetId] = t.target.title;
+    initialTargetTeamNames[t.targetId] = t.target.team?.name ?? null;
   }
 
   return (
@@ -59,6 +64,7 @@ export default async function MyTasksPage() {
       workspaceName={workspace.name}
       initialTasks={initialTasks}
       initialTargetTitles={initialTargetTitles}
+      initialTargetTeamNames={initialTargetTeamNames}
       currentUserId={session.userId}
       workspaceId={session.workspaceId}
       unreadCount={unreadCount}

@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { Check, Copy, X } from "lucide-react";
+import { WhatsAppIcon } from "@/components/icons/whatsapp";
+import { joinCodeShareMessage, whatsappShareUrl } from "@/lib/whatsapp";
 
 // Surfaces the workspace's first/active join code to admins on the Current
 // Plan home screen so a brand-new tenant founder can copy it without
@@ -20,9 +22,11 @@ function storageKey(workspaceId: string): string {
 
 export function WelcomeCodeBanner({
   workspaceId,
+  workspaceName,
   code,
 }: {
   workspaceId: string;
+  workspaceName: string;
   code: string;
 }) {
   const [show, setShow] = useState(false);
@@ -47,6 +51,19 @@ export function WelcomeCodeBanner({
       // Older browsers / insecure contexts: silently fail. The code is still
       // visible — the user can long-press to select and copy manually.
     }
+  }
+
+  function shareOnWhatsApp() {
+    const text = joinCodeShareMessage({
+      workspaceName,
+      code,
+      origin: window.location.origin,
+    });
+    // _blank + noopener so the WhatsApp launch can't navigate Pacekeep
+    // if the deep-link fails. Which WhatsApp app (Business vs personal)
+    // opens is decided by the user's OS default — we can't override it
+    // from a web link.
+    window.open(whatsappShareUrl(text), "_blank", "noopener,noreferrer");
   }
 
   function dismiss() {
@@ -85,20 +102,18 @@ export function WelcomeCodeBanner({
         </button>
       </div>
 
-      <button
-        type="button"
-        onClick={copy}
-        aria-label={`Copy invite code ${code}`}
-        className="mt-3 flex w-full items-center justify-between gap-3 rounded-lg border border-[#2E7D45]/30 bg-white px-3 py-2.5 text-left transition-colors hover:border-[#2E7D45]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2E7D45]/40"
-      >
-        <span className="font-mono text-base font-semibold tracking-wider text-gray-900">
+      <div className="mt-3 flex w-full items-center gap-2 rounded-lg border border-[#2E7D45]/30 bg-white px-3 py-2.5">
+        <span className="flex-1 truncate font-mono text-base font-semibold tracking-wider text-gray-900">
           {code}
         </span>
-        <span
-          className={`inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium ${
+        <button
+          type="button"
+          onClick={copy}
+          aria-label={`Copy invite code ${code}`}
+          className={`inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2E7D45]/40 ${
             copied
               ? "bg-emerald-50 text-emerald-700"
-              : "bg-gray-100 text-gray-700"
+              : "bg-gray-100 text-gray-700 hover:bg-gray-200"
           }`}
         >
           {copied ? (
@@ -112,8 +127,17 @@ export function WelcomeCodeBanner({
               Copy
             </>
           )}
-        </span>
-      </button>
+        </button>
+        <button
+          type="button"
+          onClick={shareOnWhatsApp}
+          aria-label="Share invite code on WhatsApp"
+          className="inline-flex items-center gap-1.5 rounded-md bg-[#25D366]/10 px-2 py-1 text-xs font-medium text-[#128C3D] transition-colors hover:bg-[#25D366]/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#25D366]/40"
+        >
+          <WhatsAppIcon className="h-3.5 w-3.5" />
+          Share
+        </button>
+      </div>
     </aside>
   );
 }

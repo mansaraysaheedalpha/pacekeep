@@ -6,11 +6,11 @@ import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
   Archive,
-  MessageCircle,
   MoreVertical,
   Plus,
   Target,
 } from "lucide-react";
+import { WhatsAppIcon } from "@/components/icons/whatsapp";
 
 import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -219,9 +219,9 @@ export function TeamDetailScreen({
           aria-label="Share team on WhatsApp"
           title="Share team on WhatsApp"
           onClick={onShareOnWhatsApp}
-          className="grid h-10 w-10 place-items-center rounded-full text-gray-500 hover:bg-emerald-50 hover:text-emerald-600"
+          className="grid h-10 w-10 place-items-center rounded-full hover:bg-[#25D366]/10"
         >
-          <MessageCircle className="h-5 w-5" />
+          <WhatsAppIcon className="h-5 w-5" />
         </button>
       </header>
 

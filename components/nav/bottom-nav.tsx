@@ -3,27 +3,39 @@
 import { useEffect } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Home, ListChecks, Users, Settings } from "lucide-react";
+import { Home, ListChecks, Settings } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 // Phone-first bottom tab bar. Mounted once in the root layout; the
 // component itself decides whether to render based on the route, so we
-// don't need a separate authed-layout wrapper. The four tabs match the
-// v2 mental model:
+// don't need a separate authed-layout wrapper. Three tabs match the v2
+// mental model:
 //
-//   Home       — current workspace landing (first-run team-CTA or
-//                the current-plan screen for established workspaces)
-//   My tasks   — cross-target list of work assigned to the viewer
-//   Teams      — the team list; tap to drill into a team
-//   Settings   — workspace settings (includes join codes, locale,
-//                notifications, members, archived teams)
+//   Home       — workspace landing (first-run team-CTA, or the team
+//                list once teams exist — tap a team to drill in)
+//   My tasks   — cross-team list of work assigned to the viewer
+//   Settings   — workspace settings (join codes, locale, notifications,
+//                members, archived teams)
+//
+// A separate Teams tab was tried briefly and dropped: with Home
+// showing teams already, a Teams tab was a redundant second entry
+// point. Team detail still lives at /settings/teams/<id> — that
+// pathname highlights Home so the user reads it as "drilling into
+// a team from home", not as a settings sub-page.
 //
 // Heights are tuned for a 44px minimum tap target with comfortable
 // vertical padding; safe-area-inset is added so the bar clears the
 // home indicator on iPhone X+.
 
 const TABS = [
-  { href: "/", label: "Home", icon: Home, match: (p: string) => p === "/" },
+  {
+    href: "/",
+    label: "Home",
+    icon: Home,
+    // Highlight Home when on the root OR drilled into a team's detail
+    // page, since team-detail is reached from the home team list.
+    match: (p: string) => p === "/" || p.startsWith("/settings/teams/"),
+  },
   {
     href: "/my-tasks",
     label: "My tasks",
@@ -31,22 +43,11 @@ const TABS = [
     match: (p: string) => p === "/my-tasks" || p.startsWith("/my-tasks/"),
   },
   {
-    href: "/teams",
-    label: "Teams",
-    icon: Users,
-    // Highlight Teams when the user is on the team list OR drilled into
-    // a team detail page (which lives under /settings/teams/<id> for
-    // historical reasons — surface continuity matters more than the URL).
-    match: (p: string) =>
-      p === "/teams" ||
-      p.startsWith("/teams/") ||
-      p.startsWith("/settings/teams/"),
-  },
-  {
     href: "/settings",
     label: "Settings",
     icon: Settings,
-    // Exact /settings (and nested settings pages that aren't team detail).
+    // Exact /settings and nested settings pages, except team detail
+    // (which belongs to Home conceptually — handled above).
     match: (p: string) =>
       (p === "/settings" || p.startsWith("/settings/")) &&
       !p.startsWith("/settings/teams/"),

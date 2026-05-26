@@ -62,7 +62,11 @@ export function NoTeamsHome({
       </header>
 
       {welcomeCode ? (
-        <WelcomeCodeBanner workspaceId={workspaceId} code={welcomeCode} />
+        <WelcomeCodeBanner
+          workspaceId={workspaceId}
+          workspaceName={workspaceName}
+          code={welcomeCode}
+        />
       ) : null}
 
       <div className="flex flex-1 flex-col items-center justify-center px-6 py-12 text-center">

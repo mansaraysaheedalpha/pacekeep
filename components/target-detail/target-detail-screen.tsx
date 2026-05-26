@@ -38,6 +38,7 @@ import { StatusPicker } from "./status-picker";
 import { TasksSection } from "./tasks-section";
 import type { ClientActivityRow, ClientTask } from "./types";
 import { targetShareMessage, whatsappShareUrl } from "@/lib/whatsapp";
+import { WhatsAppIcon } from "@/components/icons/whatsapp";
 import { showNetworkErrorToast, showToast } from "@/components/ui/toast";
 import { dispatchMutation } from "@/lib/offline/drain";
 import {
@@ -614,8 +615,9 @@ export function TargetDetailScreen({
             <button
               type="button"
               onClick={onShareOnWhatsApp}
-              className="flex w-full items-center rounded-lg px-3 py-3 text-left text-sm font-medium text-gray-800 hover:bg-gray-50"
+              className="flex w-full items-center gap-2 rounded-lg px-3 py-3 text-left text-sm font-medium text-gray-800 hover:bg-gray-50"
             >
+              <WhatsAppIcon className="h-4 w-4" />
               Share on WhatsApp
             </button>
           </li>
