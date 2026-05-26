@@ -4,6 +4,7 @@ import "./globals.css";
 import { Providers } from "./providers";
 import { ServiceWorkerRegistrar } from "./sw-registrar";
 import { DrainControllerServer } from "./drain-controller-server";
+import { BottomNav } from "@/components/nav/bottom-nav";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -82,7 +83,10 @@ export default async function RootLayout({
         >
           Skip to main content
         </a>
-        <Providers>{children}</Providers>
+        <Providers>
+          {children}
+          <BottomNav />
+        </Providers>
         <ServiceWorkerRegistrar />
         {/* Drains pending offline mutations on mount + every online event.
             Renders nothing; pulls the active session server-side. */}

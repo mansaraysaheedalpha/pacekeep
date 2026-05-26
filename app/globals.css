@@ -19,3 +19,11 @@ body {
   color: var(--foreground);
   font-family: var(--font-sans), system-ui, -apple-system, "Segoe UI", sans-serif;
 }
+
+/* When the bottom-nav bar is mounted (set by components/nav/bottom-nav.tsx
+   on routes where it renders), every <main> on the page reserves room
+   for it so the bar never covers content. Auth pages, the offline shell,
+   and detail screens leave the attribute off and pad themselves freely. */
+html[data-bottom-nav="true"] main {
+  padding-bottom: calc(3.5rem + env(safe-area-inset-bottom));
+}

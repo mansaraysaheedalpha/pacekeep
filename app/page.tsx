@@ -13,6 +13,7 @@ import { listJoinCodes } from "@/lib/db/queries/join-codes";
 import { countUnreadForUser } from "@/lib/db/queries/notifications";
 import { CurrentPlanScreen } from "@/components/current-plan/current-plan-screen";
 import { NoPlanHome } from "@/components/current-plan/no-plan-home";
+import { NoTeamsHome } from "@/components/current-plan/no-teams-home";
 import { toClientTarget } from "@/components/current-plan/types";
 
 export const metadata: Metadata = { title: "Current Plan" };
@@ -21,7 +22,7 @@ export default async function HomePage() {
   const session = await getOptionalSession();
   if (!session) redirect("/signin");
 
-  const [workspace, plan, memberships, unreadCount] = await Promise.all([
+  const [workspace, plan, memberships, unreadCount, teamCount] = await Promise.all([
     prisma.workspace.findUnique({
       where: { id: session.workspaceId },
       select: { id: true, name: true },
@@ -31,6 +32,12 @@ export default async function HomePage() {
     countUnreadForUser({
       workspaceId: session.workspaceId,
       userId: session.userId,
+    }),
+    // Drives the first-run team-CTA branch below. Counts only active
+    // teams so a workspace whose teams are all archived still sees the
+    // empty state (and re-prompts the admin to create a new one).
+    prisma.team.count({
+      where: { workspaceId: session.workspaceId, archivedAt: null },
     }),
   ]);
 
@@ -50,6 +57,24 @@ export default async function HomePage() {
     const { active } = await listJoinCodes(session.workspaceId);
     // listJoinCodes orders by createdAt DESC — pick the newest active code.
     welcomeCode = active[0]?.code ?? null;
+  }
+
+  // v2 first-run: zero teams → single CTA "Create your first team".
+  // This deliberately takes precedence over the no-plan branch so brand-new
+  // workspaces don't see a "Create your first plan" CTA that bypasses the
+  // team-as-organizing-unit mental model.
+  if (teamCount === 0) {
+    return (
+      <NoTeamsHome
+        workspaceId={workspace.id}
+        workspaceName={workspace.name}
+        workspaceMemberships={workspaceMemberships}
+        currentUserId={session.userId}
+        unreadCount={unreadCount}
+        welcomeCode={welcomeCode}
+        isAdmin={session.role === "admin"}
+      />
+    );
   }
 
   if (!plan) {
