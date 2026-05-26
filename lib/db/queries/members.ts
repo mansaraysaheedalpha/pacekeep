@@ -26,98 +26,10 @@ export async function listMembers(workspaceId: string): Promise<WorkspaceMemberR
   }));
 }
 
-// Targets in `workspaceId` whose owner_user_id points at someone who is
-// no longer a member of this workspace. Happens when a member is
-// removed or leaves while still owning targets — the cron skips
-// notifying them (good) but admins had no UI to see or fix the orphans.
-//
-// Returns target rows + the ex-owner's name (for the banner copy).
-export type OrphanedTargetRow = {
-  id: string;
-  title: string;
-  // Nullable as of the v2 write path — orphaned v2 targets have no
-  // plan, just a team + cadence. UI renders accordingly.
-  planId: string | null;
-  ownerUserId: string;
-  ownerName: string | null;
-};
-
-export async function listOrphanedTargets(
-  workspaceId: string,
-): Promise<OrphanedTargetRow[]> {
-  // Two-step: get all owned targets in this workspace, then subtract
-  // those whose owner is still a member. Prisma doesn't have a clean
-  // NOT-IN-RELATION filter; the two queries are cheap at our scale.
-  const targets = await prisma.target.findMany({
-    where: {
-      workspaceId,
-      ownerUserId: { not: null },
-    },
-    select: {
-      id: true,
-      title: true,
-      planId: true,
-      ownerUserId: true,
-      owner: { select: { name: true } },
-    },
-  });
-  if (targets.length === 0) return [];
-
-  const ownerIds = Array.from(
-    new Set(targets.map((t) => t.ownerUserId).filter((id): id is string => !!id)),
-  );
-
-  const memberRows = await prisma.workspaceMember.findMany({
-    where: { workspaceId, userId: { in: ownerIds } },
-    select: { userId: true },
-  });
-  const stillMember = new Set(memberRows.map((m) => m.userId));
-
-  return targets
-    .filter((t) => t.ownerUserId && !stillMember.has(t.ownerUserId))
-    .map((t) => ({
-      id: t.id,
-      title: t.title,
-      planId: t.planId,
-      ownerUserId: t.ownerUserId as string,
-      ownerName: t.owner?.name ?? null,
-    }));
-}
-
-// Bulk-unassign every orphaned target in this workspace. Returns the
-// count for the UI's toast.
-export async function unassignOrphanedTargets(
-  workspaceId: string,
-): Promise<number> {
-  const orphans = await listOrphanedTargets(workspaceId);
-  if (orphans.length === 0) return 0;
-  await prisma.target.updateMany({
-    where: { id: { in: orphans.map((o) => o.id) }, workspaceId },
-    data: { ownerUserId: null },
-  });
-  // Write an activity row per target so the history records the
-  // automatic-style unassign. Best-effort; we don't fail the action
-  // if the activity writes fail.
-  try {
-    await prisma.targetActivity.createMany({
-      data: orphans.map((o) => ({
-        workspaceId,
-        targetId: o.id,
-        userId: null,
-        action: "assigned" as const,
-        payload: {
-          from: o.ownerUserId,
-          to: null,
-          toName: null,
-          reason: "ex_member_cleanup",
-        },
-      })),
-    });
-  } catch (_err) {
-    // ignore — the target rows are updated; activity is decoration.
-  }
-  return orphans.length;
-}
+// listOrphanedTargets / unassignOrphanedTargets were dropped along
+// with Target.ownerUserId (migration 20260526000000). Targets are
+// team-owned and don't carry an individual owner, so "ex-member still
+// owns this target" is no longer a state that can exist.
 
 async function countAdmins(
   workspaceId: string,

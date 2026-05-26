@@ -8,15 +8,11 @@ import { timingSafeEqual } from "crypto";
 
 import { todayUtc } from "@/lib/date";
 import {
-  findTargetsDueOn,
-  findTargetsOverdue,
   findTasksDueOn,
   findTasksOverdue,
   isMemberOfWorkspace,
 } from "@/lib/db/queries/notifications";
 import {
-  notifyTargetDueSoon,
-  notifyTargetOverdue,
   notifyTaskDueSoon,
   notifyTaskOverdue,
 } from "@/lib/notifications/fan-out";
@@ -49,14 +45,11 @@ export async function GET(req: NextRequest) {
   const today = todayUtc(now);
   const tomorrow = new Date(today.getTime() + 24 * 60 * 60 * 1000);
 
-  const [
-    targetsDueTomorrow,
-    targetsOverdue,
-    tasksDueTomorrow,
-    tasksOverdue,
-  ] = await Promise.all([
-    findTargetsDueOn(tomorrow),
-    findTargetsOverdue(today),
+  // v2: targets no longer have an individual owner, so per-target
+  // due-soon / overdue notifications were dropped. The weekly
+  // team-digest still surfaces target-level state; intra-window
+  // accountability lives on tasks (each has an assignee + dueDate).
+  const [tasksDueTomorrow, tasksOverdue] = await Promise.all([
     findTasksDueOn(tomorrow),
     findTasksOverdue(today),
   ]);
@@ -64,49 +57,8 @@ export async function GET(req: NextRequest) {
   const minted = [];
   let skippedExMember = 0;
 
-  for (const t of targetsDueTomorrow) {
-    if (!t.ownerUserId) continue;
-    const stillMember = await isMemberOfWorkspace({
-      workspaceId: t.workspaceId,
-      userId: t.ownerUserId,
-    });
-    if (!stillMember) {
-      skippedExMember++;
-      continue;
-    }
-    const n = await notifyTargetDueSoon({
-      workspaceId: t.workspaceId,
-      targetId: t.id,
-      planId: t.planId,
-      targetTitle: t.title,
-      ownerUserId: t.ownerUserId,
-    });
-    if (n) minted.push(n);
-  }
-
-  for (const t of targetsOverdue) {
-    if (!t.ownerUserId) continue;
-    const stillMember = await isMemberOfWorkspace({
-      workspaceId: t.workspaceId,
-      userId: t.ownerUserId,
-    });
-    if (!stillMember) {
-      skippedExMember++;
-      continue;
-    }
-    const n = await notifyTargetOverdue({
-      workspaceId: t.workspaceId,
-      targetId: t.id,
-      planId: t.planId,
-      targetTitle: t.title,
-      ownerUserId: t.ownerUserId,
-    });
-    if (n) minted.push(n);
-  }
-
-  // v2 leaves — tasks. Same ex-member filter as the target loop, and
-  // the per-(user, task) partial unique indexes give us free dedupe
-  // when the cron is retried within the same day.
+  // v2 leaves — tasks. The per-(user, task) partial unique indexes give
+  // us free dedupe when the cron is retried within the same day.
   for (const t of tasksDueTomorrow) {
     if (!t.assigneeUserId) continue;
     const stillMember = await isMemberOfWorkspace({
@@ -155,8 +107,6 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({
     ok: true,
     scanned: {
-      targetsDueTomorrow: targetsDueTomorrow.length,
-      targetsOverdue: targetsOverdue.length,
       tasksDueTomorrow: tasksDueTomorrow.length,
       tasksOverdue: tasksOverdue.length,
     },

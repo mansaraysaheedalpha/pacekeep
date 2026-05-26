@@ -118,13 +118,14 @@ export type UpdatePlanOutput = z.output<typeof updatePlanSchema>;
 // queueing fires the action from the drain loop.
 const clientOpId = z.string().uuid().optional();
 
-// createTargetSchema accepts EITHER:
-//   • v1 shape: planId (the legacy monthly time-window container), OR
-//   • v2 shape: teamId + cadence + startsOn + endsOn (the team-owned,
-//     explicitly-cadenced target — see RESTRUCTURE.md).
-// The refine below enforces "at least one of those shapes is complete."
-// Existing v1 callers keep working unchanged; new code uses the v2
-// fields and may pass planId as undefined.
+// createTargetSchema (v2): every target attaches to a team and carries
+// an explicit cadence + (startsOn, endsOn) window. The owner_user_id
+// and dueDate fields were dropped in migration 20260526000000 — teams
+// are the unit of ownership and endsOn is the de-facto due date.
+//
+// Legacy v1 planId is still accepted for back-compat with existing
+// rows but no UI mints planId anymore; targets without a team are now
+// only possible through historical data.
 export const createTargetSchema = z
   .object({
     planId: z.string().optional(),
@@ -138,8 +139,6 @@ export const createTargetSchema = z
       .min(1, "Title is required.")
       .max(200, "Title is too long."),
     notes: z.string().max(5000).optional(),
-    ownerUserId: optionalCuid,
-    dueDate: optionalDateOnly,
     clientOpId,
   })
   .refine(
@@ -155,7 +154,7 @@ export const createTargetSchema = z
     },
     {
       message:
-        "Pick a team and cadence (or supply a legacy planId) before saving.",
+        "Pick a team and cadence before saving.",
       path: ["teamId"],
     },
   )
@@ -167,24 +166,17 @@ export const createTargetSchema = z
 export type CreateTargetInput = z.input<typeof createTargetSchema>;
 export type CreateTargetOutput = z.output<typeof createTargetSchema>;
 
-// updateTargetSchema is a patch shape. Every v1 + v2 field is optional;
-// the server applies whichever the client sent and leaves the rest
+// updateTargetSchema is a patch shape. Every field is optional; the
+// server applies whichever the client sent and leaves the rest
 // untouched. `teamId: null` is allowed and re-orphans the target from
 // any team. Cadence + dates can be patched independently — the server
-// rejects start>end via the refine below.
+// rejects start>end via the refine below. dueDate and ownerUserId
+// were dropped in migration 20260526000000.
 export const updateTargetSchema = z
   .object({
     id: z.string().min(1),
     title: z.string().trim().min(1).max(200).optional(),
     notes: z.string().max(5000).nullable().optional(),
-    dueDate: z
-      .union([z.string().regex(/^\d{4}-\d{2}-\d{2}$/), z.null()])
-      .optional()
-      .transform((v) => {
-        if (v === undefined) return undefined;
-        if (v === null) return null;
-        return new Date(`${v}T00:00:00.000Z`);
-      }),
     teamId: z
       .union([z.string().min(1), z.null()])
       .optional()
@@ -225,14 +217,9 @@ export const updateTargetStatusSchema = z.object({
 });
 export type UpdateTargetStatusInput = z.input<typeof updateTargetStatusSchema>;
 
-export const assignTargetSchema = z.object({
-  id: z.string().min(1),
-  ownerUserId: z
-    .union([z.string().min(1), z.null()])
-    .transform((v) => (v === "" ? null : v)),
-  clientOpId,
-});
-export type AssignTargetInput = z.input<typeof assignTargetSchema>;
+// assignTargetSchema was dropped along with Target.ownerUserId (migration
+// 20260526000000). Tasks still have their own assignTaskSchema for
+// assignee-level accountability.
 
 export const deleteTargetSchema = z.object({
   id: z.string().min(1),

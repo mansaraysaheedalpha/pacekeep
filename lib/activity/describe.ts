@@ -91,8 +91,11 @@ export function describeActivity(row: ActivityLikeRow): string {
         const keys = Object.keys(changed);
         if (keys.length === 1) {
           if (keys[0] === "title") return "Renamed the target";
-          if (keys[0] === "dueDate") return "Changed the due date";
           if (keys[0] === "notes") return "Updated the notes";
+          if (keys[0] === "endsOn") return "Changed the end date";
+          if (keys[0] === "startsOn") return "Changed the start date";
+          if (keys[0] === "cadence") return "Changed the cadence";
+          if (keys[0] === "teamId") return "Moved to a different team";
         }
       }
       return "Updated the target";

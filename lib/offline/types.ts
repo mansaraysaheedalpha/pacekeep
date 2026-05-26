@@ -11,7 +11,6 @@
 export const QUEUEABLE_ACTIONS = [
   "updateTargetStatus",
   "updateTarget",
-  "assignTarget",
   "createTarget",
   "deleteTarget",
   // v2 task mutations. Same predicted-apply + snapshot-rollback contract

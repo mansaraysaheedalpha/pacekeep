@@ -51,7 +51,8 @@ export type LocalTarget = {
   planId: string | null;
   workspaceId: string;
   // v2: team-owning + cadence + date window. All nullable for v1
-  // back-compat (v1 targets had only planId).
+  // back-compat (v1 targets had only planId). endsOn doubles as the
+  // de-facto due date — there's no separate dueDate field anymore.
   teamId: string | null;
   cadence: TargetCadenceValue | null;
   startsOn: string | null;
@@ -59,10 +60,7 @@ export type LocalTarget = {
   title: string;
   notes: string | null;
   status: TargetStatusValue;
-  dueDate: string | null;
   completedAt: string | null;
-  ownerUserId: string | null;
-  ownerName: string | null;
   createdBy: string | null;
   carriedOverFrom: string | null;
   createdAt: string;

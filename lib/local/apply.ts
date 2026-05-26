@@ -67,9 +67,8 @@ export type ApplyParams = {
 // nested objects. This type captures what we actually receive on the
 // client, not what Prisma claims to return.
 //
-// planId is nullable since v2 (targets attach to a team + cadence
-// instead of a plan). teamId / cadence / startsOn / endsOn carry the
-// v2 grouping data.
+// v2 (migration 20260526000000): no more target-level ownerUserId or
+// dueDate. Targets are team-owned (teamId) and endsOn is the due date.
 type ServerTargetShape = {
   id: string;
   planId: string | null;
@@ -81,14 +80,11 @@ type ServerTargetShape = {
   title: string;
   notes: string | null;
   status: TargetStatusValue;
-  dueDate: string | null;
   completedAt: string | null;
-  ownerUserId: string | null;
   carriedOverFrom: string | null;
   createdBy: string | null;
   createdAt: string;
   updatedAt: string;
-  owner?: { id: string; name: string; email: string } | null;
   creator?: { id: string; name: string } | null;
 };
 
@@ -104,10 +100,7 @@ function toLocalTarget(t: ServerTargetShape): LocalTarget {
     title: t.title,
     notes: t.notes,
     status: t.status,
-    dueDate: t.dueDate,
     completedAt: t.completedAt,
-    ownerUserId: t.ownerUserId,
-    ownerName: t.owner?.name ?? null,
     createdBy: t.createdBy,
     carriedOverFrom: t.carriedOverFrom,
     createdAt: t.createdAt,
@@ -177,9 +170,6 @@ export async function applyMutationToLocalStore(
     case "updateTarget":
       await applyUpdate(params);
       return;
-    case "assignTarget":
-      await applyAssign(params);
-      return;
     case "createTarget":
       await applyCreate(params);
       return;
@@ -244,14 +234,13 @@ async function applyUpdate(params: ApplyParams): Promise<void> {
     await putLocalTarget(toLocalTarget(params.serverResult as ServerTargetShape));
     return;
   }
-  // Accept the v2 patch fields too (teamId / cadence / startsOn /
-  // endsOn). Each is optional; undefined leaves the existing value
-  // untouched, null explicitly clears (matching the server contract).
+  // v2 patch fields (teamId / cadence / startsOn / endsOn). Each is
+  // optional; undefined leaves the existing value untouched, null
+  // explicitly clears (matching the server contract).
   const args = params.args as {
     id: string;
     title?: string;
     notes?: string | null;
-    dueDate?: string | null;
     teamId?: string | null;
     cadence?: TargetCadenceValue | null;
     startsOn?: string | null;
@@ -264,12 +253,6 @@ async function applyUpdate(params: ApplyParams): Promise<void> {
     title: args.title ?? existing.title,
     notes:
       args.notes === undefined ? existing.notes : args.notes,
-    dueDate:
-      args.dueDate === undefined
-        ? existing.dueDate
-        : args.dueDate
-          ? new Date(`${args.dueDate}T00:00:00.000Z`).toISOString()
-          : null,
     teamId: args.teamId === undefined ? existing.teamId : args.teamId,
     cadence: args.cadence === undefined ? existing.cadence : args.cadence,
     startsOn:
@@ -288,30 +271,6 @@ async function applyUpdate(params: ApplyParams): Promise<void> {
   });
 }
 
-async function applyAssign(params: ApplyParams): Promise<void> {
-  if (params.source === "server" && params.serverResult) {
-    await putLocalTarget(toLocalTarget(params.serverResult as ServerTargetShape));
-    return;
-  }
-  const args = params.args as { id: string; ownerUserId: string | null };
-  const existing = await getLocalTarget(args.id);
-  if (!existing) return;
-  // Look up owner name from local members; may be null if members haven't
-  // been hydrated yet (Slab 3 populates them). After server-confirm we'll
-  // get the canonical ownerName from serverResult.owner.name.
-  let ownerName: string | null = null;
-  if (args.ownerUserId) {
-    const members = await listLocalMembers(params.workspaceId);
-    ownerName = members.find((m) => m.userId === args.ownerUserId)?.name ?? null;
-  }
-  await putLocalTarget({
-    ...existing,
-    ownerUserId: args.ownerUserId,
-    ownerName,
-    updatedAt: new Date().toISOString(),
-  });
-}
-
 async function applyCreate(params: ApplyParams): Promise<void> {
   if (params.source === "server" && params.serverResult) {
     // Server-confirmed: swap the predicted (clientOpId) row for the
@@ -322,12 +281,9 @@ async function applyCreate(params: ApplyParams): Promise<void> {
     await swapLocalTargetAtomically(params.clientOpId, next);
     return;
   }
-  // Createtarget accepts EITHER v1 args (planId required) or v2 args
-  // (teamId + cadence + startsOn + endsOn — see createTargetSchema's
-  // .refine in lib/zod-schemas.ts). LocalTarget now carries the v2
-  // fields, so the predicted row includes them when present — the
-  // team-detail recent-targets list reads from the local store and
-  // expects them populated.
+  // createTarget v2 args: teamId + cadence + startsOn + endsOn (see
+  // createTargetSchema's .refine in lib/zod-schemas.ts). planId is
+  // accepted for back-compat only — no UI mints it anymore.
   const args = params.args as {
     planId?: string;
     teamId?: string;
@@ -336,14 +292,7 @@ async function applyCreate(params: ApplyParams): Promise<void> {
     endsOn?: string;
     title: string;
     notes?: string;
-    ownerUserId?: string;
-    dueDate?: string;
   };
-  let ownerName: string | null = null;
-  if (args.ownerUserId) {
-    const members = await listLocalMembers(params.workspaceId);
-    ownerName = members.find((m) => m.userId === args.ownerUserId)?.name ?? null;
-  }
   const now = new Date().toISOString();
   await putLocalTarget({
     id: params.clientOpId, // temporary id — replaced on server-confirm
@@ -360,12 +309,7 @@ async function applyCreate(params: ApplyParams): Promise<void> {
     title: args.title,
     notes: args.notes ?? null,
     status: "todo",
-    dueDate: args.dueDate
-      ? new Date(`${args.dueDate}T00:00:00.000Z`).toISOString()
-      : null,
     completedAt: null,
-    ownerUserId: args.ownerUserId ?? null,
-    ownerName,
     createdBy: params.userId,
     carriedOverFrom: null,
     createdAt: now,
@@ -552,7 +496,6 @@ export async function captureSnapshot(
   if (
     action === "updateTargetStatus" ||
     action === "updateTarget" ||
-    action === "assignTarget" ||
     action === "deleteTarget"
   ) {
     const id = (args as { id: string }).id;
@@ -654,7 +597,7 @@ export async function writePredictedActivity(
 
   switch (params.action) {
     case "createTarget": {
-      const args = params.args as { planId: string; title: string };
+      const args = params.args as { title: string };
       const activity: LocalActivity = {
         ...base,
         targetId: params.clientOpId,
@@ -680,35 +623,15 @@ export async function writePredictedActivity(
       await putLocalActivity(activity);
       return;
     }
-    case "assignTarget": {
-      const args = params.args as { id: string; ownerUserId: string | null };
-      const previous = await getLocalTarget(args.id);
-      let toName: string | null = null;
-      if (args.ownerUserId) {
-        const members = await listLocalMembers(params.workspaceId);
-        toName =
-          members.find((m) => m.userId === args.ownerUserId)?.name ?? null;
-      }
-      const activity: LocalActivity = {
-        ...base,
-        targetId: args.id,
-        action: "assigned",
-        payload: {
-          from: previous?.ownerUserId ?? null,
-          to: args.ownerUserId,
-          toName,
-          predicted: true,
-        },
-      };
-      await putLocalActivity(activity);
-      return;
-    }
     case "updateTarget": {
       const args = params.args as {
         id: string;
         title?: string;
         notes?: string | null;
-        dueDate?: string | null;
+        teamId?: string | null;
+        cadence?: TargetCadenceValue | null;
+        startsOn?: string | null;
+        endsOn?: string | null;
       };
       const previous = await getLocalTarget(args.id);
       // Same heuristic as the server: notes_added when only notes change
@@ -716,7 +639,10 @@ export async function writePredictedActivity(
       const fields: string[] = [];
       if (args.title !== undefined) fields.push("title");
       if (args.notes !== undefined) fields.push("notes");
-      if (args.dueDate !== undefined) fields.push("dueDate");
+      if (args.teamId !== undefined) fields.push("teamId");
+      if (args.cadence !== undefined) fields.push("cadence");
+      if (args.startsOn !== undefined) fields.push("startsOn");
+      if (args.endsOn !== undefined) fields.push("endsOn");
       const isNoteAdd =
         fields.length === 1 &&
         fields[0] === "notes" &&

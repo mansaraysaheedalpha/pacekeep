@@ -10,7 +10,6 @@ import {
   Plus,
   Target,
 } from "lucide-react";
-import { WhatsAppIcon } from "@/components/icons/whatsapp";
 
 import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -33,7 +32,6 @@ import {
   type WorkspaceMemberOption,
 } from "./add-team-member-sheet";
 import { NewTeamTargetSheet } from "./new-team-target-sheet";
-import { teamShareMessage, whatsappShareUrl } from "@/lib/whatsapp";
 
 export type TeamDetailMember = {
   userId: string;
@@ -183,20 +181,6 @@ export function TeamDetailScreen({
 
   const isArchived = !!team.archivedAt;
 
-  // Share the team detail link via WhatsApp. Anyone in the workspace
-  // can do this — recipients (already authed teammates) land directly
-  // on the team detail; non-authed recipients bounce through /signin.
-  function onShareOnWhatsApp() {
-    const origin =
-      typeof window !== "undefined" ? window.location.origin : "";
-    const text = teamShareMessage({
-      teamName: team.name,
-      origin,
-      teamId: team.id,
-    });
-    window.open(whatsappShareUrl(text), "_blank", "noopener,noreferrer");
-  }
-
   return (
     <main
       id="main"
@@ -214,15 +198,7 @@ export function TeamDetailScreen({
         <h1 className="truncate text-base font-semibold text-gray-900">
           {workspaceName}
         </h1>
-        <button
-          type="button"
-          aria-label="Share team on WhatsApp"
-          title="Share team on WhatsApp"
-          onClick={onShareOnWhatsApp}
-          className="grid h-10 w-10 place-items-center rounded-full hover:bg-[#25D366]/10"
-        >
-          <WhatsAppIcon className="h-5 w-5" />
-        </button>
+        <span className="w-10" aria-hidden />
       </header>
 
       {bannerError ? (

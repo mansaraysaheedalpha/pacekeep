@@ -399,10 +399,8 @@ export async function getUserTeamMemberships(
 // Recent active targets attached to this team. Used by the team detail
 // screen to render an inline list under the member roster. Ordered by
 // most-recently-updated so newly-created or freshly-touched ones bubble
-// up. Archived plans' targets still appear here — archive-state at the
-// target level is a future concept tied to cadence rollover.
-// Now returns the full target shape the team-detail page hands to
-// the L3 LocalTarget seed — owner relation included for ownerName.
+// up. Returns the full target shape the team-detail page hands to the
+// L3 LocalTarget seed.
 export async function getTargetsForTeam(
   workspaceId: string,
   teamId: string,
@@ -421,14 +419,11 @@ export async function getTargetsForTeam(
       title: true,
       notes: true,
       status: true,
-      dueDate: true,
       completedAt: true,
-      ownerUserId: true,
       carriedOverFrom: true,
       createdBy: true,
       createdAt: true,
       updatedAt: true,
-      owner: { select: { id: true, name: true } },
     },
     orderBy: [{ updatedAt: "desc" }],
     take: limit,

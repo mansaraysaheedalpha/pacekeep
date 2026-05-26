@@ -1,0 +1,86 @@
+refactor(v2): targets are team-owned — drop ownerUserId, dueDate, share
+
+Three v2 cleanups in one pass. All driven by the realization that the
+previous shape carried v1 vestiges that no longer matched the team-
+owned mental model.
+
+Schema (migration 20260526000000)
+---------------------------------
+- DROP Target.owner_user_id (and FK + index).
+- DROP Target.due_date.
+- Targets are team-owned via team_id; ends_on is the de-facto due date
+  for the cadence window. Individual accountability lives on Task
+  (assignee_user_id + due_date are unchanged).
+
+Notifications
+-------------
+- notifyTargetAssigned / notifyTargetDueSoon / notifyTargetOverdue
+  removed from lib/notifications/fan-out.ts (no owner to send to).
+- assignTargetInTx / assignTargetAction / assignTargetSchema /
+  the assignTarget L2 queue action — all removed.
+- TargetActivityAction enum stays (existing rows still readable);
+  new mints stop using "assigned".
+- NotificationKind enum values stay (target_assigned, target_due_soon,
+  target_overdue still describe existing rows). The cron in
+  app/api/cron/notifications/route.ts now scans tasks only; team
+  digest still surfaces target-level state.
+- Preferences screen drops the "plan activity" toggle (plans retired)
+  and relabels the per-kind rows as task-level since that's what
+  actually fires.
+
+Ex-member orphan-targets feature
+--------------------------------
+- listOrphanedTargets / unassignOrphanedTargets / the OrphanedTargets
+  banner / the unassignOrphanedTargetsAction — all removed. With no
+  individual owner on a target, "ex-member still owns this target"
+  is no longer a state that can exist.
+
+Target detail UI
+----------------
+- OwnerPicker sheet removed (component file deleted). The "Owner"
+  card is replaced with a non-interactive "Team" card showing the
+  parent team's name. Page passes teamName as a server prop.
+- "Due" pill now reads + writes Target.endsOn (the cadence end).
+  Cleared dates clear endsOn; otherwise updateTarget patches it.
+
+WhatsApp share — narrowed to invite codes only
+----------------------------------------------
+- Removed the share button from target detail (kebab) and team
+  detail (header). The recipient either already has workspace
+  access (just navigate) or doesn't (the link won't grant it),
+  so target/team WhatsApp shares were the weakest use case.
+- Kept on the WelcomeCodeBanner + Settings join codes (real
+  onboarding job-to-be-done).
+- lib/whatsapp.ts now exports only joinCodeShareMessage +
+  whatsappShareUrl. targetShareMessage / teamShareMessage gone.
+
+L3 + sync
+---------
+- LocalTarget / ClientTarget / ServerTargetShape no longer carry
+  ownerUserId, ownerName, dueDate.
+- toLocalTarget + toClientTarget updated.
+- apply.ts: applyAssign removed. applyUpdate accepts only the v2
+  patch fields. applyCreate accepts only v2 args (planId still
+  accepted for back-compat with already-existing v1 rows).
+- writePredictedActivity for assignTarget removed.
+- sync/pull route's target select drops the removed fields; the
+  delta/full branches were unified since they had identical selects
+  after this cleanup.
+
+Activity log
+------------
+- describeActivity for the "updated" action now pretty-prints
+  endsOn / startsOn / cadence / teamId single-field updates instead
+  of the dropped dueDate.
+
+Verification
+------------
+- tsc --noEmit: clean.
+- prisma validate: clean.
+- prisma generate: completed.
+
+Apply the migration on next deploy. The migration is destructive
+(drops two columns) but the user has confirmed data loss is fine —
+only test data exists in the workspace today.
+
+Co-Authored-By: Claude Opus 4.7 <noreply@anthropic.com>

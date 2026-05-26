@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  assignTargetAction,
   createTargetAction,
   deleteTargetAction,
   updateTargetAction,
@@ -59,10 +58,6 @@ export async function executeMutation(params: {
     case "updateTarget":
       return updateTargetAction(
         payload as Parameters<typeof updateTargetAction>[0],
-      );
-    case "assignTarget":
-      return assignTargetAction(
-        payload as Parameters<typeof assignTargetAction>[0],
       );
     case "createTarget":
       return createTargetAction(

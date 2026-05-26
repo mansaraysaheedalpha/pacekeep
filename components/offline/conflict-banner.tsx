@@ -103,8 +103,6 @@ function describeFailure(row: QueuedMutation): string {
       return "Couldn't change status";
     case "updateTarget":
       return "Couldn't save edit";
-    case "assignTarget":
-      return "Couldn't reassign";
     case "createTarget":
       return "Couldn't create target";
     case "deleteTarget":

@@ -9,18 +9,16 @@ import {
 import { prisma } from "@/lib/db/prisma";
 import type { Tx } from "@/lib/db/idempotency";
 import { todayUtc } from "@/lib/date";
-import {
-  notifyTargetAssigned,
-  notifyTargetCompletedByOther,
-} from "@/lib/notifications/fan-out";
+import { notifyTargetCompletedByOther } from "@/lib/notifications/fan-out";
 
 // Every mutation in this file writes a TargetActivity row in the same
 // transaction. If anything bypasses these helpers (which it shouldn't), the
 // activity log stops being consistent — that's the contract.
 //
 // Past / archived plans are read-only. Each mutation guard-fetches the parent
-// plan; if it's archived or its endsOn has passed, we throw PlanReadOnlyError,
-// which the action layer translates to a clean field error.
+// plan (when present); if it's archived or its endsOn has passed, we throw
+// PlanReadOnlyError, which the action layer translates to a clean field
+// error. v2 targets don't carry a plan, so this guard simply doesn't fire.
 
 export class PlanReadOnlyError extends Error {
   constructor() {
@@ -47,14 +45,11 @@ const targetSelect = {
   cadence: true,
   startsOn: true,
   endsOn: true,
-  dueDate: true,
   completedAt: true,
-  ownerUserId: true,
   carriedOverFrom: true,
   createdBy: true,
   createdAt: true,
   updatedAt: true,
-  owner: { select: { id: true, name: true, email: true } },
   creator: { select: { id: true, name: true } },
 } satisfies Prisma.TargetSelect;
 
@@ -95,20 +90,18 @@ export type CreateTargetParams = {
   workspaceId: string;
   userId: string;
   // v1 shape — when planId is provided we verify the plan and inherit
-  // its read-only state.
+  // its read-only state. Retained for back-compat with already-existing
+  // plan-scoped rows; no UI mints planId anymore.
   planId?: string | null;
-  // v2 shape — teamId + cadence + (startsOn, endsOn) replace the role
-  // played by Plan. The action layer's Zod refine guarantees that at
-  // least one shape is complete; this layer trusts that and writes
-  // whatever fields it was given.
+  // v2 shape — teamId + cadence + (startsOn, endsOn) is the canonical
+  // path. The action layer's Zod refine guarantees one of the two
+  // shapes is complete; this layer trusts that.
   teamId?: string | null;
   cadence?: TargetCadence | null;
   startsOn?: Date | null;
   endsOn?: Date | null;
   title: string;
   notes?: string | null;
-  ownerUserId?: string | null;
-  dueDate?: Date | null;
 };
 
 export async function createTargetInTx(
@@ -126,8 +119,6 @@ export async function createTargetInTx(
     ...rest
   } = params;
 
-  // v1 path: planId provided. Verify the plan and apply the read-only
-  // guard.
   if (planId) {
     const plan = await tx.plan.findFirst({
       where: { id: planId, workspaceId },
@@ -137,12 +128,8 @@ export async function createTargetInTx(
     assertPlanWritable(plan);
   }
 
-  // v2 path: a teamId may be supplied (with or without planId). When
-  // present, the team must belong to this workspace and not be
-  // archived. We don't enforce "team_admin can write here" — any
-  // workspace member can create a target attached to any team in
-  // their workspace. Tightening to team-membership-required is a
-  // policy choice we can layer in later.
+  // v2 path: a teamId is supplied. The team must belong to this
+  // workspace and not be archived.
   if (teamId) {
     const team = await tx.team.findFirst({
       where: { id: teamId, workspaceId },
@@ -162,8 +149,6 @@ export async function createTargetInTx(
       endsOn: endsOn ?? null,
       title: rest.title,
       notes: rest.notes ?? null,
-      ownerUserId: rest.ownerUserId ?? null,
-      dueDate: rest.dueDate ?? null,
       createdBy: userId,
     },
     select: targetSelect,
@@ -177,10 +162,6 @@ export async function createTargetInTx(
       action: "created",
       payload: {
         title: target.title,
-        ownerUserId: target.ownerUserId,
-        dueDate: target.dueDate ? target.dueDate.toISOString() : null,
-        // v2 context, when present, in the same activity row so the
-        // "Created" timeline entry can show team/cadence/dates.
         teamId: target.teamId,
         cadence: target.cadence,
         startsOn: target.startsOn ? target.startsOn.toISOString() : null,
@@ -204,7 +185,6 @@ export type UpdateTargetParams = {
   id: string;
   title?: string;
   notes?: string | null;
-  dueDate?: Date | null;
   // v2 patches. Each is optional; `null` for the nullable ones means
   // "explicitly clear this field" (e.g. detach from team, drop cadence).
   teamId?: string | null;
@@ -224,9 +204,6 @@ export async function updateTargetInTx(
     select: targetSelect,
   });
   if (!current) return null;
-  // v1 read-only guard still applies when the target has a Plan. v2
-  // targets without a plan are always writable (a cadence-aware
-  // read-only state will land alongside the cadence rollover work).
   if (current.planId) {
     const plan = await tx.plan.findFirst({
       where: { id: current.planId, workspaceId },
@@ -235,9 +212,6 @@ export async function updateTargetInTx(
     if (plan) assertPlanWritable(plan);
   }
 
-  // If reassigning to a new team, verify the destination team is in
-  // this workspace and not archived. Detaching (teamId: null) is
-  // always allowed.
   if (patch.teamId) {
     const team = await tx.team.findFirst({
       where: { id: patch.teamId, workspaceId },
@@ -248,9 +222,9 @@ export async function updateTargetInTx(
   }
 
   // Unchecked variant lets us set FK scalars (teamId) directly. We
-  // don't use any of the relation connect/disconnect operations in
-  // this patch so the looser type is fine — and clearer than wrapping
-  // every FK in { connect: { id } } / { disconnect: true }.
+  // don't use any relation connect/disconnect operations in this
+  // patch so the looser type is fine — and clearer than wrapping every
+  // FK in { connect: { id } } / { disconnect: true }.
   const data: Prisma.TargetUncheckedUpdateInput = {};
   const changed: Record<
     string,
@@ -268,17 +242,6 @@ export async function updateTargetInTx(
     didNotesAdd =
       (current.notes ?? "").trim().length === 0 &&
       (patch.notes ?? "").trim().length > 0;
-  }
-  if (patch.dueDate !== undefined) {
-    const currentMs = current.dueDate ? current.dueDate.getTime() : null;
-    const nextMs = patch.dueDate ? patch.dueDate.getTime() : null;
-    if (currentMs !== nextMs) {
-      data.dueDate = patch.dueDate;
-      changed.dueDate = {
-        from: current.dueDate ? current.dueDate.toISOString() : null,
-        to: patch.dueDate ? patch.dueDate.toISOString() : null,
-      };
-    }
   }
   if (patch.teamId !== undefined && patch.teamId !== current.teamId) {
     data.teamId = patch.teamId;
@@ -312,7 +275,7 @@ export async function updateTargetInTx(
   }
 
   if (Object.keys(changed).length === 0) {
-    return current; // no-op
+    return current;
   }
 
   const updated = await tx.target.update({
@@ -326,7 +289,6 @@ export async function updateTargetInTx(
       workspaceId,
       targetId: id,
       userId,
-      // First time notes are filled in gets its own action — feels meaningful.
       action: didNotesAdd && Object.keys(changed).length === 1 ? "note_added" : "updated",
       payload: { changed } as Prisma.InputJsonValue,
     },
@@ -429,93 +391,8 @@ export async function updateTargetStatus(
   return prisma.$transaction((tx) => updateTargetStatusInTx(tx, params));
 }
 
-export type AssignTargetParams = {
-  workspaceId: string;
-  userId: string;
-  id: string;
-  ownerUserId: string | null;
-};
-
-export async function assignTargetInTx(
-  tx: Tx,
-  params: AssignTargetParams,
-): Promise<TargetMutationResult | null> {
-  const { workspaceId, userId, id, ownerUserId } = params;
-
-  const current = await tx.target.findFirst({
-    where: { id, workspaceId },
-    select: targetSelect,
-  });
-  if (!current) return null;
-  if (current.planId) {
-    const plan = await tx.plan.findFirst({
-      where: { id: current.planId, workspaceId },
-      select: { archivedAt: true, endsOn: true },
-    });
-    if (plan) assertPlanWritable(plan);
-  }
-  if (current.ownerUserId === ownerUserId) {
-    return { target: current, notifications: [] };
-  }
-
-  // If assigning to someone, ensure they're a member of the same workspace.
-  let newOwnerName: string | null = null;
-  if (ownerUserId) {
-    const member = await tx.workspaceMember.findUnique({
-      where: { workspaceId_userId: { workspaceId, userId: ownerUserId } },
-      include: { user: { select: { name: true } } },
-    });
-    if (!member) return null;
-    newOwnerName = member.user.name;
-  }
-
-  const updated = await tx.target.update({
-    where: { id },
-    data: { ownerUserId },
-    select: targetSelect,
-  });
-
-  await tx.targetActivity.create({
-    data: {
-      workspaceId,
-      targetId: id,
-      userId,
-      action: "assigned",
-      payload: {
-        from: current.ownerUserId,
-        to: ownerUserId,
-        toName: newOwnerName,
-      },
-    },
-  });
-
-  // Notify the new owner if it's not the actor themselves.
-  const notifications: Notification[] = [];
-  if (ownerUserId && ownerUserId !== userId) {
-    const actor = await tx.user.findUnique({
-      where: { id: userId },
-      select: { name: true },
-    });
-    const n = await notifyTargetAssigned(tx, {
-      workspaceId,
-      targetId: id,
-      planId: current.planId,
-      targetTitle: current.title,
-      actorUserId: userId,
-      actorName: actor?.name ?? "Someone",
-      recipientUserId: ownerUserId,
-    });
-    if (n) notifications.push(n);
-  }
-
-  return { target: updated, notifications };
-}
-
-export async function assignTarget(
-  params: AssignTargetParams,
-): Promise<TargetMutationResult | null> {
-  return prisma.$transaction((tx) => assignTargetInTx(tx, params));
-}
+// assignTarget* was dropped — individual ownership belongs at the Task
+// level (assigneeUserId). Targets are team-owned.
 
 export type DeleteTargetParams = {
   workspaceId: string;
@@ -539,17 +416,10 @@ export async function deleteTargetInTx(
     });
     if (plan) assertPlanWritable(plan);
   }
-  // Cascade in the schema removes TargetActivity rows automatically. No
-  // farewell activity row — the target no longer exists to attach it to.
   const result = await tx.target.deleteMany({
     where: { id, workspaceId },
   });
   if (result.count > 0) {
-    // Tombstone so delta-sync clients can drop the row from their
-    // local stores. Upsert because if the same target was previously
-    // deleted (and somehow recreated and re-deleted with the same id —
-    // shouldn't happen with cuids, but defensive) we just refresh the
-    // deletedAt timestamp.
     await tx.tombstone.upsert({
       where: {
         workspaceId_entityType_entityId: {
@@ -569,7 +439,8 @@ export async function deleteTarget(params: DeleteTargetParams): Promise<boolean>
   return prisma.$transaction((tx) => deleteTargetInTx(tx, params));
 }
 
-// For the owner-picker sheet on Target Detail.
+// Workspace member roster (still used by the task assignee picker, even
+// though target owner is gone).
 export async function getWorkspaceMembers(workspaceId: string) {
   return prisma.workspaceMember.findMany({
     where: { workspaceId },

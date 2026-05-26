@@ -124,59 +124,31 @@ export async function GET(req: Request) {
   }));
 
   // --- Targets -----------------------------------------------------
-  let targetRows;
-  if (isDelta) {
-    targetRows = await prisma.target.findMany({
-      where: { workspaceId: session.workspaceId, updatedAt: { gt: since } },
-      select: {
-        id: true,
-        planId: true,
-        workspaceId: true,
-        teamId: true,
-        cadence: true,
-        startsOn: true,
-        endsOn: true,
-        title: true,
-        notes: true,
-        status: true,
-        dueDate: true,
-        completedAt: true,
-        ownerUserId: true,
-        carriedOverFrom: true,
-        createdBy: true,
-        createdAt: true,
-        updatedAt: true,
-        owner: { select: { id: true, name: true, email: true } },
-      },
-    });
-  } else {
-    // Workspace-scoped — covers both v1 (plan-bound) and v2 (no plan,
-    // team + cadence instead) targets in one query. The previous
-    // plan-by-plan walk silently dropped every v2 target.
-    targetRows = await prisma.target.findMany({
-      where: { workspaceId: session.workspaceId },
-      select: {
-        id: true,
-        planId: true,
-        workspaceId: true,
-        teamId: true,
-        cadence: true,
-        startsOn: true,
-        endsOn: true,
-        title: true,
-        notes: true,
-        status: true,
-        dueDate: true,
-        completedAt: true,
-        ownerUserId: true,
-        carriedOverFrom: true,
-        createdBy: true,
-        createdAt: true,
-        updatedAt: true,
-        owner: { select: { id: true, name: true, email: true } },
-      },
-    });
-  }
+  // Workspace-scoped — covers both v1 (plan-bound) and v2 (no plan,
+  // team + cadence instead) targets in one query.
+  const targetRows = await prisma.target.findMany({
+    where: {
+      workspaceId: session.workspaceId,
+      ...(isDelta ? { updatedAt: { gt: since } } : {}),
+    },
+    select: {
+      id: true,
+      planId: true,
+      workspaceId: true,
+      teamId: true,
+      cadence: true,
+      startsOn: true,
+      endsOn: true,
+      title: true,
+      notes: true,
+      status: true,
+      completedAt: true,
+      carriedOverFrom: true,
+      createdBy: true,
+      createdAt: true,
+      updatedAt: true,
+    },
+  });
   const targets = targetRows.map((t) => ({
     id: t.id,
     planId: t.planId,
@@ -188,10 +160,7 @@ export async function GET(req: Request) {
     title: t.title,
     notes: t.notes,
     status: t.status,
-    dueDate: t.dueDate ? t.dueDate.toISOString() : null,
     completedAt: t.completedAt ? t.completedAt.toISOString() : null,
-    ownerUserId: t.ownerUserId,
-    ownerName: t.owner?.name ?? null,
     createdBy: t.createdBy,
     carriedOverFrom: t.carriedOverFrom,
     createdAt: t.createdAt.toISOString(),

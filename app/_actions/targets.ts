@@ -5,7 +5,6 @@ import { ZodError } from "zod";
 
 import { getCurrentSession } from "@/lib/auth/session";
 import {
-  assignTargetInTx,
   createTargetInTx,
   deleteTargetInTx,
   PlanReadOnlyError,
@@ -17,12 +16,10 @@ import {
 import { withIdempotency } from "@/lib/db/idempotency";
 import { dispatchPushForNotifications } from "@/lib/notifications/push";
 import {
-  assignTargetSchema,
   createTargetSchema,
   deleteTargetSchema,
   updateTargetSchema,
   updateTargetStatusSchema,
-  type AssignTargetInput,
   type CreateTargetInput,
   type DeleteTargetInput,
   type UpdateTargetInput,
@@ -45,11 +42,12 @@ function fromZod<K extends string>(error: ZodError): FieldErrors<K> {
   return out;
 }
 
-function revalidateTarget(id: string, planId?: string | null) {
+function revalidateTarget(id: string, _planId?: string | null) {
+  // Plans pages were retired; team-detail and target-detail are the
+  // live surfaces. Home shows the team list and re-fetches on its
+  // own revalidation.
   revalidatePath("/");
-  revalidatePath("/plans");
   revalidatePath(`/targets/${id}`);
-  if (planId) revalidatePath(`/plans/${planId}`);
 }
 
 const READ_ONLY_ERR = "This plan is read-only.";
@@ -102,8 +100,6 @@ export async function createTargetAction(
           endsOn: parsed.data.endsOn ?? null,
           title: parsed.data.title,
           notes: parsed.data.notes ?? null,
-          ownerUserId: parsed.data.ownerUserId ?? null,
-          dueDate: parsed.data.dueDate ?? null,
         }),
     ),
   );
@@ -113,7 +109,7 @@ export async function createTargetAction(
     return {
       ok: false,
       fieldErrors: {
-        form: "Plan, team, or owner not found in this workspace.",
+        form: "Team not found or archived in this workspace.",
       },
     };
   }
@@ -143,7 +139,6 @@ export async function updateTargetAction(
           id: parsed.data.id,
           title: parsed.data.title,
           notes: parsed.data.notes ?? undefined,
-          dueDate: parsed.data.dueDate ?? undefined,
           teamId: parsed.data.teamId,
           cadence: parsed.data.cadence,
           startsOn: parsed.data.startsOn,
@@ -202,45 +197,8 @@ export async function updateTargetStatusAction(
   return { ok: true, data: target };
 }
 
-export async function assignTargetAction(
-  raw: AssignTargetInput,
-): Promise<ActionResult<TargetWithRelations, keyof AssignTargetInput>> {
-  const session = await getCurrentSession();
-  const parsed = assignTargetSchema.safeParse(raw);
-  if (!parsed.success) return { ok: false, fieldErrors: fromZod(parsed.error) };
-
-  const result = await withReadOnlyGuard(() =>
-    withIdempotency<TargetMutationResult | null>(
-      {
-        userId: session.userId,
-        clientOpId: parsed.data.clientOpId,
-        action: "assignTarget",
-        serialize: stripNotifications,
-      },
-      (tx) =>
-        assignTargetInTx(tx, {
-          workspaceId: session.workspaceId,
-          userId: session.userId,
-          id: parsed.data.id,
-          ownerUserId: parsed.data.ownerUserId,
-        }),
-    ),
-  );
-  if (!result.ok) return { ok: false, fieldErrors: { form: READ_ONLY_ERR } };
-  if (!result.value.value) {
-    return {
-      ok: false,
-      fieldErrors: { form: "Target or owner not found in this workspace." },
-    };
-  }
-
-  const { target, notifications } = result.value.value;
-  revalidateTarget(target.id, target.planId);
-  if (!result.value.cached) {
-    void dispatchPushForNotifications(notifications);
-  }
-  return { ok: true, data: target };
-}
+// assignTargetAction was dropped along with Target.ownerUserId. Tasks
+// still have assignTaskAction for sub-target accountability.
 
 export async function deleteTargetAction(
   raw: DeleteTargetInput,

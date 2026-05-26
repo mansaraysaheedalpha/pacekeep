@@ -26,15 +26,20 @@ type Prefs = {
 
 type PerKindKey = Exclude<keyof Prefs, "pushEnabled" | "hasPushSubscription">;
 
+// v2: target-level assignment/due/overdue notifications are gone (no
+// individual owner on a target anymore). The remaining target-level
+// toggle is "completed by other" — tied to the creator, which still
+// makes sense. Task notifications share the same per-kind toggles
+// internally; the UI label just says "target" for back-compat with
+// the existing copy semantics. Plan-activity rows have no source
+// anymore (plans retired) so the toggle is hidden too.
 const PER_KIND_ROWS: { key: PerKindKey; label: string; hint?: string }[] = [
-  { key: "notifyTargetAssigned", label: "A target is assigned to me" },
-  { key: "notifyTargetDueSoon", label: "One of my targets is due tomorrow" },
-  { key: "notifyTargetOverdue", label: "One of my targets becomes overdue" },
-  { key: "notifyTargetCompletedByOther", label: "A target I created is marked done" },
+  { key: "notifyTargetAssigned", label: "A task is assigned to me" },
+  { key: "notifyTargetDueSoon", label: "One of my tasks is due tomorrow" },
+  { key: "notifyTargetOverdue", label: "One of my tasks becomes overdue" },
   {
-    key: "notifyPlanActivity",
-    label: "Any activity in plans I'm part of",
-    hint: "Can be noisy",
+    key: "notifyTargetCompletedByOther",
+    label: "A target I created is marked done",
   },
   {
     key: "notifyTeamDigest",

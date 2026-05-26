@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useMutation } from "@tanstack/react-query";
-import { ArrowLeft, Calendar, MoreVertical, Trash2 } from "lucide-react";
+import { ArrowLeft, Calendar, MoreVertical, Trash2, Users } from "lucide-react";
 
 // L3 Slab 4: the target row rendered here comes from the local IndexedDB
 // read-model via useLocalTarget. Optimistic state for mutations no
@@ -18,7 +18,6 @@ import { ArrowLeft, Calendar, MoreVertical, Trash2 } from "lucide-react";
 // etc.) still lives in React state because it's not data — it's
 // transient interaction.
 
-import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -30,15 +29,12 @@ import {
   type ClientMember,
   type ClientTarget,
 } from "@/components/current-plan/types";
-import { firstName, formatDueDate } from "@/lib/date";
+import { formatDueDate } from "@/lib/date";
 import type { TargetStatusValue } from "@/lib/zod-schemas";
 import { ActivityLog } from "./activity-log";
-import { OwnerPicker } from "./owner-picker";
 import { StatusPicker } from "./status-picker";
 import { TasksSection } from "./tasks-section";
 import type { ClientActivityRow, ClientTask } from "./types";
-import { targetShareMessage, whatsappShareUrl } from "@/lib/whatsapp";
-import { WhatsAppIcon } from "@/components/icons/whatsapp";
 import { showNetworkErrorToast, showToast } from "@/components/ui/toast";
 import { dispatchMutation } from "@/lib/offline/drain";
 import {
@@ -67,6 +63,7 @@ function seedLocalFromClient(t: ClientTarget): LocalTarget {
 export function TargetDetailScreen({
   workspaceName,
   initialTarget,
+  teamName,
   initialActivity,
   initialTasks = [],
   members,
@@ -76,6 +73,9 @@ export function TargetDetailScreen({
 }: {
   workspaceName: string;
   initialTarget: ClientTarget;
+  // Team this target belongs to. Null only for orphaned legacy v1
+  // targets — the UI shows "No team" in that case.
+  teamName: string | null;
   initialActivity: ClientActivityRow[];
   // Server-rendered tasks under this target. Mutations route through
   // the L2 dispatcher; the page does router.refresh() on apply, which
@@ -120,15 +120,17 @@ export function TargetDetailScreen({
   const activity = useLocalActivityForTarget(initialTarget.id, activitySeed);
 
   const [statusOpen, setStatusOpen] = useState(false);
-  const [ownerOpen, setOwnerOpen] = useState(false);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState(initialTarget.title);
   const [notesDraft, setNotesDraft] = useState(initialTarget.notes ?? "");
   const [datePickerOpen, setDatePickerOpen] = useState(false);
+  // The "Due" date is the target's endsOn (end of cadence window).
+  // Editing it here patches endsOn; the cadence/startsOn live on the
+  // create sheet today, separate editor will land if needed.
   const [dateDraft, setDateDraft] = useState(
-    initialTarget.dueDate ? isoDateInput(new Date(initialTarget.dueDate)) : "",
+    initialTarget.endsOn ? isoDateInput(new Date(initialTarget.endsOn)) : "",
   );
   const [savingTitle, setSavingTitle] = useState(false);
   const [titleError, setTitleError] = useState<string | null>(null);
@@ -171,38 +173,6 @@ export function TargetDetailScreen({
     setStatusOpen(false);
     if (s === target.status) return;
     statusMutation.mutate(s);
-  }
-
-  // --- owner -----------------------------------------------------------
-  function onPickOwner(userId: string | null) {
-    setOwnerOpen(false);
-    if (userId === target.ownerUserId) return;
-    (async () => {
-      try {
-        const res = await dispatchMutation({
-          action: "assignTarget",
-          args: { id: target.id, ownerUserId: userId },
-          userId: currentUserId,
-          workspaceId: target.workspaceId,
-          targetId: target.id,
-          planId: target.planId,
-        });
-        if (res.kind === "conflict") {
-          showNetworkErrorToast(res.error);
-          return;
-        }
-        if (res.kind === "queued") {
-          showToast({
-            kind: "info",
-            message: "Saved locally — will sync when you reconnect.",
-          });
-          return;
-        }
-        router.refresh();
-      } catch (_err) {
-        showNetworkErrorToast();
-      }
-    })();
   }
 
   // --- title (inline edit) ---------------------------------------------
@@ -298,10 +268,13 @@ export function TargetDetailScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [notesDraft]);
 
-  // --- due date --------------------------------------------------------
+  // --- due date (endsOn) ----------------------------------------------
+  // The "Due" pill on this screen reads + writes Target.endsOn (the
+  // close of the cadence window). There's no separate dueDate column
+  // anymore — endsOn IS the due date.
   async function commitDate() {
     setDatePickerOpen(false);
-    const previousIso = target.dueDate;
+    const previousIso = target.endsOn;
     const nextIso =
       dateDraft.length === 0
         ? null
@@ -312,7 +285,7 @@ export function TargetDetailScreen({
         action: "updateTarget",
         args: {
           id: target.id,
-          dueDate: dateDraft.length === 0 ? null : dateDraft,
+          endsOn: dateDraft.length === 0 ? null : dateDraft,
         },
         userId: currentUserId,
         workspaceId: target.workspaceId,
@@ -334,23 +307,6 @@ export function TargetDetailScreen({
     } catch (_err) {
       showNetworkErrorToast();
     }
-  }
-
-  // --- share -----------------------------------------------------------
-  // Builds the wa.me URL on the client so the link uses live origin
-  // without depending on NEXT_PUBLIC_SITE_URL. Tap recipients land on
-  // the target detail page (or /signin if not authed).
-  function onShareOnWhatsApp() {
-    setOptionsOpen(false);
-    const origin =
-      typeof window !== "undefined" ? window.location.origin : "";
-    const text = targetShareMessage({
-      title: target.title,
-      dueDate: target.dueDate,
-      origin,
-      targetId: target.id,
-    });
-    window.open(whatsappShareUrl(text), "_blank", "noopener,noreferrer");
   }
 
   // --- delete ----------------------------------------------------------
@@ -389,7 +345,7 @@ export function TargetDetailScreen({
     });
   }
 
-  const due = target.dueDate ? formatDueDate(new Date(target.dueDate)) : null;
+  const due = target.endsOn ? formatDueDate(new Date(target.endsOn)) : null;
 
   return (
     <main id="main" tabIndex={-1} className="flex min-h-screen flex-col bg-gray-50 pb-20">
@@ -477,26 +433,19 @@ export function TargetDetailScreen({
       </section>
 
       <section className="mt-5 grid grid-cols-1 gap-3 px-5 sm:grid-cols-2">
-        <button
-          type="button"
-          onClick={readOnly ? undefined : () => setOwnerOpen(true)}
-          disabled={readOnly}
-          className="flex items-center justify-between rounded-xl border border-gray-200 bg-white p-3 text-left disabled:opacity-60"
-        >
+        <div className="flex items-center justify-between rounded-xl border border-gray-200 bg-white p-3 text-left">
           <div className="flex items-center gap-3">
-            <Avatar
-              name={target.ownerName}
-              unassigned={!target.ownerName}
-              size="md"
-            />
+            <div className="grid h-10 w-10 place-items-center rounded-full bg-[#2E7D45]/10 text-[#2E7D45]">
+              <Users className="h-5 w-5" aria-hidden />
+            </div>
             <div>
-              <p className="text-xs text-gray-500">Owner</p>
+              <p className="text-xs text-gray-500">Team</p>
               <p className="text-sm font-medium text-gray-900">
-                {target.ownerName ? firstName(target.ownerName) : "Unassigned"}
+                {teamName ?? "No team"}
               </p>
             </div>
           </div>
-        </button>
+        </div>
 
         <button
           type="button"
@@ -509,7 +458,7 @@ export function TargetDetailScreen({
               <Calendar className="h-5 w-5" aria-hidden />
             </div>
             <div>
-              <p className="text-xs text-gray-500">Due</p>
+              <p className="text-xs text-gray-500">Due by</p>
               <p
                 className={
                   due
@@ -521,7 +470,7 @@ export function TargetDetailScreen({
                     : "text-sm font-medium text-gray-500"
                 }
               >
-                {due ? due.text : "No due date"}
+                {due ? due.text : "No end date"}
               </p>
             </div>
           </div>
@@ -568,18 +517,10 @@ export function TargetDetailScreen({
         onPick={onPickStatus}
       />
 
-      <OwnerPicker
-        open={ownerOpen}
-        current={target.ownerUserId}
-        members={members}
-        onClose={() => setOwnerOpen(false)}
-        onPick={onPickOwner}
-      />
-
       <Sheet
         open={datePickerOpen}
         onClose={() => setDatePickerOpen(false)}
-        title="Due date"
+        title="Due by"
       >
         <div className="space-y-3">
           <Input
@@ -611,16 +552,6 @@ export function TargetDetailScreen({
         title="Target options"
       >
         <ul className="space-y-1">
-          <li>
-            <button
-              type="button"
-              onClick={onShareOnWhatsApp}
-              className="flex w-full items-center gap-2 rounded-lg px-3 py-3 text-left text-sm font-medium text-gray-800 hover:bg-gray-50"
-            >
-              <WhatsAppIcon className="h-4 w-4" />
-              Share on WhatsApp
-            </button>
-          </li>
           <li>
             <button
               type="button"

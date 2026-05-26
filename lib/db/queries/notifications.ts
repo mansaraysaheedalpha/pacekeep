@@ -147,52 +147,14 @@ export async function clearPushSubscription(userId: string) {
     });
 }
 
-// For the cron route. Returns candidates; the cron itself filters out
-// any whose owner has since left the workspace (we can't express that
-// join in a single Prisma `where` without a correlated subquery).
-//
-// "Archived" exclusion is now an OR so v2 targets (planId = null) are
-// not silently skipped: include either a plan-less v2 target or a v1
-// target whose plan is still active. Cadence-aware read-only state
-// for v2 targets will land separately.
-const ACTIVE_PLAN_OR_NO_PLAN = {
-  OR: [{ planId: null }, { plan: { archivedAt: null } }],
-} satisfies Prisma.TargetWhereInput;
+// findTargetsDueOn / findTargetsOverdue were dropped along with
+// Target.ownerUserId and Target.dueDate. Per-target notifications no
+// longer have a target owner to send to; the team digest covers
+// target-level state and tasks have their own per-assignee due/overdue.
 
-export async function findTargetsDueOn(date: Date) {
-  // Date-only comparison — the target.dueDate column is @db.Date.
-  return prisma.target.findMany({
-    where: {
-      dueDate: { equals: date },
-      status: { not: "done" },
-      ownerUserId: { not: null },
-      ...ACTIVE_PLAN_OR_NO_PLAN,
-    },
-    include: {
-      owner: { select: { id: true, name: true } },
-      plan: { select: { id: true, name: true } },
-    },
-  });
-}
-
-export async function findTargetsOverdue(before: Date) {
-  return prisma.target.findMany({
-    where: {
-      dueDate: { lt: before },
-      status: { not: "done" },
-      ownerUserId: { not: null },
-      ...ACTIVE_PLAN_OR_NO_PLAN,
-    },
-    include: {
-      owner: { select: { id: true, name: true } },
-      plan: { select: { id: true, name: true } },
-    },
-  });
-}
-
-// v2 cron candidates: tasks (the leaf execution unit). Mirrors the
-// target helpers above — same dedupe contract enforced by partial
-// unique indexes at the DB level, see migration 20260525040000.
+// v2 cron candidates: tasks (the leaf execution unit). Per-(user, task)
+// partial unique indexes give dedupe at the DB level, see migration
+// 20260525040000.
 export async function findTasksDueOn(date: Date) {
   return prisma.task.findMany({
     where: {

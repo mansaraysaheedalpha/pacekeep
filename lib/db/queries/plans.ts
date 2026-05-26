@@ -202,14 +202,16 @@ export async function createPlanWithCarryOver(params: {
         });
 
         for (const t of unfinished) {
+          // v2: target-level ownerUserId and dueDate were dropped
+          // (migration 20260526000000). Carried-over targets keep their
+          // title/notes/cadence/dates; team ownership and due-by come
+          // from endsOn going forward.
           const created = await tx.target.create({
             data: {
               workspaceId,
               planId: plan.id,
               title: t.title,
               notes: t.notes,
-              ownerUserId: t.ownerUserId,
-              dueDate: t.dueDate,
               status: TargetStatus.todo,
               carriedOverFrom: t.id,
               createdBy: userId,

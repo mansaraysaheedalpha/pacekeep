@@ -46,7 +46,7 @@ export default async function TargetDetailPage({
   const target = await getTargetById(session.workspaceId, id);
   if (!target) notFound();
 
-  const [workspace, activity, members, plan, unreadCount, tasks] =
+  const [workspace, activity, members, plan, unreadCount, tasks, team] =
     await Promise.all([
       prisma.workspace.findUnique({
         where: { id: session.workspaceId },
@@ -65,6 +65,15 @@ export default async function TargetDetailPage({
         userId: session.userId,
       }),
       getTasksForTarget(session.workspaceId, target.id),
+      // Surface the target's team on the detail page since it's now the
+      // unit of ownership. Legacy v1 targets without a teamId render as
+      // "No team".
+      target.teamId
+        ? prisma.team.findFirst({
+            where: { id: target.teamId, workspaceId: session.workspaceId },
+            select: { name: true },
+          })
+        : Promise.resolve(null),
     ]);
 
   if (!workspace) redirect("/signin");
@@ -74,6 +83,7 @@ export default async function TargetDetailPage({
     <TargetDetailScreen
       workspaceName={workspace.name}
       initialTarget={toClientTarget(target)}
+      teamName={team?.name ?? null}
       initialActivity={activity.map((row) => ({
         id: row.id,
         action: row.action,

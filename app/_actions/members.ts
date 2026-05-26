@@ -4,11 +4,7 @@ import { revalidatePath } from "next/cache";
 import { ZodError } from "zod";
 
 import { getCurrentSession } from "@/lib/auth/session";
-import {
-  removeMember,
-  unassignOrphanedTargets,
-  updateMemberRole,
-} from "@/lib/db/queries/members";
+import { removeMember, updateMemberRole } from "@/lib/db/queries/members";
 import {
   removeMemberSchema,
   updateMemberRoleSchema,
@@ -93,22 +89,6 @@ export async function removeMemberAction(
   return { ok: true, data: { userId: parsed.data.userId } };
 }
 
-// Admin-only. Bulk-unassign every target in the current workspace whose
-// owner is no longer a member. Surfaces via the OrphanedTargetsBanner
-// in Settings.
-export async function unassignOrphanedTargetsAction(): Promise<
-  ActionResult<{ count: number }>
-> {
-  const session = await getCurrentSession();
-  if (session.role !== "admin") {
-    return {
-      ok: false,
-      fieldErrors: { form: "Only admins can clean up orphaned targets." },
-    };
-  }
-  const count = await unassignOrphanedTargets(session.workspaceId);
-  revalidatePath("/settings");
-  revalidatePath("/");
-  revalidatePath("/plans");
-  return { ok: true, data: { count } };
-}
+// unassignOrphanedTargetsAction was dropped along with Target.ownerUserId
+// (migration 20260526000000). Targets are team-owned, so no individual
+// owner can become an ex-member orphan.

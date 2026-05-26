@@ -71,40 +71,8 @@ function prefEnabled(
   }
 }
 
-export async function notifyTargetAssigned(
-  db: Db,
-  params: {
-    workspaceId: string;
-    targetId: string;
-    // Nullable: v2 targets attach to a Team + cadence instead of a Plan,
-    // and Notification.planId is itself nullable in the schema.
-    planId: string | null;
-    targetTitle: string;
-    actorUserId: string;
-    actorName: string;
-    recipientUserId: string;
-  },
-): Promise<Notification | null> {
-  if (params.actorUserId === params.recipientUserId) return null;
-
-  const prefs = await readPrefs(db, params.recipientUserId);
-  if (!prefEnabled(prefs, "target_assigned")) return null;
-
-  return db.notification.create({
-    data: {
-      workspaceId: params.workspaceId,
-      userId: params.recipientUserId,
-      kind: "target_assigned",
-      targetId: params.targetId,
-      planId: params.planId,
-      actorUserId: params.actorUserId,
-      payload: {
-        targetTitle: params.targetTitle,
-        actorName: params.actorName,
-      } as Prisma.InputJsonValue,
-    },
-  });
-}
+// notifyTargetAssigned was dropped along with Target.ownerUserId.
+// Task assignment still uses notifyTaskAssigned below.
 
 export async function notifyTargetCompletedByOther(
   db: Db,
@@ -336,61 +304,6 @@ function isExpectedCronError(err: unknown): boolean {
   );
 }
 
-// Cron-triggered. The partial unique index on (user_id, target_id) WHERE
-// kind = 'target_due_soon' makes re-runs idempotent: duplicate inserts hit
-// P2002 and we treat that as "already notified — nothing to do".
-export async function notifyTargetDueSoon(params: {
-  workspaceId: string;
-  targetId: string;
-  planId: string | null;
-  targetTitle: string;
-  ownerUserId: string;
-}): Promise<Notification | null> {
-  const prefs = await readPrefs(prisma, params.ownerUserId);
-  if (!prefEnabled(prefs, "target_due_soon")) return null;
-  try {
-    return await prisma.notification.create({
-      data: {
-        workspaceId: params.workspaceId,
-        userId: params.ownerUserId,
-        kind: "target_due_soon",
-        targetId: params.targetId,
-        planId: params.planId,
-        payload: {
-          targetTitle: params.targetTitle,
-        } as Prisma.InputJsonValue,
-      },
-    });
-  } catch (err) {
-    if (isExpectedCronError(err)) return null;
-    throw err;
-  }
-}
-
-export async function notifyTargetOverdue(params: {
-  workspaceId: string;
-  targetId: string;
-  planId: string | null;
-  targetTitle: string;
-  ownerUserId: string;
-}): Promise<Notification | null> {
-  const prefs = await readPrefs(prisma, params.ownerUserId);
-  if (!prefEnabled(prefs, "target_overdue")) return null;
-  try {
-    return await prisma.notification.create({
-      data: {
-        workspaceId: params.workspaceId,
-        userId: params.ownerUserId,
-        kind: "target_overdue",
-        targetId: params.targetId,
-        planId: params.planId,
-        payload: {
-          targetTitle: params.targetTitle,
-        } as Prisma.InputJsonValue,
-      },
-    });
-  } catch (err) {
-    if (isExpectedCronError(err)) return null;
-    throw err;
-  }
-}
+// notifyTargetDueSoon / notifyTargetOverdue were dropped: targets no
+// longer have an owner to ping. Task-level due/overdue notifications
+// (per-assignee) and the weekly team digest cover the same ground.

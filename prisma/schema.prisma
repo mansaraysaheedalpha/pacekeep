@@ -21,7 +21,6 @@ model User {
 
   memberships             WorkspaceMember[]
   createdJoinCodes        WorkspaceJoinCode[]      @relation("JoinCodeCreatedBy")
-  ownedTargets            Target[]                 @relation("TargetOwner")
   createdTargets          Target[]                 @relation("TargetCreatedBy")
   targetActivity          TargetActivity[]
   notifications           Notification[]           @relation("NotificationRecipient")
@@ -155,12 +154,14 @@ model Target {
   teamId          String?        @map("team_id")
   title           String
   notes           String?
-  ownerUserId     String?        @map("owner_user_id")
   status          TargetStatus   @default(todo)
   cadence         TargetCadence?
   startsOn        DateTime?      @map("starts_on") @db.Date
   endsOn          DateTime?      @map("ends_on") @db.Date
-  dueDate         DateTime?      @map("due_date") @db.Date
+  // v2: target-level owner_user_id and due_date were dropped (see
+  // migration 20260526000000). Targets are team-owned by definition;
+  // ends_on is the de-facto due date. Tasks keep their own assignee
+  // + due_date for sub-target accountability.
   completedAt     DateTime?      @map("completed_at")
   carriedOverFrom String?        @map("carried_over_from")
   createdBy       String?        @map("created_by")
@@ -170,7 +171,6 @@ model Target {
   workspace     Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   plan          Plan?            @relation(fields: [planId], references: [id], onDelete: Cascade)
   team          Team?            @relation(fields: [teamId], references: [id], onDelete: SetNull)
-  owner         User?            @relation("TargetOwner", fields: [ownerUserId], references: [id], onDelete: SetNull)
   creator       User?            @relation("TargetCreatedBy", fields: [createdBy], references: [id], onDelete: SetNull)
   carriedFrom   Target?          @relation("TargetCarriedOver", fields: [carriedOverFrom], references: [id], onDelete: SetNull)
   carriedTo     Target[]         @relation("TargetCarriedOver")
@@ -181,7 +181,6 @@ model Target {
   @@index([workspaceId])
   @@index([planId])
   @@index([planId, status])
-  @@index([ownerUserId])
   @@index([teamId])
   @@index([workspaceId, teamId])
   @@map("targets")

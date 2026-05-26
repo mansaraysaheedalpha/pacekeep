@@ -5,10 +5,7 @@ import {
   getWorkspaceById,
   getWorkspaceCounts,
 } from "@/lib/db/queries/workspaces";
-import {
-  listMembers,
-  listOrphanedTargets,
-} from "@/lib/db/queries/members";
+import { listMembers } from "@/lib/db/queries/members";
 import { listJoinCodes } from "@/lib/db/queries/join-codes";
 import { getTeamsForWorkspace } from "@/lib/db/queries/teams";
 import { prefixForSlug } from "@/lib/join-code";
@@ -19,19 +16,15 @@ export const metadata: Metadata = { title: "Workspace settings" };
 export default async function SettingsPage() {
   const session = await getCurrentSession();
 
-  const [workspace, members, codes, counts, orphanedTargets, teams] =
-    await Promise.all([
-      getWorkspaceById(session.workspaceId),
-      listMembers(session.workspaceId),
-      listJoinCodes(session.workspaceId),
-      getWorkspaceCounts(session.workspaceId),
-      // Admins-only data, but cheap enough to fetch unconditionally.
-      // The UI gates the banner on session.role anyway.
-      listOrphanedTargets(session.workspaceId),
-      // Includes archived so the settings UI can show them under a
-      // collapsed "Show archived" affordance.
-      getTeamsForWorkspace(session.workspaceId, { includeArchived: true }),
-    ]);
+  const [workspace, members, codes, counts, teams] = await Promise.all([
+    getWorkspaceById(session.workspaceId),
+    listMembers(session.workspaceId),
+    listJoinCodes(session.workspaceId),
+    getWorkspaceCounts(session.workspaceId),
+    // Includes archived so the settings UI can show them under a
+    // collapsed "Show archived" affordance.
+    getTeamsForWorkspace(session.workspaceId, { includeArchived: true }),
+  ]);
 
   if (!workspace) {
     return (
@@ -77,11 +70,6 @@ export default async function SettingsPage() {
       }))}
       codePrefix={prefixForSlug(workspace.slug)}
       counts={{ plans: counts.plans, targets: counts.targets, codes: counts.codes }}
-      orphanedTargets={orphanedTargets.map((o) => ({
-        id: o.id,
-        title: o.title,
-        ownerName: o.ownerName,
-      }))}
       teams={teams.map((t) => ({
         id: t.id,
         name: t.name,

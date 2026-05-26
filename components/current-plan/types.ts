@@ -6,6 +6,10 @@ import type {
 
 // Client-side shape: dates serialised to ISO strings so they survive
 // server-to-client transit cleanly. Status is the enum string.
+//
+// v2 (migration 20260526000000) dropped target-level ownerUserId and
+// dueDate. Targets are team-owned; endsOn doubles as the due date.
+// Individual accountability and intra-window deadlines live on Task.
 export type ClientTarget = {
   id: string;
   // Nullable since the v2 write path: v2 targets attach to a Team +
@@ -20,10 +24,7 @@ export type ClientTarget = {
   title: string;
   notes: string | null;
   status: TargetStatusValue;
-  dueDate: string | null;
   completedAt: string | null;
-  ownerUserId: string | null;
-  ownerName: string | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -54,10 +55,7 @@ export function toClientTarget(t: TargetWithRelations): ClientTarget {
     title: t.title,
     notes: t.notes,
     status: t.status,
-    dueDate: t.dueDate ? t.dueDate.toISOString() : null,
     completedAt: t.completedAt ? t.completedAt.toISOString() : null,
-    ownerUserId: t.ownerUserId,
-    ownerName: t.owner?.name ?? null,
     createdAt: t.createdAt.toISOString(),
     updatedAt: t.updatedAt.toISOString(),
   };
