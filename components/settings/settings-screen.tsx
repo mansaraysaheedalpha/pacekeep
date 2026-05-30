@@ -7,13 +7,17 @@ import Link from "next/link";
 import {
   ArrowLeft,
   Check,
+  ChevronRight,
   Copy,
   Eye,
   EyeOff,
+  LogOut,
   MoreVertical,
   Trash2,
+  UserCircle,
 } from "lucide-react";
 import { WhatsAppIcon } from "@/components/icons/whatsapp";
+import { signOutAction } from "@/app/_actions/auth";
 
 import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -535,6 +539,51 @@ export function SettingsScreen({
           ) : null}
         </SettingsSection>
       )}
+
+      {/* Account — profile entry + sign out. Lives above the danger
+          zone so the destructive workspace actions stay last. Profile
+          itself has account-level controls (name/email/password) +
+          its own sign-out button; this is the easy in-nav entry. */}
+      <SettingsSection title="Account">
+        <ul className="overflow-hidden rounded-2xl border border-gray-200 bg-white">
+          <li>
+            <Link
+              href="/profile"
+              className="flex w-full items-center gap-3 px-4 py-3 hover:bg-gray-50"
+            >
+              <UserCircle className="h-5 w-5 shrink-0 text-gray-500" aria-hidden />
+              <span className="flex-1 text-sm font-medium text-gray-900">
+                Profile
+              </span>
+              <ChevronRight className="h-4 w-4 text-gray-400" aria-hidden />
+            </Link>
+          </li>
+          <li className="border-t border-gray-100">
+            <button
+              type="button"
+              onClick={async () => {
+                // Same wipe sequence as the Profile sign-out button so
+                // no ghost data leaks into the next signed-in session
+                // on this device. Order matters: clear client caches
+                // BEFORE calling signOutAction (which redirects).
+                queryClient.clear();
+                await Promise.all([
+                  flushPageCache(),
+                  clearMutationsFor({ userId: currentUserId }),
+                  clearLocalForUser(currentUserId),
+                ]);
+                await signOutAction();
+              }}
+              className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-gray-50"
+            >
+              <LogOut className="h-5 w-5 shrink-0 text-gray-500" aria-hidden />
+              <span className="flex-1 text-sm font-medium text-gray-900">
+                Sign out
+              </span>
+            </button>
+          </li>
+        </ul>
+      </SettingsSection>
 
       {/* Danger zone */}
       <SettingsSection title="Danger zone">

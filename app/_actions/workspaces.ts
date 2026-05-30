@@ -15,12 +15,16 @@ import {
   updateWorkspaceName,
 } from "@/lib/db/queries/workspaces";
 import { leaveWorkspace } from "@/lib/db/queries/members";
+import { generateJoinCode } from "@/lib/join-code";
+import { baseSlugFromName } from "@/lib/workspace-slug";
 import {
+  createWorkspaceSchema,
   deleteWorkspaceSchema,
   joinWorkspaceSchema,
   switchWorkspaceSchema,
   updateWorkspaceLocaleSchema,
   updateWorkspaceNameSchema,
+  type CreateWorkspaceInput,
   type DeleteWorkspaceInput,
   type JoinWorkspaceInput,
   type SwitchWorkspaceInput,
@@ -79,6 +83,107 @@ export async function joinWorkspaceAction(
   await unstable_update({ workspaceId: result.workspaceId, role: result.role });
   revalidatePath("/", "layout");
   return { ok: true, data: { workspaceId: result.workspaceId } };
+}
+
+// ─── Create another workspace (already-signed-in user) ──────────────────
+//
+// Mints a brand-new workspace, adds the current user as its first admin,
+// and seeds an initial join code — same transaction shape as the
+// "Start a new team" sign-up path in app/_actions/auth.ts, just without
+// the user-creation half. Switches the session to the new workspace on
+// success so the caller lands on /.
+//
+// Gating: any already-signed-in user can create a new workspace; their
+// role in OTHER workspaces is unchanged. The UI gates the "+ New
+// workspace" button on "is admin in at least one existing workspace"
+// — if you can see the button, you're already an admin somewhere, so
+// no separate role check is enforced here.
+
+export async function createWorkspaceAction(
+  raw: CreateWorkspaceInput,
+): Promise<
+  ActionResult<{ workspaceId: string }, "name">
+> {
+  const session = await getCurrentSession();
+  const parsed = createWorkspaceSchema.safeParse(raw);
+  if (!parsed.success) return { ok: false, fieldErrors: fromZod(parsed.error) };
+
+  const { name } = parsed.data;
+
+  try {
+    const result = await prisma.$transaction(async (tx) => {
+      // Pick a unique slug. Worst case 99 sequential SELECTs; in
+      // practice 1. The slug feeds prefixForSlug() so the join code
+      // reads as the team's initials ("ACME-XXXX-XXXX").
+      const base = baseSlugFromName(name) || "team";
+      let slug = base;
+      let suffix = 1;
+      while (true) {
+        const dupe = await tx.workspace.findUnique({
+          where: { slug },
+          select: { id: true },
+        });
+        if (!dupe) break;
+        suffix += 1;
+        slug = `${base}-${suffix}`;
+        if (suffix > 99) {
+          throw new Error("slug_taken");
+        }
+      }
+
+      const workspace = await tx.workspace.create({
+        data: { name, slug },
+      });
+
+      await tx.workspaceMember.create({
+        data: {
+          userId: session.userId,
+          workspaceId: workspace.id,
+          role: "admin",
+        },
+      });
+
+      // First join code so the creator can invite teammates without
+      // visiting Settings immediately.
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const code = generateJoinCode(slug);
+        const dupe = await tx.workspaceJoinCode.findUnique({
+          where: { code },
+          select: { id: true },
+        });
+        if (dupe) continue;
+        await tx.workspaceJoinCode.create({
+          data: {
+            workspaceId: workspace.id,
+            code,
+            createdBy: session.userId,
+          },
+        });
+        break;
+      }
+
+      return workspace;
+    });
+
+    // Switch the session to the newly-created workspace so the next
+    // page render is scoped to it.
+    await unstable_update({ workspaceId: result.id, role: "admin" });
+    revalidatePath("/", "layout");
+    return { ok: true, data: { workspaceId: result.id } };
+  } catch (err) {
+    if (err instanceof Error && err.message === "slug_taken") {
+      return {
+        ok: false,
+        fieldErrors: {
+          name: "Couldn't pick a unique slug — try a different name.",
+        },
+      };
+    }
+    return {
+      ok: false,
+      fieldErrors: { form: "Could not create workspace. Please try again." },
+    };
+  }
 }
 
 // ─── Switch workspace ─────────────────────────────────────────────────────

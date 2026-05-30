@@ -1,8 +1,10 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { Users } from "lucide-react";
 
+import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { NotificationBellPresentation } from "@/components/notifications/notification-bell-presentation";
 import { NewTeamSheet } from "@/components/settings/new-team-sheet";
@@ -28,6 +30,7 @@ export function NoTeamsHome({
   workspaceName,
   workspaceMemberships,
   currentUserId,
+  currentUserName,
   unreadCount = 0,
   welcomeCode = null,
   isAdmin,
@@ -36,14 +39,13 @@ export function NoTeamsHome({
   workspaceName: string;
   workspaceMemberships?: WorkspaceMembership[];
   currentUserId: string;
+  currentUserName: string;
   unreadCount?: number;
   welcomeCode?: string | null;
   isAdmin: boolean;
 }) {
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [newOpen, setNewOpen] = useState(false);
-  const canSwitch =
-    !!workspaceMemberships && workspaceMemberships.length > 1;
 
   return (
     <main
@@ -52,12 +54,27 @@ export function NoTeamsHome({
       className="flex min-h-screen flex-col bg-gray-50"
     >
       <header className="sticky top-0 z-10 border-b border-gray-100 bg-gray-50/95 backdrop-blur">
-        <div className="flex items-center justify-between px-5 py-3">
+        <div className="flex items-center justify-between gap-2 px-5 py-3">
           <WorkspacePill
             name={workspaceName}
-            onClick={canSwitch ? () => setSwitcherOpen(true) : undefined}
+            onClick={() => setSwitcherOpen(true)}
           />
-          <NotificationBellPresentation unread={unreadCount} />
+          <div className="flex items-center gap-1">
+            <Link
+              href="/notifications"
+              aria-label="Notifications"
+              className="grid h-10 w-10 place-items-center rounded-full hover:bg-gray-100"
+            >
+              <NotificationBellPresentation unread={unreadCount} />
+            </Link>
+            <Link
+              href="/profile"
+              aria-label="Profile"
+              className="grid h-10 w-10 place-items-center rounded-full hover:bg-gray-100"
+            >
+              <Avatar name={currentUserName} size="sm" />
+            </Link>
+          </div>
         </div>
       </header>
 

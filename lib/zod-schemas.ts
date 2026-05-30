@@ -248,6 +248,19 @@ export const updateWorkspaceNameSchema = z.object({
 });
 export type UpdateWorkspaceNameInput = z.input<typeof updateWorkspaceNameSchema>;
 
+// "+ New workspace" from inside the app (already-signed-in user).
+// Different from createWorkspaceSignUpSchema, which also collects the
+// new user's name/email/password. Here the actor is the current user;
+// we only need the new workspace's name.
+export const createWorkspaceSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(1, "Enter a workspace name.")
+    .max(80, "Workspace name is too long."),
+});
+export type CreateWorkspaceInput = z.input<typeof createWorkspaceSchema>;
+
 // Workspace locale — drives the language of LLM-generated content
 // (today: the weekly team digest summary + suggestions). Keep the
 // values in lockstep with LANGUAGE_NAMES in lib/notifications/llm-summary.ts;

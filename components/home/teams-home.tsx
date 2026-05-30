@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { ChevronRight, Plus, Users } from "lucide-react";
 
+import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { NotificationBellPresentation } from "@/components/notifications/notification-bell-presentation";
@@ -39,6 +40,7 @@ export function TeamsHome({
   workspaceName,
   workspaceMemberships,
   currentUserId,
+  currentUserName,
   unreadCount = 0,
   welcomeCode = null,
   isAdmin,
@@ -48,6 +50,9 @@ export function TeamsHome({
   workspaceName: string;
   workspaceMemberships?: WorkspaceMembership[];
   currentUserId: string;
+  // For the header avatar fallback initial. Empty string is allowed
+  // for callers that don't know the name (Avatar handles it).
+  currentUserName: string;
   unreadCount?: number;
   welcomeCode?: string | null;
   isAdmin: boolean;
@@ -55,8 +60,11 @@ export function TeamsHome({
 }) {
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [newOpen, setNewOpen] = useState(false);
-  const canSwitch =
-    !!workspaceMemberships && workspaceMemberships.length > 1;
+  // The pill is now ALWAYS clickable — even with a single workspace —
+  // because the switcher sheet doubles as the entry point for creating
+  // and joining other workspaces. Gating it on length > 1 hid every
+  // multi-workspace affordance behind a state the user had no path to
+  // reach.
 
   return (
     <main
@@ -65,18 +73,27 @@ export function TeamsHome({
       className="flex min-h-screen flex-col bg-gray-50"
     >
       <header className="sticky top-0 z-10 border-b border-gray-100 bg-gray-50/95 backdrop-blur">
-        <div className="flex items-center justify-between px-5 py-3">
+        <div className="flex items-center justify-between gap-2 px-5 py-3">
           <WorkspacePill
             name={workspaceName}
-            onClick={canSwitch ? () => setSwitcherOpen(true) : undefined}
+            onClick={() => setSwitcherOpen(true)}
           />
-          <Link
-            href="/notifications"
-            aria-label="Notifications"
-            className="grid h-10 w-10 place-items-center rounded-full hover:bg-gray-100"
-          >
-            <NotificationBellPresentation unread={unreadCount} />
-          </Link>
+          <div className="flex items-center gap-1">
+            <Link
+              href="/notifications"
+              aria-label="Notifications"
+              className="grid h-10 w-10 place-items-center rounded-full hover:bg-gray-100"
+            >
+              <NotificationBellPresentation unread={unreadCount} />
+            </Link>
+            <Link
+              href="/profile"
+              aria-label="Profile"
+              className="grid h-10 w-10 place-items-center rounded-full hover:bg-gray-100"
+            >
+              <Avatar name={currentUserName} size="sm" />
+            </Link>
+          </div>
         </div>
       </header>
 

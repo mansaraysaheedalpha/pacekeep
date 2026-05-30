@@ -25,10 +25,16 @@ export default async function HomePage() {
   const session = await getOptionalSession();
   if (!session) redirect("/signin");
 
-  const [workspace, memberships, unreadCount, teams] = await Promise.all([
+  const [workspace, user, memberships, unreadCount, teams] = await Promise.all([
     prisma.workspace.findUnique({
       where: { id: session.workspaceId },
       select: { id: true, name: true },
+    }),
+    // Just the name — the header avatar uses the initial for the
+    // fallback and links to /profile for full account ops.
+    prisma.user.findUnique({
+      where: { id: session.userId },
+      select: { name: true },
     }),
     getMembershipsForUser(session.userId),
     countUnreadForUser({
@@ -42,6 +48,7 @@ export default async function HomePage() {
   ]);
 
   if (!workspace) redirect("/signin");
+  if (!user) redirect("/signin");
 
   const workspaceMemberships = memberships.map((m) => ({
     workspaceId: m.workspaceId,
@@ -66,6 +73,7 @@ export default async function HomePage() {
         workspaceName={workspace.name}
         workspaceMemberships={workspaceMemberships}
         currentUserId={session.userId}
+        currentUserName={user.name}
         unreadCount={unreadCount}
         welcomeCode={welcomeCode}
         isAdmin={session.role === "admin"}
@@ -79,6 +87,7 @@ export default async function HomePage() {
       workspaceName={workspace.name}
       workspaceMemberships={workspaceMemberships}
       currentUserId={session.userId}
+      currentUserName={user.name}
       unreadCount={unreadCount}
       welcomeCode={welcomeCode}
       isAdmin={session.role === "admin"}
