@@ -121,11 +121,16 @@ type ServerTaskShape = {
   dueDate: string | null;
   dueTime: string | null;
   completedAt: string | null;
-  assigneeUserId: string | null;
   createdBy: string | null;
   createdAt: string;
   updatedAt: string;
-  assignee?: { id: string; name: string; email: string } | null;
+  // Multi-assignee join (migration 20260530000000). One row per
+  // assignee; we flatten user.name into LocalTaskAssignee at this
+  // boundary so the UI never needs to re-join.
+  assignees: Array<{
+    userId: string;
+    user: { id: string; name: string; email?: string };
+  }>;
 };
 
 function toLocalTask(t: ServerTaskShape): LocalTask {
@@ -139,8 +144,10 @@ function toLocalTask(t: ServerTaskShape): LocalTask {
     dueDate: t.dueDate,
     dueTime: t.dueTime,
     completedAt: t.completedAt,
-    assigneeUserId: t.assigneeUserId,
-    assigneeName: t.assignee?.name ?? null,
+    assignees: t.assignees.map((a) => ({
+      userId: a.userId,
+      name: a.user.name,
+    })),
     createdBy: t.createdBy,
     createdAt: t.createdAt,
     updatedAt: t.updatedAt,
@@ -185,8 +192,8 @@ export async function applyMutationToLocalStore(
     case "updateTaskStatus":
       await applyTaskStatus(params);
       return;
-    case "assignTask":
-      await applyTaskAssign(params);
+    case "setTaskAssignees":
+      await applySetTaskAssignees(params);
       return;
     case "deleteTask":
       await applyTaskDelete(params);
@@ -378,24 +385,28 @@ async function applyTaskUpdate(params: ApplyParams): Promise<void> {
   });
 }
 
-async function applyTaskAssign(params: ApplyParams): Promise<void> {
+async function applySetTaskAssignees(params: ApplyParams): Promise<void> {
   if (params.source === "server" && params.serverResult) {
     await putLocalTask(toLocalTask(params.serverResult as ServerTaskShape));
     return;
   }
-  const args = params.args as { id: string; assigneeUserId: string | null };
+  // Predicted apply: client sent the FULL desired set (userIds). Look
+  // up the names from the local members store so the row carries
+  // assignees ready for display. Ids that aren't in the local members
+  // cache get a "" name — the server-confirm overwrites with the
+  // canonical names on the next round-trip.
+  const args = params.args as { id: string; assigneeUserIds: string[] };
   const existing = await getLocalTask(args.id);
   if (!existing) return;
-  let assigneeName: string | null = null;
-  if (args.assigneeUserId) {
-    const members = await listLocalMembers(params.workspaceId);
-    assigneeName =
-      members.find((m) => m.userId === args.assigneeUserId)?.name ?? null;
-  }
+  const members = await listLocalMembers(params.workspaceId);
+  const byId = new Map(members.map((m) => [m.userId, m.name]));
+  const assignees = args.assigneeUserIds.map((userId) => ({
+    userId,
+    name: byId.get(userId) ?? "",
+  }));
   await putLocalTask({
     ...existing,
-    assigneeUserId: args.assigneeUserId,
-    assigneeName,
+    assignees,
     updatedAt: new Date().toISOString(),
   });
 }
@@ -412,15 +423,21 @@ async function applyTaskCreate(params: ApplyParams): Promise<void> {
     targetId: string;
     title: string;
     notes?: string;
-    assigneeUserId?: string;
+    assigneeUserIds?: string[];
     dueDate?: string;
     dueTime?: string;
   };
-  let assigneeName: string | null = null;
-  if (args.assigneeUserId) {
+  // Resolve assignee names from the local members store so the
+  // predicted row carries display data — server-confirm overwrites
+  // with the canonical names.
+  let assignees: LocalTask["assignees"] = [];
+  if (args.assigneeUserIds && args.assigneeUserIds.length > 0) {
     const members = await listLocalMembers(params.workspaceId);
-    assigneeName =
-      members.find((m) => m.userId === args.assigneeUserId)?.name ?? null;
+    const byId = new Map(members.map((m) => [m.userId, m.name]));
+    assignees = args.assigneeUserIds.map((userId) => ({
+      userId,
+      name: byId.get(userId) ?? "",
+    }));
   }
   const now = new Date().toISOString();
   await putLocalTask({
@@ -435,8 +452,7 @@ async function applyTaskCreate(params: ApplyParams): Promise<void> {
       : null,
     dueTime: args.dueTime ?? null,
     completedAt: null,
-    assigneeUserId: args.assigneeUserId ?? null,
-    assigneeName,
+    assignees,
     createdBy: params.userId,
     createdAt: now,
     updatedAt: now,
@@ -509,7 +525,7 @@ export async function captureSnapshot(
   if (
     action === "updateTaskStatus" ||
     action === "updateTask" ||
-    action === "assignTask" ||
+    action === "setTaskAssignees" ||
     action === "deleteTask"
   ) {
     const id = (args as { id: string }).id;

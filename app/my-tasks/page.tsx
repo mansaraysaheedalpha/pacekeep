@@ -42,8 +42,10 @@ export default async function MyTasksPage() {
     dueDate: t.dueDate ? t.dueDate.toISOString() : null,
     dueTime: t.dueTime,
     completedAt: t.completedAt ? t.completedAt.toISOString() : null,
-    assigneeUserId: t.assigneeUserId,
-    assigneeName: t.assignee?.name ?? null,
+    assignees: t.assignees.map((a) => ({
+      userId: a.userId,
+      name: a.user.name,
+    })),
     createdBy: t.createdBy,
     createdAt: t.createdAt.toISOString(),
     updatedAt: t.updatedAt.toISOString(),

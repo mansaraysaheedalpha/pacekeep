@@ -155,15 +155,19 @@ export async function clearPushSubscription(userId: string) {
 // v2 cron candidates: tasks (the leaf execution unit). Per-(user, task)
 // partial unique indexes give dedupe at the DB level, see migration
 // 20260525040000.
+// Multi-assignee (migration 20260530000000): pull the join in the
+// include so the cron loop can iterate per-recipient.
+// `assignees: { some: {} }` skips entirely-unassigned tasks at the SQL
+// layer — the cron has nobody to notify for those.
 export async function findTasksDueOn(date: Date) {
   return prisma.task.findMany({
     where: {
       dueDate: { equals: date },
       status: { not: "done" },
-      assigneeUserId: { not: null },
+      assignees: { some: {} },
     },
     include: {
-      assignee: { select: { id: true, name: true } },
+      assignees: { select: { userId: true } },
       target: { select: { id: true, title: true } },
     },
   });
@@ -174,10 +178,10 @@ export async function findTasksOverdue(before: Date) {
     where: {
       dueDate: { lt: before },
       status: { not: "done" },
-      assigneeUserId: { not: null },
+      assignees: { some: {} },
     },
     include: {
-      assignee: { select: { id: true, name: true } },
+      assignees: { select: { userId: true } },
       target: { select: { id: true, title: true } },
     },
   });

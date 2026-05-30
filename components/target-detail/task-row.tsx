@@ -78,7 +78,7 @@ export function TaskRow({
   async function runMutation(
     action:
       | "updateTaskStatus"
-      | "assignTask"
+      | "setTaskAssignees"
       | "deleteTask",
     args: Record<string, unknown>,
   ) {
@@ -125,12 +125,19 @@ export function TaskRow({
     void runMutation("updateTaskStatus", { id: task.id, status: next });
   }
 
-  function onPickAssignee(userId: string | null) {
+  // Save the multi-assignee selection. The picker tracks the desired
+  // set in local state; here we commit it. No-op if nothing changed.
+  function onSaveAssignees(next: string[]) {
     setReassignOpen(false);
-    if (userId === task.assigneeUserId) return;
-    void runMutation("assignTask", {
+    const current = task.assignees.map((a) => a.userId).sort();
+    const desired = [...next].sort();
+    const same =
+      current.length === desired.length &&
+      current.every((id, i) => id === desired[i]);
+    if (same) return;
+    void runMutation("setTaskAssignees", {
       id: task.id,
-      assigneeUserId: userId,
+      assigneeUserIds: next,
     });
   }
 
@@ -174,17 +181,10 @@ export function TaskRow({
             {task.title}
           </p>
           <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-            {task.assigneeName ? (
-              <span className="inline-flex items-center gap-1.5 text-gray-600">
-                <Avatar name={task.assigneeName} size="sm" />
-                {firstName(task.assigneeName)}
-                {task.assigneeUserId === currentUserId ? (
-                  <span className="text-gray-400">(you)</span>
-                ) : null}
-              </span>
-            ) : (
-              <span className="text-gray-400">Unassigned</span>
-            )}
+            <AssigneesChip
+              assignees={task.assignees}
+              currentUserId={currentUserId}
+            />
             {due ? (
               <span
                 className={cn(
@@ -298,35 +298,20 @@ export function TaskRow({
         </ul>
       </Sheet>
 
-      {/* Reassign sheet */}
+      {/* Assignees sheet (multi-select). Local picker state lives in
+          AssigneesPicker; we only learn the chosen set on Save. */}
       <Sheet
         open={reassignOpen}
         onClose={() => setReassignOpen(false)}
-        title="Reassign"
+        title="Assignees"
       >
-        <ul className="space-y-1">
-          <li>
-            <SheetItem
-              selected={task.assigneeUserId === null}
-              onClick={() => onPickAssignee(null)}
-            >
-              Unassigned
-            </SheetItem>
-          </li>
-          {members.map((m) => (
-            <li key={m.userId}>
-              <SheetItem
-                selected={task.assigneeUserId === m.userId}
-                onClick={() => onPickAssignee(m.userId)}
-              >
-                {m.name}
-                {m.userId === currentUserId ? (
-                  <span className="text-xs text-gray-500"> (you)</span>
-                ) : null}
-              </SheetItem>
-            </li>
-          ))}
-        </ul>
+        <AssigneesPicker
+          members={members}
+          currentUserId={currentUserId}
+          initialSelected={task.assignees.map((a) => a.userId)}
+          onCancel={() => setReassignOpen(false)}
+          onSave={onSaveAssignees}
+        />
       </Sheet>
 
       {/* Edit details */}
@@ -396,5 +381,148 @@ function SheetItem({
       <span>{children}</span>
       {selected ? <span className="text-xs">✓</span> : null}
     </button>
+  );
+}
+
+// Stacked-avatar summary for the task row metadata line. Shows up to
+// 3 avatars overlapping; anything beyond that collapses into a "+N"
+// chip. Empty assignees renders the "Unassigned" hint instead.
+function AssigneesChip({
+  assignees,
+  currentUserId,
+}: {
+  assignees: { userId: string; name: string }[];
+  currentUserId: string;
+}) {
+  if (assignees.length === 0) {
+    return <span className="text-gray-400">Unassigned</span>;
+  }
+  const VISIBLE = 3;
+  const shown = assignees.slice(0, VISIBLE);
+  const overflow = assignees.length - shown.length;
+  const labelOf = (a: { userId: string; name: string }) =>
+    a.userId === currentUserId ? `${firstName(a.name)} (you)` : firstName(a.name);
+  // Single assignee: keep the inline name. Multiple: stack avatars
+  // plus a count summary so the row stays compact.
+  if (assignees.length === 1 && shown[0]) {
+    const a = shown[0];
+    return (
+      <span className="inline-flex items-center gap-1.5 text-gray-600">
+        <Avatar name={a.name} size="sm" />
+        {labelOf(a)}
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1.5 text-gray-600">
+      <span className="flex -space-x-2">
+        {shown.map((a) => (
+          <span
+            key={a.userId}
+            className="rounded-full ring-2 ring-white"
+            title={a.name}
+          >
+            <Avatar name={a.name} size="sm" />
+          </span>
+        ))}
+        {overflow > 0 ? (
+          <span className="grid h-6 w-6 place-items-center rounded-full bg-gray-200 text-[10px] font-medium text-gray-700 ring-2 ring-white">
+            +{overflow}
+          </span>
+        ) : null}
+      </span>
+      <span>
+        {assignees.length} assigned
+      </span>
+    </span>
+  );
+}
+
+// Multi-select assignee picker. Self-contained sheet body — owns the
+// candidate selection in local state until the user confirms with
+// Save. Each member row toggles in/out; Save calls the onSave with
+// the full desired userId set (in display order).
+function AssigneesPicker({
+  members,
+  currentUserId,
+  initialSelected,
+  onCancel,
+  onSave,
+}: {
+  members: ClientMember[];
+  currentUserId: string;
+  initialSelected: string[];
+  onCancel: () => void;
+  onSave: (next: string[]) => void;
+}) {
+  const [selected, setSelected] = useState<Set<string>>(
+    () => new Set(initialSelected),
+  );
+
+  function toggle(userId: string) {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(userId)) next.delete(userId);
+      else next.add(userId);
+      return next;
+    });
+  }
+
+  return (
+    <div className="space-y-3">
+      <ul className="max-h-72 space-y-1 overflow-y-auto">
+        {members.map((m) => {
+          const isMe = m.userId === currentUserId;
+          const picked = selected.has(m.userId);
+          return (
+            <li key={m.userId}>
+              <button
+                type="button"
+                onClick={() => toggle(m.userId)}
+                className={cn(
+                  "flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left hover:bg-gray-50",
+                  picked && "bg-[#2E7D45]/5",
+                )}
+              >
+                <Avatar name={m.name} size="sm" />
+                <span className="flex-1 text-sm text-gray-900">
+                  {m.name}
+                  {isMe ? (
+                    <span className="ml-1 text-xs text-gray-500">(you)</span>
+                  ) : null}
+                </span>
+                <span
+                  className={cn(
+                    "grid h-5 w-5 place-items-center rounded border",
+                    picked
+                      ? "border-[#2E7D45] bg-[#2E7D45] text-white"
+                      : "border-gray-300 bg-white",
+                  )}
+                >
+                  {picked ? <span className="text-xs">✓</span> : null}
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      <div className="flex gap-2 pt-1">
+        <Button
+          type="button"
+          variant="secondary"
+          className="flex-1"
+          onClick={onCancel}
+        >
+          Cancel
+        </Button>
+        <Button
+          type="button"
+          className="flex-1"
+          onClick={() => onSave(Array.from(selected))}
+        >
+          Save
+        </Button>
+      </div>
+    </div>
   );
 }

@@ -13,7 +13,7 @@
 // and gets a complete schema.
 
 export const DB_NAME = "pacekeep";
-export const DB_VERSION = 4;
+export const DB_VERSION = 5;
 
 // Store names — referenced by both queue.ts and store.ts.
 export const QUEUE_STORE = "mutations";
@@ -130,6 +130,22 @@ export function openPacekeepDb(): Promise<IDBDatabase> {
             targets.createIndex("by_team", "teamId");
           }
         }
+      }
+
+      // --- v5: multi-assignee on tasks ------------------------------
+      // The LocalTask row shape moved from { assigneeUserId,
+      // assigneeName } (singular) to { assignees: Array<{userId,name}> }.
+      // We drop and recreate the tasks store rather than try to
+      // upgrade rows in place — the next sync pull rehydrates from
+      // the server, and predicted-apply for pending L2 mutations
+      // refills from the queue. Indexes are recreated identically.
+      if (oldVersion < 5) {
+        if (db.objectStoreNames.contains(LOCAL_STORES.tasks)) {
+          db.deleteObjectStore(LOCAL_STORES.tasks);
+        }
+        const t = db.createObjectStore(LOCAL_STORES.tasks, { keyPath: "id" });
+        t.createIndex("by_target", "targetId");
+        t.createIndex("by_workspace", "workspaceId");
       }
     };
     req.onsuccess = () => resolve(req.result);

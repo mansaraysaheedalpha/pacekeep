@@ -67,9 +67,20 @@ export type LocalTarget = {
   updatedAt: string;
 };
 
+// One assignee on a LocalTask. We carry the user's display name
+// alongside the id so the UI can render avatars/labels without
+// joining against the members store on every paint.
+export type LocalTaskAssignee = {
+  userId: string;
+  name: string;
+};
+
 // v2 Task — leaf execution unit. Mirrors components/target-detail/types.ts
 // ClientTask plus the createdBy field that the local store rounds-trips
 // through queue + hydrate. Dates ISO; dueTime is wall-clock HH:MM.
+// Multi-assignee (DB v5 / migration 20260530000000): assignees is an
+// array; empty means unassigned. The v1 singular assigneeUserId/
+// assigneeName fields were dropped.
 export type LocalTask = {
   id: string;
   targetId: string;
@@ -80,8 +91,7 @@ export type LocalTask = {
   dueDate: string | null;
   dueTime: string | null;
   completedAt: string | null;
-  assigneeUserId: string | null;
-  assigneeName: string | null;
+  assignees: LocalTaskAssignee[];
   createdBy: string | null;
   createdAt: string;
   updatedAt: string;

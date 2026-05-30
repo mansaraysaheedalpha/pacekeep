@@ -5,9 +5,9 @@ import { ZodError } from "zod";
 
 import { getCurrentSession } from "@/lib/auth/session";
 import {
-  assignTaskInTx,
   createTaskInTx,
   deleteTaskInTx,
+  setTaskAssigneesInTx,
   updateTaskInTx,
   updateTaskStatusInTx,
   type TaskMutationResult,
@@ -16,14 +16,14 @@ import {
 import { withIdempotency } from "@/lib/db/idempotency";
 import { dispatchPushForNotifications } from "@/lib/notifications/push";
 import {
-  assignTaskSchema,
   createTaskSchema,
   deleteTaskSchema,
+  setTaskAssigneesSchema,
   updateTaskSchema,
   updateTaskStatusSchema,
-  type AssignTaskInput,
   type CreateTaskInput,
   type DeleteTaskInput,
+  type SetTaskAssigneesInput,
   type UpdateTaskInput,
   type UpdateTaskStatusInput,
 } from "@/lib/zod-schemas";
@@ -91,7 +91,7 @@ export async function createTaskAction(
         targetId: parsed.data.targetId,
         title: parsed.data.title,
         notes: parsed.data.notes ?? null,
-        assigneeUserId: parsed.data.assigneeUserId ?? null,
+        assigneeUserIds: parsed.data.assigneeUserIds ?? [],
         dueDate: parsed.data.dueDate ?? null,
         dueTime: parsed.data.dueTime ?? null,
       }),
@@ -101,7 +101,7 @@ export async function createTaskAction(
     return {
       ok: false,
       fieldErrors: {
-        form: "Target or assignee not found in this workspace.",
+        form: "Target not found in this workspace.",
       },
     };
   }
@@ -178,33 +178,33 @@ export async function updateTaskStatusAction(
   return { ok: true, data: task };
 }
 
-export async function assignTaskAction(
-  raw: AssignTaskInput,
-): Promise<ActionResult<TaskWithRelations, keyof AssignTaskInput>> {
+export async function setTaskAssigneesAction(
+  raw: SetTaskAssigneesInput,
+): Promise<ActionResult<TaskWithRelations, keyof SetTaskAssigneesInput>> {
   const session = await getCurrentSession();
-  const parsed = assignTaskSchema.safeParse(raw);
+  const parsed = setTaskAssigneesSchema.safeParse(raw);
   if (!parsed.success) return { ok: false, fieldErrors: fromZod(parsed.error) };
 
   const result = await withIdempotency<TaskMutationResult | null>(
     {
       userId: session.userId,
       clientOpId: parsed.data.clientOpId,
-      action: "assignTask",
+      action: "setTaskAssignees",
       serialize: stripNotifications,
     },
     (tx) =>
-      assignTaskInTx(tx, {
+      setTaskAssigneesInTx(tx, {
         workspaceId: session.workspaceId,
         userId: session.userId,
         id: parsed.data.id,
-        assigneeUserId: parsed.data.assigneeUserId,
+        assigneeUserIds: parsed.data.assigneeUserIds,
       }),
   );
 
   if (!result.value) {
     return {
       ok: false,
-      fieldErrors: { form: "Task or assignee not found in this workspace." },
+      fieldErrors: { form: "Task not found in this workspace." },
     };
   }
 

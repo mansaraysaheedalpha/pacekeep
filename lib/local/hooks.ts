@@ -627,7 +627,9 @@ export function useLocalTasksForUser(
         return;
       }
       isFirstRefresh = false;
-      const mine = next.filter((t) => t.assigneeUserId === userId);
+      const mine = next.filter((t) =>
+        t.assignees.some((a) => a.userId === userId),
+      );
       setRows(mine);
     };
 

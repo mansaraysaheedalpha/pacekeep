@@ -14,12 +14,12 @@ export const QUEUEABLE_ACTIONS = [
   "createTarget",
   "deleteTarget",
   // v2 task mutations. Same predicted-apply + snapshot-rollback contract
-  // as their target counterparts; the L3 local store wiring lands in a
-  // follow-up PR.
+  // as their target counterparts. setTaskAssignees replaced the v1
+  // singular assignTask in migration 20260530000000 (multi-assignee).
   "createTask",
   "updateTask",
   "updateTaskStatus",
-  "assignTask",
+  "setTaskAssignees",
   "deleteTask",
   // v2 team mutations. Workspace-admin and team-admin gated at the
   // server-action layer; same idempotency contract.

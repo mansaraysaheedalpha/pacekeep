@@ -74,11 +74,6 @@ const optionalDateOnly = z
   .transform((s) => (s && s.length > 0 ? s : undefined))
   .pipe(dateOnly.optional());
 
-const optionalCuid = z
-  .string()
-  .optional()
-  .transform((s) => (s && s.length > 0 ? s : undefined));
-
 export const createPlanSchema = z
   .object({
     name: z.string().trim().min(1, "Name is required.").max(120, "Name is too long."),
@@ -487,9 +482,19 @@ export const updateTeamMemberRoleSchema = z.object({
 });
 export type UpdateTeamMemberRoleInput = z.input<typeof updateTeamMemberRoleSchema>;
 
-// Tasks — leaf execution unit under a Target. Exactly one assignee
-// (nullable; unassigned is legal but discouraged). dueTime is a
-// wall-clock 'HH:MM' alongside dueDate.
+// Tasks — leaf execution unit under a Target. Zero or more assignees
+// (multi via the task_assignees join table — migration 20260530000000).
+// dueTime is a wall-clock 'HH:MM' alongside dueDate.
+
+// Cap how many assignees a single task can carry. 50 is well above any
+// realistic team size and stops a malformed client from posting a
+// 10k-element array. Also de-duplicate at the schema layer so the
+// server doesn't have to worry about identical user ids in the set.
+const assigneeUserIds = z
+  .array(z.string().min(1))
+  .max(50, "Too many assignees.")
+  .optional()
+  .transform((arr) => (arr ? Array.from(new Set(arr)) : undefined));
 
 export const createTaskSchema = z.object({
   targetId: z.string().min(1, "Target is required."),
@@ -499,7 +504,7 @@ export const createTaskSchema = z.object({
     .min(1, "Title is required.")
     .max(200, "Title is too long."),
   notes: z.string().max(5000).optional(),
-  assigneeUserId: optionalCuid,
+  assigneeUserIds,
   dueDate: optionalDateOnly,
   dueTime: optionalTimeOfDay,
   clientOpId,
@@ -537,14 +542,20 @@ export const updateTaskStatusSchema = z.object({
 });
 export type UpdateTaskStatusInput = z.input<typeof updateTaskStatusSchema>;
 
-export const assignTaskSchema = z.object({
+// setTaskAssigneesSchema replaces the v1 singular assignTaskSchema.
+// The client sends the FULL desired set of assignee user ids; the
+// server diffs against the current set and writes only the deltas.
+// Empty array means "no assignees" (clear all). Duplicates are
+// deduped by the assigneeUserIds transform above.
+export const setTaskAssigneesSchema = z.object({
   id: z.string().min(1),
-  assigneeUserId: z
-    .union([z.string().min(1), z.null()])
-    .transform((v) => (v === "" ? null : v)),
+  assigneeUserIds: z
+    .array(z.string().min(1))
+    .max(50, "Too many assignees.")
+    .transform((arr) => Array.from(new Set(arr))),
   clientOpId,
 });
-export type AssignTaskInput = z.input<typeof assignTaskSchema>;
+export type SetTaskAssigneesInput = z.input<typeof setTaskAssigneesSchema>;
 
 export const deleteTaskSchema = z.object({
   id: z.string().min(1),

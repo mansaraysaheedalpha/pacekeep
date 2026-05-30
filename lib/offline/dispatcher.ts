@@ -7,9 +7,9 @@ import {
   updateTargetStatusAction,
 } from "@/app/_actions/targets";
 import {
-  assignTaskAction,
   createTaskAction,
   deleteTaskAction,
+  setTaskAssigneesAction,
   updateTaskAction,
   updateTaskStatusAction,
 } from "@/app/_actions/tasks";
@@ -79,9 +79,9 @@ export async function executeMutation(params: {
       return updateTaskStatusAction(
         payload as Parameters<typeof updateTaskStatusAction>[0],
       );
-    case "assignTask":
-      return assignTaskAction(
-        payload as Parameters<typeof assignTaskAction>[0],
+    case "setTaskAssignees":
+      return setTaskAssigneesAction(
+        payload as Parameters<typeof setTaskAssigneesAction>[0],
       );
     case "deleteTask":
       return deleteTaskAction(

@@ -29,7 +29,8 @@ model User {
   appliedMutations        AppliedMutation[]
   passwordResetTokens     PasswordResetToken[]
   teamMemberships         TeamMember[]
-  assignedTasks           Task[]                   @relation("TaskAssignee")
+  taskAssignments         TaskAssignee[]           @relation("TaskAssigneeUser")
+  taskAssignmentsCreated  TaskAssignee[]           @relation("TaskAssigneeAssignedBy")
   createdTasks            Task[]                   @relation("TaskCreatedBy")
   taskActivity            TaskActivity[]
 
@@ -56,6 +57,7 @@ model Workspace {
   teams          Team[]
   teamMembers    TeamMember[]
   tasks          Task[]
+  taskAssignees  TaskAssignee[]
   taskActivity   TaskActivity[]
 
   @@map("workspaces")
@@ -441,17 +443,16 @@ enum TaskStatus {
   @@map("task_status")
 }
 
-// A Task is one executable step under a Target. Exactly one assignee
-// (nullable so unassigned tasks are legal but discouraged). due_time
-// is a wall-clock time (no timezone) — interpret in the workspace
-// locale's timezone at display time.
+// A Task is one executable step under a Target. Assignees live in the
+// task_assignees join table (0..N per task) — see migration
+// 20260530000000. due_time is a wall-clock time (no timezone) —
+// interpret in the workspace locale's timezone at display time.
 model Task {
   id              String     @id @default(cuid())
   targetId        String     @map("target_id")
   workspaceId     String     @map("workspace_id")
   title           String
   notes           String?
-  assigneeUserId  String?    @map("assignee_user_id")
   status          TaskStatus @default(todo)
   dueDate         DateTime?  @map("due_date") @db.Date
   // Wall-clock time 'HH:MM' (24h). No timezone — interpret in the
@@ -467,7 +468,7 @@ model Task {
 
   workspace     Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   target        Target         @relation(fields: [targetId], references: [id], onDelete: Cascade)
-  assignee      User?          @relation("TaskAssignee", fields: [assigneeUserId], references: [id], onDelete: SetNull)
+  assignees     TaskAssignee[]
   creator       User?          @relation("TaskCreatedBy", fields: [createdBy], references: [id], onDelete: SetNull)
   carriedFrom   Task?          @relation("TaskCarriedOver", fields: [carriedOverFrom], references: [id], onDelete: SetNull)
   carriedTo     Task[]         @relation("TaskCarriedOver")
@@ -477,9 +478,31 @@ model Task {
   @@index([workspaceId])
   @@index([targetId])
   @@index([targetId, status])
-  @@index([assigneeUserId])
-  @@index([workspaceId, assigneeUserId, status])
   @@map("tasks")
+}
+
+// Multi-assignee join. Composite PK (taskId, userId) keeps the same
+// user from being assigned twice. workspaceId is denormalised so
+// "all tasks assigned to user X in workspace W" is a single indexed
+// scan without a Task join. assignedBy is the actor who set this
+// assignment; nullable so the row survives the assigner's hard delete.
+model TaskAssignee {
+  taskId      String   @map("task_id")
+  workspaceId String   @map("workspace_id")
+  userId      String   @map("user_id")
+  assignedBy  String?  @map("assigned_by")
+  assignedAt  DateTime @default(now()) @map("assigned_at")
+
+  task       Task      @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  workspace  Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user       User      @relation("TaskAssigneeUser", fields: [userId], references: [id], onDelete: Cascade)
+  assigner   User?     @relation("TaskAssigneeAssignedBy", fields: [assignedBy], references: [id], onDelete: SetNull)
+
+  @@id([taskId, userId])
+  @@index([userId])
+  @@index([workspaceId, userId])
+  @@index([workspaceId])
+  @@map("task_assignees")
 }
 
 enum TaskActivityAction {

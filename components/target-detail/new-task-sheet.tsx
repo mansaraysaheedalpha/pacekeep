@@ -2,8 +2,8 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { ChevronDown } from "lucide-react";
 
+import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Sheet } from "@/components/ui/sheet";
@@ -16,12 +16,12 @@ import type { ClientMember } from "@/components/current-plan/types";
 
 // "+ New task" sheet for the target detail screen.
 //
-// Required: title. Everything else is optional — assignee picker
-// surfaces every workspace member plus "Unassigned"; dueDate +
-// dueTime are independent fields (a task can have a due *day* without
-// a specific time, or vice versa, or neither).
-//
-// Goes through dispatchMutation so it queues correctly when offline.
+// Required: title. Everything else is optional — assignee picker is
+// multi-select (toggle each workspace member); empty set means
+// unassigned. dueDate + dueTime are independent fields (a task can
+// have a due *day* without a specific time, or vice versa, or
+// neither). Goes through dispatchMutation so it queues correctly
+// when offline.
 
 export function NewTaskSheet({
   open,
@@ -42,30 +42,35 @@ export function NewTaskSheet({
 
   const [title, setTitle] = useState("");
   const [notes, setNotes] = useState("");
-  const [assigneeUserId, setAssigneeUserId] = useState<string | null>(
-    currentUserId,
+  // Default to "creator is assigned". Most tasks are self-assigned at
+  // create time; multi-assignee lives behind the picker for the cases
+  // that need it.
+  const [assigneeUserIds, setAssigneeUserIds] = useState<Set<string>>(
+    () => new Set([currentUserId]),
   );
   const [dueDate, setDueDate] = useState("");
   const [dueTime, setDueTime] = useState("");
-  const [assigneeOpen, setAssigneeOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   function reset() {
     setTitle("");
     setNotes("");
-    setAssigneeUserId(currentUserId);
+    setAssigneeUserIds(new Set([currentUserId]));
     setDueDate("");
     setDueTime("");
-    setAssigneeOpen(false);
     setSaving(false);
     setErrors({});
   }
 
-  const assigneeName =
-    assigneeUserId === null
-      ? null
-      : members.find((m) => m.userId === assigneeUserId)?.name ?? null;
+  function toggleAssignee(userId: string) {
+    setAssigneeUserIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(userId)) next.delete(userId);
+      else next.add(userId);
+      return next;
+    });
+  }
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -91,7 +96,7 @@ export function NewTaskSheet({
           targetId,
           title: trimmed,
           notes: notes.trim() ? notes.trim() : undefined,
-          assigneeUserId: assigneeUserId ?? undefined,
+          assigneeUserIds: Array.from(assigneeUserIds),
           dueDate: dueDate ? dueDate : undefined,
           dueTime: dueTime ? dueTime : undefined,
         },
@@ -156,54 +161,52 @@ export function NewTaskSheet({
 
         <div>
           <p className="text-xs font-medium uppercase tracking-wide text-gray-500">
-            Assigned to
-          </p>
-          <button
-            type="button"
-            onClick={() => setAssigneeOpen((v) => !v)}
-            disabled={saving}
-            className="mt-1 flex h-11 w-full items-center justify-between rounded-md border border-gray-200 bg-white px-3 text-left text-sm hover:bg-gray-50"
-          >
-            <span className={assigneeName ? "text-gray-900" : "text-gray-500"}>
-              {assigneeName
-                ? assigneeUserId === currentUserId
-                  ? `${firstName(assigneeName)} (you)`
-                  : assigneeName
-                : "Unassigned"}
+            Assigned to{" "}
+            <span className="text-gray-400">
+              ({assigneeUserIds.size === 0
+                ? "none"
+                : `${assigneeUserIds.size} ${assigneeUserIds.size === 1 ? "person" : "people"}`})
             </span>
-            <ChevronDown className="h-4 w-4 text-gray-400" />
-          </button>
-          {assigneeOpen ? (
-            <ul className="mt-1 max-h-56 overflow-y-auto rounded-md border border-gray-200 bg-white">
-              <li>
-                <AssigneeOption
-                  selected={assigneeUserId === null}
-                  onPick={() => {
-                    setAssigneeUserId(null);
-                    setAssigneeOpen(false);
-                  }}
-                >
-                  Unassigned
-                </AssigneeOption>
-              </li>
-              {members.map((m) => (
+          </p>
+          <ul className="mt-1 max-h-48 space-y-0.5 overflow-y-auto rounded-md border border-gray-200 bg-white p-1">
+            {members.map((m) => {
+              const picked = assigneeUserIds.has(m.userId);
+              const isMe = m.userId === currentUserId;
+              return (
                 <li key={m.userId}>
-                  <AssigneeOption
-                    selected={assigneeUserId === m.userId}
-                    onPick={() => {
-                      setAssigneeUserId(m.userId);
-                      setAssigneeOpen(false);
-                    }}
+                  <button
+                    type="button"
+                    onClick={() => toggleAssignee(m.userId)}
+                    disabled={saving}
+                    className={cn(
+                      "flex w-full items-center gap-3 rounded-md px-2 py-2 text-left text-sm hover:bg-gray-50",
+                      picked && "bg-[#2E7D45]/5",
+                    )}
                   >
-                    {m.name}
-                    {m.userId === currentUserId ? (
-                      <span className="text-xs text-gray-500"> (you)</span>
-                    ) : null}
-                  </AssigneeOption>
+                    <Avatar name={m.name} size="sm" />
+                    <span className="flex-1 text-gray-900">
+                      {firstName(m.name)}
+                      {isMe ? (
+                        <span className="ml-1 text-xs text-gray-500">
+                          (you)
+                        </span>
+                      ) : null}
+                    </span>
+                    <span
+                      className={cn(
+                        "grid h-5 w-5 place-items-center rounded border",
+                        picked
+                          ? "border-[#2E7D45] bg-[#2E7D45] text-white"
+                          : "border-gray-300 bg-white",
+                      )}
+                    >
+                      {picked ? <span className="text-xs">✓</span> : null}
+                    </span>
+                  </button>
                 </li>
-              ))}
-            </ul>
-          ) : null}
+              );
+            })}
+          </ul>
         </div>
 
         <div className="grid grid-cols-2 gap-3">
@@ -292,26 +295,3 @@ export function NewTaskSheet({
   );
 }
 
-function AssigneeOption({
-  selected,
-  onPick,
-  children,
-}: {
-  selected: boolean;
-  onPick: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onPick}
-      className={cn(
-        "flex w-full items-center justify-between border-b border-gray-100 px-3 py-2.5 text-left text-sm last:border-b-0 hover:bg-gray-50",
-        selected ? "font-medium text-[#2E7D45]" : "text-gray-800",
-      )}
-    >
-      <span>{children}</span>
-      {selected ? <span className="text-xs">✓</span> : null}
-    </button>
-  );
-}

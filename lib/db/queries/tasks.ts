@@ -11,13 +11,10 @@ import {
 // Every mutation in this file writes a TaskActivity row in the same
 // transaction — same contract as targets.ts.
 //
-// Read-only guards. Today a task's parent Target may still be attached
-// to a v1 Plan whose date window has passed or whose archivedAt is set;
-// we deliberately do NOT propagate that archived state down to tasks at
-// this layer. Tasks live under a Target, and Target-level cadence/dates
-// are the v2 source of truth. Once the v2 Target write path lands, the
-// archive concept moves with it. Until then, the only thing we enforce
-// here is "the parent target exists in this workspace".
+// Multi-assignee (migration 20260530000000): assignees live in the
+// task_assignees join table. The select below pulls the join with the
+// user's id+name so a single read returns everything the UI needs to
+// render stacked avatars without a second round-trip.
 
 const taskSelect = {
   id: true,
@@ -26,7 +23,6 @@ const taskSelect = {
   title: true,
   notes: true,
   status: true,
-  assigneeUserId: true,
   dueDate: true,
   dueTime: true,
   completedAt: true,
@@ -34,7 +30,14 @@ const taskSelect = {
   createdBy: true,
   createdAt: true,
   updatedAt: true,
-  assignee: { select: { id: true, name: true, email: true } },
+  assignees: {
+    select: {
+      userId: true,
+      assignedAt: true,
+      user: { select: { id: true, name: true, email: true } },
+    },
+    orderBy: { assignedAt: "asc" },
+  },
   creator: { select: { id: true, name: true } },
 } satisfies Prisma.TaskSelect;
 
@@ -54,11 +57,12 @@ export async function getTasksForTarget(
 }
 
 // Cross-target task list for the "My tasks" home view: every task in
-// the workspace assigned to this user, with the parent target's title
-// AND its team name joined so each row can show "<task> · in <target>
-// · <team>". Cross-team my-tasks is the whole point of this view —
-// the team name disambiguates when the same user has work in multiple
-// teams. Includes done tasks; the UI buckets them separately.
+// the workspace where the user appears in the assignees join, with
+// the parent target's title AND its team name so each row can show
+// "<task> · in <target> · <team>". Cross-team my-tasks is the whole
+// point of this view — the team name disambiguates when the same
+// user has work in multiple teams. Includes done tasks; the UI
+// buckets them separately.
 const taskWithTargetSelect = {
   ...taskSelect,
   target: {
@@ -79,7 +83,10 @@ export async function getTasksForUser(
   userId: string,
 ): Promise<TaskWithTarget[]> {
   return prisma.task.findMany({
-    where: { workspaceId, assigneeUserId: userId },
+    where: {
+      workspaceId,
+      assignees: { some: { userId } },
+    },
     select: taskWithTargetSelect,
     // The UI re-sorts inside each bucket; this order is just a stable
     // default that puts the most-recently-created on top before the
@@ -111,6 +118,27 @@ export type TaskMutationResult = {
   notifications: Notification[];
 };
 
+// ─── helpers ─────────────────────────────────────────────────────────
+
+// Confirm every supplied user id is a workspace member. Returns the
+// in-workspace subset along with their names so callers can fan out
+// notifications + log richer activity. Out-of-workspace ids are
+// silently dropped — the action layer treats that as a partial
+// success rather than a hard error, since the most likely cause is
+// a stale client picking an ex-member.
+async function resolveWorkspaceMembers(
+  tx: Tx,
+  workspaceId: string,
+  userIds: string[],
+): Promise<Array<{ userId: string; name: string }>> {
+  if (userIds.length === 0) return [];
+  const rows = await tx.workspaceMember.findMany({
+    where: { workspaceId, userId: { in: userIds } },
+    select: { userId: true, user: { select: { name: true } } },
+  });
+  return rows.map((r) => ({ userId: r.userId, name: r.user.name }));
+}
+
 // ─── create ──────────────────────────────────────────────────────────
 
 export type CreateTaskParams = {
@@ -119,7 +147,9 @@ export type CreateTaskParams = {
   targetId: string;
   title: string;
   notes?: string | null;
-  assigneeUserId?: string | null;
+  // Multi-assignee. Empty array → unassigned. The action layer dedupes
+  // and caps the size before calling this.
+  assigneeUserIds?: string[];
   dueDate?: Date | null;
   dueTime?: string | null;
 };
@@ -137,22 +167,11 @@ export async function createTaskInTx(
   });
   if (!target) return null;
 
-  // If assigning at create-time, the assignee must already be a member
-  // of the workspace. Mirrors the assign-target guard.
-  let assigneeName: string | null = null;
-  if (rest.assigneeUserId) {
-    const member = await tx.workspaceMember.findUnique({
-      where: {
-        workspaceId_userId: {
-          workspaceId,
-          userId: rest.assigneeUserId,
-        },
-      },
-      include: { user: { select: { name: true } } },
-    });
-    if (!member) return null;
-    assigneeName = member.user.name;
-  }
+  // Resolve the requested assignees → workspace members. Silently
+  // drop any that aren't members rather than failing the whole
+  // create — likely cause is a stale client.
+  const requested = rest.assigneeUserIds ?? [];
+  const resolved = await resolveWorkspaceMembers(tx, workspaceId, requested);
 
   const task = await tx.task.create({
     data: {
@@ -160,10 +179,16 @@ export async function createTaskInTx(
       targetId,
       title: rest.title,
       notes: rest.notes ?? null,
-      assigneeUserId: rest.assigneeUserId ?? null,
       dueDate: rest.dueDate ?? null,
       dueTime: rest.dueTime ?? null,
       createdBy: userId,
+      assignees: {
+        create: resolved.map((m) => ({
+          workspaceId,
+          userId: m.userId,
+          assignedBy: userId,
+        })),
+      },
     },
     select: taskSelect,
   });
@@ -176,16 +201,20 @@ export async function createTaskInTx(
       action: "created",
       payload: {
         title: task.title,
-        assigneeUserId: task.assigneeUserId,
+        assignees: resolved.map((r) => ({ userId: r.userId, name: r.name })),
         dueDate: task.dueDate ? task.dueDate.toISOString() : null,
         dueTime: task.dueTime,
       },
     },
   });
 
-  // If the new task is assigned to someone other than its creator, notify.
+  // Fan out task_assigned to every newly-added assignee except the
+  // actor themselves. Each notify call is independent — one failed
+  // recipient doesn't poison the rest, but a thrown error bubbles up
+  // and rolls back the whole tx.
   const notifications: Notification[] = [];
-  if (task.assigneeUserId && task.assigneeUserId !== userId) {
+  for (const m of resolved) {
+    if (m.userId === userId) continue;
     const actor = await tx.user.findUnique({
       where: { id: userId },
       select: { name: true },
@@ -197,14 +226,10 @@ export async function createTaskInTx(
       taskTitle: task.title,
       actorUserId: userId,
       actorName: actor?.name ?? "Someone",
-      recipientUserId: task.assigneeUserId,
+      recipientUserId: m.userId,
     });
     if (n) notifications.push(n);
   }
-  // Touch assigneeName so unused-var lint stays quiet when we surface
-  // it in future logs; intentionally read into a local above for
-  // future activity payload enrichment.
-  void assigneeName;
 
   return { task, notifications };
 }
@@ -363,45 +388,79 @@ export async function updateTaskStatusInTx(
   return { task: updated, notifications };
 }
 
-// ─── assign ──────────────────────────────────────────────────────────
+// ─── set assignees (multi) ───────────────────────────────────────────
+//
+// Replaces the v1 singular assignTaskInTx. Caller sends the FULL
+// desired set of assignee userIds; we compute the delta against what's
+// currently in the join table and apply it (delete removed, insert
+// added). Identical sets are a no-op.
 
-export type AssignTaskParams = {
+export type SetTaskAssigneesParams = {
   workspaceId: string;
   userId: string;
   id: string;
-  assigneeUserId: string | null;
+  assigneeUserIds: string[];
 };
 
-export async function assignTaskInTx(
+export async function setTaskAssigneesInTx(
   tx: Tx,
-  params: AssignTaskParams,
+  params: SetTaskAssigneesParams,
 ): Promise<TaskMutationResult | null> {
-  const { workspaceId, userId, id, assigneeUserId } = params;
+  const { workspaceId, userId, id, assigneeUserIds } = params;
 
   const current = await tx.task.findFirst({
     where: { id, workspaceId },
     select: taskSelect,
   });
   if (!current) return null;
-  if (current.assigneeUserId === assigneeUserId) {
+
+  // Resolve the desired set against actual workspace members. Stray
+  // ids are silently dropped — same policy as createTaskInTx.
+  const resolved = await resolveWorkspaceMembers(
+    tx,
+    workspaceId,
+    assigneeUserIds,
+  );
+  const desired = new Set(resolved.map((r) => r.userId));
+  const existing = new Set(current.assignees.map((a) => a.userId));
+
+  // Compute the delta.
+  const toAdd = resolved.filter((r) => !existing.has(r.userId));
+  const removedUserIds = current.assignees
+    .filter((a) => !desired.has(a.userId))
+    .map((a) => ({ userId: a.userId, name: a.user.name }));
+
+  if (toAdd.length === 0 && removedUserIds.length === 0) {
     return { task: current, notifications: [] };
   }
 
-  let newAssigneeName: string | null = null;
-  if (assigneeUserId) {
-    const member = await tx.workspaceMember.findUnique({
+  // Apply the delta in two cheap statements.
+  if (removedUserIds.length > 0) {
+    await tx.taskAssignee.deleteMany({
       where: {
-        workspaceId_userId: { workspaceId, userId: assigneeUserId },
+        taskId: id,
+        userId: { in: removedUserIds.map((r) => r.userId) },
       },
-      include: { user: { select: { name: true } } },
     });
-    if (!member) return null;
-    newAssigneeName = member.user.name;
+  }
+  if (toAdd.length > 0) {
+    await tx.taskAssignee.createMany({
+      data: toAdd.map((r) => ({
+        taskId: id,
+        workspaceId,
+        userId: r.userId,
+        assignedBy: userId,
+      })),
+      skipDuplicates: true,
+    });
   }
 
+  // Bump the task's updatedAt so list views reorder + L3 sees a change.
+  // Doing it inside a no-op data update keeps prisma happy with a
+  // single round-trip and a returned task we can reselect.
   const updated = await tx.task.update({
     where: { id },
-    data: { assigneeUserId },
+    data: { updatedAt: new Date() },
     select: taskSelect,
   });
 
@@ -412,15 +471,19 @@ export async function assignTaskInTx(
       userId,
       action: "assigned",
       payload: {
-        from: current.assigneeUserId,
-        to: assigneeUserId,
-        toName: newAssigneeName,
+        added: toAdd.map((r) => ({ userId: r.userId, name: r.name })),
+        removed: removedUserIds,
       },
     },
   });
 
+  // Fan out task_assigned to every newly-added assignee except the
+  // actor. Removals are silent — no "you were unassigned" notification
+  // for now; the recipient sees the change next time they look at
+  // their list.
   const notifications: Notification[] = [];
-  if (assigneeUserId && assigneeUserId !== userId) {
+  for (const m of toAdd) {
+    if (m.userId === userId) continue;
     const actor = await tx.user.findUnique({
       where: { id: userId },
       select: { name: true },
@@ -432,7 +495,7 @@ export async function assignTaskInTx(
       taskTitle: current.title,
       actorUserId: userId,
       actorName: actor?.name ?? "Someone",
-      recipientUserId: assigneeUserId,
+      recipientUserId: m.userId,
     });
     if (n) notifications.push(n);
   }
@@ -457,7 +520,8 @@ export async function deleteTaskInTx(
     select: { id: true },
   });
   if (!task) return false;
-  // Cascade in the schema removes TaskActivity rows automatically.
+  // Cascade in the schema removes TaskActivity + TaskAssignee rows
+  // automatically.
   const result = await tx.task.deleteMany({ where: { id, workspaceId } });
   if (result.count > 0) {
     await tx.tombstone.upsert({

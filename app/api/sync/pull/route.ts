@@ -187,8 +187,16 @@ export async function GET(req: Request) {
       dueDate: true,
       dueTime: true,
       completedAt: true,
-      assigneeUserId: true,
-      assignee: { select: { id: true, name: true } },
+      // Multi-assignee (migration 20260530000000). Flatten the join
+      // to { userId, name } so the client never needs to look up
+      // member names on first paint.
+      assignees: {
+        select: {
+          userId: true,
+          user: { select: { id: true, name: true } },
+        },
+        orderBy: { assignedAt: "asc" },
+      },
       createdBy: true,
       createdAt: true,
       updatedAt: true,
@@ -204,8 +212,10 @@ export async function GET(req: Request) {
     dueDate: t.dueDate ? t.dueDate.toISOString() : null,
     dueTime: t.dueTime,
     completedAt: t.completedAt ? t.completedAt.toISOString() : null,
-    assigneeUserId: t.assigneeUserId,
-    assigneeName: t.assignee?.name ?? null,
+    assignees: t.assignees.map((a) => ({
+      userId: a.userId,
+      name: a.user.name,
+    })),
     createdBy: t.createdBy,
     createdAt: t.createdAt.toISOString(),
     updatedAt: t.updatedAt.toISOString(),

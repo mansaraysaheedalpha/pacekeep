@@ -57,46 +57,52 @@ export async function GET(req: NextRequest) {
   const minted = [];
   let skippedExMember = 0;
 
-  // v2 leaves — tasks. The per-(user, task) partial unique indexes give
-  // us free dedupe when the cron is retried within the same day.
+  // v2 leaves — tasks. Multi-assignee: fan out once per assignee per
+  // task. The per-(user, task) partial unique indexes give us free
+  // dedupe when the cron is retried within the same day OR when a
+  // single user appears multiple times for the same task (shouldn't
+  // happen because TaskAssignee's PK enforces (taskId, userId)
+  // uniqueness, but defensive).
   for (const t of tasksDueTomorrow) {
-    if (!t.assigneeUserId) continue;
-    const stillMember = await isMemberOfWorkspace({
-      workspaceId: t.workspaceId,
-      userId: t.assigneeUserId,
-    });
-    if (!stillMember) {
-      skippedExMember++;
-      continue;
+    for (const a of t.assignees) {
+      const stillMember = await isMemberOfWorkspace({
+        workspaceId: t.workspaceId,
+        userId: a.userId,
+      });
+      if (!stillMember) {
+        skippedExMember++;
+        continue;
+      }
+      const n = await notifyTaskDueSoon({
+        workspaceId: t.workspaceId,
+        taskId: t.id,
+        targetId: t.targetId,
+        taskTitle: t.title,
+        assigneeUserId: a.userId,
+      });
+      if (n) minted.push(n);
     }
-    const n = await notifyTaskDueSoon({
-      workspaceId: t.workspaceId,
-      taskId: t.id,
-      targetId: t.targetId,
-      taskTitle: t.title,
-      assigneeUserId: t.assigneeUserId,
-    });
-    if (n) minted.push(n);
   }
 
   for (const t of tasksOverdue) {
-    if (!t.assigneeUserId) continue;
-    const stillMember = await isMemberOfWorkspace({
-      workspaceId: t.workspaceId,
-      userId: t.assigneeUserId,
-    });
-    if (!stillMember) {
-      skippedExMember++;
-      continue;
+    for (const a of t.assignees) {
+      const stillMember = await isMemberOfWorkspace({
+        workspaceId: t.workspaceId,
+        userId: a.userId,
+      });
+      if (!stillMember) {
+        skippedExMember++;
+        continue;
+      }
+      const n = await notifyTaskOverdue({
+        workspaceId: t.workspaceId,
+        taskId: t.id,
+        targetId: t.targetId,
+        taskTitle: t.title,
+        assigneeUserId: a.userId,
+      });
+      if (n) minted.push(n);
     }
-    const n = await notifyTaskOverdue({
-      workspaceId: t.workspaceId,
-      taskId: t.id,
-      targetId: t.targetId,
-      taskTitle: t.title,
-      assigneeUserId: t.assigneeUserId,
-    });
-    if (n) minted.push(n);
   }
 
   // Push fan-out is fire-and-forget but we await the dispatch so the

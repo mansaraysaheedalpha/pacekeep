@@ -77,8 +77,17 @@ export async function buildTeamDigest(
       status: true,
       dueDate: true,
       completedAt: true,
-      assigneeUserId: true,
-      assignee: { select: { name: true } },
+      // Multi-assignee join. The digest reports per-task assignee
+      // names verbatim; for stalled-by-owner accounting we credit
+      // EACH assignee once so a stalled multi-assignee task shows
+      // up under every assigned person (which is the right blame
+      // model — the whole assignee set is responsible).
+      assignees: {
+        select: {
+          userId: true,
+          user: { select: { name: true } },
+        },
+      },
       targetId: true,
       updatedAt: true,
       activity: {
@@ -130,11 +139,19 @@ export async function buildTeamDigest(
 
     if (t.status === "in_progress") inProgressCount += 1;
 
+    // Render multi-assignee as a comma-joined name list for the
+    // human-readable digest blocks. Empty array → null so the LLM
+    // prompt template renders "Unassigned" rather than an empty string.
+    const assigneeNamesLine =
+      t.assignees.length === 0
+        ? null
+        : t.assignees.map((a) => a.user.name).join(", ");
+
     if (t.status === "blocked") {
       blockedItems.push({
         id: t.id,
         title: t.title,
-        assigneeName: t.assignee?.name ?? null,
+        assigneeName: assigneeNamesLine,
       });
     }
 
@@ -144,30 +161,28 @@ export async function buildTeamDigest(
       overdueItems.push({
         id: t.id,
         title: t.title,
-        assigneeName: t.assignee?.name ?? null,
+        assigneeName: assigneeNamesLine,
         dueDate: t.dueDate.toISOString(),
       });
     }
 
     // Stalled: active task whose most recent activity (or update) is
-    // older than the cutoff. We use `activity[0]?.createdAt` if there
-    // is one; otherwise fall back to `updatedAt` so newly-created
-    // unloved tasks count too.
+    // older than the cutoff. Credit EACH assignee with one stalled
+    // task so the by-owner roll-up reflects shared accountability —
+    // a multi-assignee stalled task pings every assignee.
     const lastTouch =
       t.activity[0]?.createdAt.getTime() ?? t.updatedAt.getTime();
-    if (
-      t.assigneeUserId &&
-      t.status !== "blocked" &&
-      lastTouch < stallCutoff.getTime()
-    ) {
-      const prev = stalledByOwner.get(t.assigneeUserId);
-      if (prev) {
-        prev.count += 1;
-      } else {
-        stalledByOwner.set(t.assigneeUserId, {
-          name: t.assignee?.name ?? "Someone",
-          count: 1,
-        });
+    if (t.status !== "blocked" && lastTouch < stallCutoff.getTime()) {
+      for (const a of t.assignees) {
+        const prev = stalledByOwner.get(a.userId);
+        if (prev) {
+          prev.count += 1;
+        } else {
+          stalledByOwner.set(a.userId, {
+            name: a.user.name,
+            count: 1,
+          });
+        }
       }
     }
   }

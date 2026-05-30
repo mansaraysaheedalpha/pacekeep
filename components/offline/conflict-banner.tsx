@@ -113,8 +113,8 @@ function describeFailure(row: QueuedMutation): string {
       return "Couldn't save edit";
     case "updateTaskStatus":
       return "Couldn't change task status";
-    case "assignTask":
-      return "Couldn't reassign task";
+    case "setTaskAssignees":
+      return "Couldn't update task assignees";
     case "deleteTask":
       return "Couldn't delete task";
     case "createTeam":
