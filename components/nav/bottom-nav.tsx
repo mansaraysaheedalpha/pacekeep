@@ -66,6 +66,7 @@ function shouldHide(pathname: string): boolean {
   // from extra vertical space; the bottom nav competes with their
   // sticky action bars on small screens.
   if (pathname.startsWith("/targets/")) return true;
+  if (pathname.startsWith("/tasks/")) return true;
   if (pathname.startsWith("/plans/") && pathname !== "/plans") return true;
   return false;
 }

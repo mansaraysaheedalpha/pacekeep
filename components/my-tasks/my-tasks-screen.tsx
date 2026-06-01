@@ -2,7 +2,6 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
   CheckCircle2,
@@ -13,11 +12,9 @@ import {
   ListChecks,
 } from "lucide-react";
 
-import { showNetworkErrorToast, showToast } from "@/components/ui/toast";
 import { NotificationBellPresentation } from "@/components/notifications/notification-bell-presentation";
 import { cn } from "@/lib/utils";
 import { formatDueDate, todayUtc } from "@/lib/date";
-import { dispatchMutation } from "@/lib/offline/drain";
 import {
   useLocalTargetTitlesForWorkspace,
   useLocalTasksForUser,
@@ -117,9 +114,7 @@ export function MyTasksScreen({
   workspaceId: string;
   unreadCount?: number;
 }) {
-  const router = useRouter();
   const [doneOpen, setDoneOpen] = useState(false);
-  const [busyId, setBusyId] = useState<string | null>(null);
 
   const liveTasks = useLocalTasksForUser(
     workspaceId,
@@ -214,36 +209,12 @@ export function MyTasksScreen({
     return { active: a, done: d, buckets: b };
   }, [tasks]);
 
-  async function onQuickToggle(t: MyTaskRow) {
-    if (busyId) return;
-    setBusyId(t.id);
-    const next: TaskStatusValue = t.status === "done" ? "todo" : "done";
-    try {
-      const res = await dispatchMutation({
-        action: "updateTaskStatus",
-        args: { id: t.id, status: next },
-        userId: currentUserId,
-        workspaceId,
-        targetId: t.targetId,
-        planId: null,
-      });
-      if (res.kind === "conflict") {
-        showNetworkErrorToast(res.error);
-        return;
-      }
-      if (res.kind === "queued") {
-        showToast({
-          kind: "info",
-          message: "Saved locally — will sync when you reconnect.",
-        });
-      }
-      router.refresh();
-    } catch (_err) {
-      showNetworkErrorToast();
-    } finally {
-      setBusyId(null);
-    }
-  }
+  // Status changes happen on the task detail page now. The row used to
+  // expose a quick-toggle circle on the left, but users mistook it for
+  // a "view details" affordance and accidentally marked tasks done.
+  // Killing the inline mutation here makes the interaction model
+  // simple: tap the row → land on /tasks/<id> → tap the status pill
+  // there to change it deliberately.
 
   const hasNothing = active.length === 0 && done.length === 0;
 
@@ -293,12 +264,7 @@ export function MyTasksScreen({
       ) : (
         <>
           {buckets.map((b) => (
-            <BucketSection
-              key={b.key}
-              bucket={b}
-              busyId={busyId}
-              onToggle={onQuickToggle}
-            />
+            <BucketSection key={b.key} bucket={b} />
           ))}
           {active.length === 0 ? (
             <section className="mt-8 px-5">
@@ -327,13 +293,7 @@ export function MyTasksScreen({
               {doneOpen ? (
                 <ul className="overflow-hidden rounded-2xl border border-gray-200 bg-white">
                   {done.map((t, i) => (
-                    <TaskItem
-                      key={t.id}
-                      task={t}
-                      busy={busyId === t.id}
-                      onToggle={onQuickToggle}
-                      borderTop={i !== 0}
-                    />
+                    <TaskItem key={t.id} task={t} borderTop={i !== 0} />
                   ))}
                 </ul>
               ) : null}
@@ -345,15 +305,7 @@ export function MyTasksScreen({
   );
 }
 
-function BucketSection({
-  bucket,
-  busyId,
-  onToggle,
-}: {
-  bucket: Bucket;
-  busyId: string | null;
-  onToggle: (t: MyTaskRow) => void;
-}) {
+function BucketSection({ bucket }: { bucket: Bucket }) {
   const headerTone =
     bucket.tone === "danger"
       ? "text-rose-700"
@@ -375,8 +327,6 @@ function BucketSection({
           <TaskItem
             key={t.id}
             task={t}
-            busy={busyId === t.id}
-            onToggle={onToggle}
             borderTop={i !== 0}
             urgentTone={bucket.tone}
           />
@@ -388,14 +338,10 @@ function BucketSection({
 
 function TaskItem({
   task,
-  busy,
-  onToggle,
   borderTop,
   urgentTone,
 }: {
   task: MyTaskRow;
-  busy: boolean;
-  onToggle: (t: MyTaskRow) => void;
   borderTop: boolean;
   urgentTone?: "danger" | "warn" | "neutral";
 }) {
@@ -403,66 +349,67 @@ function TaskItem({
   const due = task.dueDate ? formatDueDate(new Date(task.dueDate)) : null;
   const dueLine = due && task.dueTime ? `${due.text} · ${task.dueTime}` : due?.text;
 
+  // Whole row is now a single Link to /tasks/<id>. The status circle
+  // is a visual indicator only — no onClick — so a tap anywhere on
+  // the row navigates to the detail page. Status changes happen
+  // there via the dedicated pill, where the action is unambiguous
+  // and reversible (no risk of accidental "done" mid-scroll).
   return (
     <li
       className={cn(
-        "flex items-start gap-3 px-4 py-3",
         borderTop && "border-t border-gray-100",
         isDone && "bg-gray-50/50",
       )}
     >
-      <button
-        type="button"
-        aria-label={isDone ? "Mark as todo" : "Mark as done"}
-        onClick={(e) => {
-          e.preventDefault();
-          onToggle(task);
-        }}
-        disabled={busy}
-        className="mt-0.5 shrink-0 text-gray-400 hover:text-[#2E7D45] disabled:opacity-50"
-      >
-        {isDone ? (
-          <CheckCircle2 className="h-5 w-5 text-[#2E7D45]" />
-        ) : (
-          <Circle className="h-5 w-5" />
-        )}
-      </button>
       <Link
-        href={`/targets/${task.targetId}`}
-        className="min-w-0 flex-1"
+        href={`/tasks/${task.id}`}
+        className="flex items-start gap-3 px-4 py-3 hover:bg-gray-50"
       >
-        <p
-          className={cn(
-            "text-sm font-medium leading-snug",
-            isDone ? "text-gray-500 line-through" : "text-gray-900",
-          )}
+        <span
+          aria-hidden
+          className="mt-0.5 shrink-0"
+          title={isDone ? "Done" : "Open"}
         >
-          {task.title}
-        </p>
-        <p className="mt-0.5 truncate text-xs text-gray-500">
-          in {task.targetTitle}
-          {task.teamName ? (
-            <>
-              {" · "}
-              <span className="text-gray-600">{task.teamName}</span>
-            </>
-          ) : null}
-        </p>
-        {dueLine ? (
+          {isDone ? (
+            <CheckCircle2 className="h-5 w-5 text-[#2E7D45]" />
+          ) : (
+            <Circle className="h-5 w-5 text-gray-300" />
+          )}
+        </span>
+        <div className="min-w-0 flex-1">
           <p
             className={cn(
-              "mt-1 inline-flex items-center gap-1 text-xs",
-              urgentTone === "danger"
-                ? "text-rose-600"
-                : urgentTone === "warn"
-                  ? "text-amber-700"
-                  : "text-gray-500",
+              "text-sm font-medium leading-snug",
+              isDone ? "text-gray-500 line-through" : "text-gray-900",
             )}
           >
-            <Clock className="h-3 w-3" aria-hidden />
-            {dueLine}
+            {task.title}
           </p>
-        ) : null}
+          <p className="mt-0.5 truncate text-xs text-gray-500">
+            in {task.targetTitle}
+            {task.teamName ? (
+              <>
+                {" · "}
+                <span className="text-gray-600">{task.teamName}</span>
+              </>
+            ) : null}
+          </p>
+          {dueLine ? (
+            <p
+              className={cn(
+                "mt-1 inline-flex items-center gap-1 text-xs",
+                urgentTone === "danger"
+                  ? "text-rose-600"
+                  : urgentTone === "warn"
+                    ? "text-amber-700"
+                    : "text-gray-500",
+              )}
+            >
+              <Clock className="h-3 w-3" aria-hidden />
+              {dueLine}
+            </p>
+          ) : null}
+        </div>
       </Link>
     </li>
   );
