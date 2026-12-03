@@ -19,6 +19,10 @@ import {
 import type { ClientMember } from "@/components/current-plan/types";
 import type { ClientTask } from "./types";
 import { EditTaskSheet } from "./edit-task-sheet";
+import {
+  canChangeTaskStatus,
+  TASK_STATUS_FORBIDDEN_MESSAGE,
+} from "@/lib/tasks/permissions";
 
 // Single row in the Tasks list under a target. Inline affordances:
 //   • Tap the leading circle to cycle the obvious "done" toggle:
@@ -56,12 +60,14 @@ export function TaskRow({
   currentUserId,
   workspaceId,
   readOnly,
+  canManageAllTasks = false,
 }: {
   task: ClientTask;
   members: ClientMember[];
   currentUserId: string;
   workspaceId: string;
   readOnly?: boolean;
+  canManageAllTasks?: boolean;
 }) {
   const router = useRouter();
   // L3: subscribe to per-task changes so a mutation on this specific
@@ -74,6 +80,12 @@ export function TaskRow({
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const canSetStatus = canChangeTaskStatus({
+    userId: currentUserId,
+    assigneeUserIds: task.assignees.map((a) => a.userId),
+    createdBy: task.createdBy,
+    canManageAll: canManageAllTasks,
+  });
 
   async function runMutation(
     action:
@@ -112,7 +124,7 @@ export function TaskRow({
   }
 
   function onQuickToggle() {
-    if (readOnly) return;
+    if (readOnly || !canSetStatus) return;
     void runMutation("updateTaskStatus", {
       id: task.id,
       status: nextOnQuickToggle(task.status),
@@ -160,7 +172,8 @@ export function TaskRow({
         <button
           type="button"
           onClick={onQuickToggle}
-          disabled={readOnly || busy}
+          disabled={readOnly || busy || !canSetStatus}
+          title={canSetStatus ? undefined : TASK_STATUS_FORBIDDEN_MESSAGE}
           aria-label={isDone ? "Mark as todo" : "Mark as done"}
           className="mt-0.5 shrink-0 text-gray-400 hover:text-[#2E7D45] disabled:opacity-50"
         >
@@ -244,16 +257,18 @@ export function TaskRow({
               Edit details
             </SheetItem>
           </li>
-          <li>
-            <SheetItem
-              onClick={() => {
-                setMenuOpen(false);
-                setStatusOpen(true);
-              }}
-            >
-              Set status
-            </SheetItem>
-          </li>
+          {canSetStatus ? (
+            <li>
+              <SheetItem
+                onClick={() => {
+                  setMenuOpen(false);
+                  setStatusOpen(true);
+                }}
+              >
+                Set status
+              </SheetItem>
+            </li>
+          ) : null}
           <li>
             <SheetItem
               onClick={() => {

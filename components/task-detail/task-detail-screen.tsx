@@ -1,5 +1,9 @@
 "use client";
 
+import {
+  canChangeTaskStatus,
+  TASK_STATUS_FORBIDDEN_MESSAGE,
+} from "@/lib/tasks/permissions";
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -96,6 +100,7 @@ export function TaskDetailScreen({
   activity,
   currentUserId,
   workspaceId,
+  canManageAllTasks = false,
 }: {
   initialTask: LocalTask;
   parentTarget: {
@@ -107,6 +112,7 @@ export function TaskDetailScreen({
   activity: TaskDetailActivityRow[];
   currentUserId: string;
   workspaceId: string;
+  canManageAllTasks?: boolean;
 }) {
   const router = useRouter();
   // L3 subscription: any predicted-apply or hydration that touches
@@ -119,6 +125,12 @@ export function TaskDetailScreen({
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const canSetStatus = canChangeTaskStatus({
+    userId: currentUserId,
+    assigneeUserIds: task.assignees.map((a) => a.userId),
+    createdBy: task.createdBy,
+    canManageAll: canManageAllTasks,
+  });
 
   async function runMutation(
     action: "updateTaskStatus" | "setTaskAssignees" | "deleteTask",
@@ -234,7 +246,8 @@ export function TaskDetailScreen({
         <button
           type="button"
           onClick={() => setStatusOpen(true)}
-          disabled={busy}
+          disabled={busy || !canSetStatus}
+          title={canSetStatus ? undefined : TASK_STATUS_FORBIDDEN_MESSAGE}
           className={cn(
             "mt-3 inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-medium transition-colors hover:opacity-80 disabled:opacity-50",
             tone.chip,
@@ -423,16 +436,18 @@ export function TaskDetailScreen({
               Assignees
             </SheetItem>
           </li>
-          <li>
-            <SheetItem
-              onClick={() => {
-                setMenuOpen(false);
-                setStatusOpen(true);
-              }}
-            >
-              Set status
-            </SheetItem>
-          </li>
+          {canSetStatus ? (
+            <li>
+              <SheetItem
+                onClick={() => {
+                  setMenuOpen(false);
+                  setStatusOpen(true);
+                }}
+              >
+                Set status
+              </SheetItem>
+            </li>
+          ) : null}
           <li>
             <SheetItem
               destructive

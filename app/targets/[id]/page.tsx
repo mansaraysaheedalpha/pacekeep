@@ -1,3 +1,4 @@
+import { canManageAllTasksOnTarget } from "@/lib/tasks/can-manage";
 import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 
@@ -78,6 +79,10 @@ export default async function TargetDetailPage({
 
   if (!workspace) redirect("/signin");
   const readOnly = plan ? isPlanReadOnly(plan) : false;
+  const canManageAllTasks = await canManageAllTasksOnTarget(
+    session,
+    target.teamId,
+  );
 
   return (
     <TargetDetailScreen
@@ -121,6 +126,7 @@ export default async function TargetDetailPage({
       readOnly={readOnly}
       unreadCount={unreadCount}
       currentUserId={session.userId}
+      canManageAllTasks={canManageAllTasks}
     />
   );
 }

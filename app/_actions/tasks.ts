@@ -14,6 +14,12 @@ import {
   type TaskWithRelations,
 } from "@/lib/db/queries/tasks";
 import { withIdempotency } from "@/lib/db/idempotency";
+import { prisma } from "@/lib/db/prisma";
+import { isTeamAdmin } from "@/lib/db/queries/teams";
+import {
+  canChangeTaskStatus,
+  TASK_STATUS_FORBIDDEN_MESSAGE,
+} from "@/lib/tasks/permissions";
 import { dispatchPushForNotifications } from "@/lib/notifications/push";
 import {
   createTaskSchema,
@@ -151,6 +157,35 @@ export async function updateTaskStatusAction(
   const session = await getCurrentSession();
   const parsed = updateTaskStatusSchema.safeParse(raw);
   if (!parsed.success) return { ok: false, fieldErrors: fromZod(parsed.error) };
+
+  // Permission gate: only assignees, the creator or admins may move a
+  // task's status (see lib/tasks/permissions.ts).
+  const gate = await prisma.task.findFirst({
+    where: { id: parsed.data.id, workspaceId: session.workspaceId },
+    select: {
+      createdBy: true,
+      assignees: { select: { userId: true } },
+      target: { select: { teamId: true } },
+    },
+  });
+  if (!gate) return { ok: false, fieldErrors: { form: "Task not found." } };
+  let canManageAll = session.role === "admin";
+  if (!canManageAll && gate.target.teamId) {
+    canManageAll = await isTeamAdmin(prisma, {
+      workspaceId: session.workspaceId,
+      teamId: gate.target.teamId,
+      userId: session.userId,
+    });
+  }
+  const allowed = canChangeTaskStatus({
+    userId: session.userId,
+    assigneeUserIds: gate.assignees.map((a) => a.userId),
+    createdBy: gate.createdBy,
+    canManageAll,
+  });
+  if (!allowed) {
+    return { ok: false, fieldErrors: { form: TASK_STATUS_FORBIDDEN_MESSAGE } };
+  }
 
   const result = await withIdempotency<TaskMutationResult | null>(
     {

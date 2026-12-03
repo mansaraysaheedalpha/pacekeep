@@ -70,6 +70,7 @@ export function TargetDetailScreen({
   readOnly = false,
   unreadCount = 0,
   currentUserId,
+  canManageAllTasks = false,
 }: {
   workspaceName: string;
   initialTarget: ClientTarget;
@@ -86,6 +87,7 @@ export function TargetDetailScreen({
   readOnly?: boolean;
   unreadCount?: number;
   currentUserId: string;
+  canManageAllTasks?: boolean;
 }) {
   const router = useRouter();
 
@@ -501,6 +503,7 @@ export function TargetDetailScreen({
         workspaceId={target.workspaceId}
         targetId={target.id}
         readOnly={readOnly}
+        canManageAllTasks={canManageAllTasks}
       />
 
       <section className="mt-6 px-5">

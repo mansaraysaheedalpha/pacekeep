@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Home, ListChecks, Settings } from "lucide-react";
+import { BarChart3, Briefcase, Home, ListChecks, Settings } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 // Phone-first bottom tab bar. Mounted once in the root layout; the
@@ -43,6 +43,18 @@ const TABS = [
     match: (p: string) => p === "/my-tasks" || p.startsWith("/my-tasks/"),
   },
   {
+    href: "/crm",
+    label: "Sales",
+    icon: Briefcase,
+    match: (p: string) => p === "/crm",
+  },
+  {
+    href: "/progress",
+    label: "Progress",
+    icon: BarChart3,
+    match: (p: string) => p === "/progress" || p.startsWith("/progress/"),
+  },
+  {
     href: "/settings",
     label: "Settings",
     icon: Settings,
@@ -67,6 +79,7 @@ function shouldHide(pathname: string): boolean {
   // sticky action bars on small screens.
   if (pathname.startsWith("/targets/")) return true;
   if (pathname.startsWith("/tasks/")) return true;
+  if (pathname.startsWith("/crm/")) return true;
   if (pathname.startsWith("/plans/") && pathname !== "/plans") return true;
   return false;
 }

@@ -33,6 +33,9 @@ model User {
   taskAssignmentsCreated  TaskAssignee[]           @relation("TaskAssigneeAssignedBy")
   createdTasks            Task[]                   @relation("TaskCreatedBy")
   taskActivity            TaskActivity[]
+  ownedLeads              Lead[]                   @relation("LeadOwner")
+  createdLeads            Lead[]                   @relation("LeadCreatedBy")
+  leadActivity            LeadActivity[]
 
   @@map("users")
 }
@@ -59,6 +62,8 @@ model Workspace {
   tasks          Task[]
   taskAssignees  TaskAssignee[]
   taskActivity   TaskActivity[]
+  leads          Lead[]
+  leadActivity   LeadActivity[]
 
   @@map("workspaces")
 }
@@ -531,4 +536,84 @@ model TaskActivity {
   @@index([taskId, createdAt])
   @@index([workspaceId, createdAt])
   @@map("task_activity")
+}
+
+// ─── Sales CRM ─────────────────────────────────────────────────────
+// A Lead is a prospect business moving through the sales pipeline,
+// from first identification to won/lost. LeadActivity is its timeline
+// (notes, calls, WhatsApp messages, meetings, stage changes).
+
+enum LeadStage {
+  prospect
+  contacted
+  meeting
+  proposal
+  negotiation
+  won
+  lost
+
+  @@map("lead_stage")
+}
+
+enum LeadActivityKind {
+  created
+  note
+  call
+  whatsapp
+  email
+  meeting
+  stage_changed
+  owner_changed
+
+  @@map("lead_activity_kind")
+}
+
+model Lead {
+  id             String    @id @default(cuid())
+  workspaceId    String    @map("workspace_id")
+  company        String
+  contactName    String?   @map("contact_name")
+  phone          String?
+  email          String?
+  industry       String?
+  source         String?
+  stage          LeadStage @default(prospect)
+  value          Int?
+  ownerId        String?   @map("owner_id")
+  nextFollowUpOn DateTime? @map("next_follow_up_on") @db.Date
+  notes          String?
+  lostReason     String?   @map("lost_reason")
+  closedAt       DateTime? @map("closed_at")
+  createdBy      String?   @map("created_by")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  workspace Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  owner     User?          @relation("LeadOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  creator   User?          @relation("LeadCreatedBy", fields: [createdBy], references: [id], onDelete: SetNull)
+  activity  LeadActivity[]
+
+  @@index([workspaceId, stage])
+  @@index([workspaceId, ownerId])
+  @@index([workspaceId, nextFollowUpOn])
+  @@map("leads")
+}
+
+model LeadActivity {
+  id          String           @id @default(cuid())
+  leadId      String           @map("lead_id")
+  workspaceId String           @map("workspace_id")
+  userId      String?          @map("user_id")
+  kind        LeadActivityKind
+  body        String?
+  payload     Json             @default("{}") @db.JsonB
+  createdAt   DateTime         @default(now()) @map("created_at")
+
+  lead      Lead      @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([leadId, createdAt])
+  @@index([workspaceId, createdAt])
+  @@map("lead_activity")
 }

@@ -29,6 +29,7 @@ export function TasksSection({
   workspaceId,
   targetId,
   readOnly = false,
+  canManageAllTasks = false,
 }: {
   initialTasks: ClientTask[];
   members: ClientMember[];
@@ -36,6 +37,7 @@ export function TasksSection({
   workspaceId: string;
   targetId: string;
   readOnly?: boolean;
+  canManageAllTasks?: boolean;
 }) {
   const [newOpen, setNewOpen] = useState(false);
 
@@ -112,6 +114,7 @@ export function TasksSection({
                 currentUserId={currentUserId}
                 workspaceId={workspaceId}
                 readOnly={readOnly}
+                canManageAllTasks={canManageAllTasks}
               />
             </div>
           ))}
@@ -133,6 +136,7 @@ export function TasksSection({
                 currentUserId={currentUserId}
                 workspaceId={workspaceId}
                 readOnly={readOnly}
+                canManageAllTasks={canManageAllTasks}
               />
             </div>
           ))}
