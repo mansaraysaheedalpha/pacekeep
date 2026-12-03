@@ -226,7 +226,7 @@ export function MyTasksScreen({
     >
       <header className="sticky top-0 z-10 flex items-center justify-between border-b border-gray-100 bg-gray-50/95 px-3 py-3 backdrop-blur">
         <Link
-          href="/"
+          href="/projects"
           aria-label="Back"
           className="grid h-10 w-10 place-items-center rounded-full text-gray-700 hover:bg-gray-100"
         >

@@ -3,100 +3,54 @@ import { redirect } from "next/navigation";
 
 import { getOptionalSession } from "@/lib/auth/session";
 import { prisma } from "@/lib/db/prisma";
-import { getMembershipsForUser } from "@/lib/db/queries/workspaces";
-import { listJoinCodes } from "@/lib/db/queries/join-codes";
 import { countUnreadForUser } from "@/lib/db/queries/notifications";
-import { getTeamsForWorkspace } from "@/lib/db/queries/teams";
-import { NoTeamsHome } from "@/components/current-plan/no-teams-home";
-import { TeamsHome } from "@/components/home/teams-home";
+import { todayUtc } from "@/lib/date";
+import { ToolPicker } from "@/components/home/tool-picker";
 
 export const metadata: Metadata = { title: "Home" };
 
-// v2 home. Two states:
-//
-//   teamCount === 0  → NoTeamsHome with single CTA "Create your first team"
-//   teamCount  >= 1  → TeamsHome with a tap-through list of teams
-//
-// Plans no longer drive the home screen — the v1 "Create your first plan"
-// path was retired here because teams now own the work-tracking surface.
-// /plans routes are gone; the only place to drill into a team and its
-// targets is via this list.
+// Entry point: choose between Projects & Targets and the Sales CRM.
+// The projects home itself lives at /projects.
 export default async function HomePage() {
   const session = await getOptionalSession();
   if (!session) redirect("/signin");
+  const ws = session.workspaceId;
+  const today = todayUtc();
+  const monthStart = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1));
 
-  const [workspace, user, memberships, unreadCount, teams] = await Promise.all([
-    prisma.workspace.findUnique({
-      where: { id: session.workspaceId },
-      select: { id: true, name: true },
-    }),
-    // Just the name — the header avatar uses the initial for the
-    // fallback and links to /profile for full account ops.
-    prisma.user.findUnique({
-      where: { id: session.userId },
-      select: { name: true },
-    }),
-    getMembershipsForUser(session.userId),
-    countUnreadForUser({
-      workspaceId: session.workspaceId,
-      userId: session.userId,
-    }),
-    // Active teams only — archived ones live behind the collapse on
-    // /settings. Counts come bundled via the same query so we don't
-    // need a second round-trip for the list rendering below.
-    getTeamsForWorkspace(session.workspaceId, { includeArchived: false }),
-  ]);
+  const [workspace, user, unreadCount, taskGroups, myOpenTasks, overdue, openLeads, followUpsDue, wonThisMonth] =
+    await Promise.all([
+      prisma.workspace.findUnique({ where: { id: ws }, select: { name: true } }),
+      prisma.user.findUnique({ where: { id: session.userId }, select: { name: true } }),
+      countUnreadForUser({ workspaceId: ws, userId: session.userId }),
+      prisma.task.groupBy({ by: ["status"], where: { workspaceId: ws }, _count: { _all: true } }),
+      prisma.task.count({
+        where: { workspaceId: ws, status: { not: "done" }, assignees: { some: { userId: session.userId } } },
+      }),
+      prisma.task.count({ where: { workspaceId: ws, status: { not: "done" }, dueDate: { lt: today } } }),
+      prisma.lead.count({ where: { workspaceId: ws, stage: { notIn: ["won", "lost"] } } }),
+      prisma.lead.count({
+        where: { workspaceId: ws, stage: { notIn: ["won", "lost"] }, nextFollowUpOn: { lte: today } },
+      }),
+      prisma.lead.count({ where: { workspaceId: ws, stage: "won", closedAt: { gte: monthStart } } }),
+    ]);
+  if (!workspace || !user) redirect("/signin");
 
-  if (!workspace) redirect("/signin");
-  if (!user) redirect("/signin");
-
-  const workspaceMemberships = memberships.map((m) => ({
-    workspaceId: m.workspaceId,
-    name: m.workspace.name,
-    role: m.role as "admin" | "member",
-  }));
-
-  // Admins see a copy-friendly invite code on the home screen so a fresh
-  // founder doesn't have to dig through Settings on their first visit.
-  // Dismissed per (device, workspace) via localStorage in the banner.
-  let welcomeCode: string | null = null;
-  if (session.role === "admin") {
-    const { active } = await listJoinCodes(session.workspaceId);
-    // listJoinCodes orders by createdAt DESC — newest active code wins.
-    welcomeCode = active[0]?.code ?? null;
-  }
-
-  if (teams.length === 0) {
-    return (
-      <NoTeamsHome
-        workspaceId={workspace.id}
-        workspaceName={workspace.name}
-        workspaceMemberships={workspaceMemberships}
-        currentUserId={session.userId}
-        currentUserName={user.name}
-        unreadCount={unreadCount}
-        welcomeCode={welcomeCode}
-        isAdmin={session.role === "admin"}
-      />
-    );
-  }
+  const total = taskGroups.reduce((n, g) => n + g._count._all, 0);
+  const done = taskGroups.find((g) => g.status === "done")?._count._all ?? 0;
 
   return (
-    <TeamsHome
-      workspaceId={workspace.id}
+    <ToolPicker
       workspaceName={workspace.name}
-      workspaceMemberships={workspaceMemberships}
-      currentUserId={session.userId}
-      currentUserName={user.name}
+      userName={user.name}
       unreadCount={unreadCount}
-      welcomeCode={welcomeCode}
-      isAdmin={session.role === "admin"}
-      teams={teams.map((t) => ({
-        id: t.id,
-        name: t.name,
-        memberCount: t.memberCount,
-        targetCount: t.targetCount,
-      }))}
+      projects={{
+        percentDone: total === 0 ? 0 : Math.round((done / total) * 100),
+        openTasks: total - done,
+        myOpenTasks,
+        overdue,
+      }}
+      sales={{ openLeads, followUpsDue, wonThisMonth }}
     />
   );
 }
