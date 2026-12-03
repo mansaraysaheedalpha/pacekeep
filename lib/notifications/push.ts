@@ -118,7 +118,10 @@ function payloadForNotification(
   // Task notifications still resolve to the parent target's page —
   // tasks live there in the UI today. When a per-task detail route
   // lands, switch on n.taskId first.
-  const url = n.targetId
+  const leadId = typeof payload?.leadId === "string" ? payload.leadId : null;
+  const url = leadId
+    ? `/crm/${leadId}`
+    : n.targetId
     ? `/targets/${n.targetId}`
     : n.planId
       ? `/plans/${n.planId}`

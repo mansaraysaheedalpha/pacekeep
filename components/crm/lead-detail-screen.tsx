@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Mail, MessageCircle, Pencil, Phone, Trash2 } from "lucide-react";
+import { ArrowLeft, FileText, FolderKanban, Mail, MessageCircle, Pencil, Phone, Plus, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -31,6 +31,24 @@ import {
 } from "@/lib/crm/constants";
 import type { ClientMember } from "@/components/current-plan/types";
 import { LeadFormSheet, type LeadFormValues } from "./lead-form-sheet";
+import { WhatsAppSheet } from "./whatsapp-sheet";
+import { StartProjectSheet } from "./start-project-sheet";
+import type { TemplateContext } from "@/lib/crm/whatsapp-templates";
+import {
+  quoteNumberLabel,
+  QUOTE_STATUS_LABEL,
+  QUOTE_STATUS_STYLE,
+  type QuoteStatusValue,
+} from "@/lib/crm/quotes";
+
+export type ClientQuoteSummary = {
+  id: string;
+  number: number;
+  status: QuoteStatusValue;
+  currency: string;
+  total: number;
+  createdAt: string;
+};
 
 export type ClientLead = {
   id: string;
@@ -44,6 +62,8 @@ export type ClientLead = {
   value: number | null;
   owner: { id: string; name: string } | null;
   nextFollowUpOn: string | null; // ISO
+  nextAction: string | null;
+  project: { id: string; title: string } | null;
   notes: string | null;
   lostReason: string | null;
   createdBy: string | null;
@@ -71,11 +91,17 @@ export function LeadDetailScreen({
   activity,
   members,
   canDelete,
+  quotes,
+  teams,
+  templateContext,
 }: {
   lead: ClientLead;
   activity: ClientLeadActivity[];
   members: ClientMember[];
   canDelete: boolean;
+  quotes: ClientQuoteSummary[];
+  teams: { id: string; name: string }[];
+  templateContext: TemplateContext;
 }) {
   const router = useRouter();
   const [editOpen, setEditOpen] = useState(false);
@@ -83,6 +109,9 @@ export function LeadDetailScreen({
   const [lostOpen, setLostOpen] = useState(false);
   const [lostReason, setLostReason] = useState("");
   const [busy, setBusy] = useState(false);
+  const [waOpen, setWaOpen] = useState(false);
+  const [projectOpen, setProjectOpen] = useState(false);
+  const [nextAction, setNextAction] = useState("");
 
   const [kind, setKind] = useState<LoggableActivityValue>("note");
   const [body, setBody] = useState("");
@@ -120,7 +149,9 @@ export function LeadDetailScreen({
       setLostOpen(true);
       return;
     }
-    void run(() => setLeadStageAction({ id: lead.id, stage: s }), s === "won" ? "Deal won! 🎉" : undefined);
+    void run(() => setLeadStageAction({ id: lead.id, stage: s }), s === "won" ? "Deal won! 🎉" : undefined).then((ok) => {
+      if (ok && s === "won" && !lead.project) setProjectOpen(true);
+    });
   }
 
   async function onLog(e: React.FormEvent) {
@@ -131,12 +162,13 @@ export function LeadDetailScreen({
     }
     setLogError(null);
     const ok = await run(
-      () => logLeadActivityAction({ id: lead.id, kind, body, nextFollowUpOn: followUp }),
+      () => logLeadActivityAction({ id: lead.id, kind, body, nextFollowUpOn: followUp, nextAction }),
       "Logged.",
     );
     if (ok) {
       setBody("");
       setFollowUp("");
+      setNextAction("");
     }
   }
 
@@ -150,6 +182,7 @@ export function LeadDetailScreen({
     value: lead.value !== null ? String(lead.value) : "",
     ownerId: lead.owner?.id ?? "",
     nextFollowUpOn: lead.nextFollowUpOn ? lead.nextFollowUpOn.slice(0, 10) : "",
+    nextAction: lead.nextAction ?? "",
     notes: lead.notes ?? "",
   };
 
@@ -190,6 +223,12 @@ export function LeadDetailScreen({
               {due ? due.text : closed ? "—" : "Not set"}
             </dd>
           </div>
+          {lead.nextAction && !closed ? (
+            <div className="col-span-2">
+              <dt className="text-xs text-gray-500">Next action</dt>
+              <dd className="text-gray-900">{lead.nextAction}</dd>
+            </div>
+          ) : null}
         </dl>
 
         {lead.phone || lead.email ? (
@@ -200,9 +239,9 @@ export function LeadDetailScreen({
               </a>
             ) : null}
             {wa ? (
-              <a href={wa} target="_blank" rel="noopener noreferrer" className="flex flex-1 items-center justify-center gap-1.5 rounded-md border border-gray-300 bg-white py-2 text-sm">
+              <button type="button" onClick={() => setWaOpen(true)} className="flex flex-1 items-center justify-center gap-1.5 rounded-md border border-gray-300 bg-white py-2 text-sm">
                 <MessageCircle className="h-4 w-4 text-[#25D366]" /> WhatsApp
-              </a>
+              </button>
             ) : null}
             {lead.email ? (
               <a href={`mailto:${lead.email}`} className="flex flex-1 items-center justify-center gap-1.5 rounded-md border border-gray-300 bg-white py-2 text-sm">
@@ -218,6 +257,46 @@ export function LeadDetailScreen({
             <p className="mt-1 whitespace-pre-wrap text-sm text-gray-800">{lead.notes}</p>
           </div>
         ) : null}
+      </section>
+
+      {lead.stage === "won" ? (
+        <section className="mx-5 mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
+          {lead.project ? (
+            <Link href={`/targets/${lead.project.id}`} className="flex items-center gap-2 text-sm font-medium text-emerald-900">
+              <FolderKanban className="h-4 w-4" /> Delivery project: {lead.project.title} →
+            </Link>
+          ) : (
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-sm text-emerald-900">Deal won. Hand it over to delivery.</p>
+              <Button size="sm" onClick={() => setProjectOpen(true)}>Start project</Button>
+            </div>
+          )}
+        </section>
+      ) : null}
+
+      <section className="mt-5 px-5">
+        <div className="mb-2 flex items-center justify-between">
+          <h2 className="text-xs font-semibold uppercase tracking-wide text-gray-500">Quotes</h2>
+          <Link href={`/crm/${lead.id}/quote`} className="flex items-center gap-1 text-sm font-medium text-[#2E7D45]">
+            <Plus className="h-4 w-4" /> New quote
+          </Link>
+        </div>
+        {quotes.length === 0 ? (
+          <p className="text-sm text-gray-500">No quotes yet.</p>
+        ) : (
+          <ul className="divide-y divide-gray-100 rounded-xl border border-gray-200 bg-white">
+            {quotes.map((q) => (
+              <li key={q.id}>
+                <Link href={`/crm/quotes/${q.id}`} className="flex items-center gap-3 px-4 py-2.5 hover:bg-gray-50">
+                  <FileText className="h-4 w-4 text-gray-400" />
+                  <span className="flex-1 text-sm font-medium text-gray-900">{quoteNumberLabel(q.number)}</span>
+                  <span className={cn("rounded-full px-2 py-0.5 text-xs", QUOTE_STATUS_STYLE[q.status])}>{QUOTE_STATUS_LABEL[q.status]}</span>
+                  <span className="text-sm tabular-nums text-gray-700">{q.currency} {formatMoney(q.total)}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
 
       <section className="mt-5 px-5">
@@ -268,6 +347,10 @@ export function LeadDetailScreen({
             aria-label="Touchpoint note"
           />
           {logError ? <p className="text-xs text-red-600">{logError}</p> : null}
+          <div>
+            <Label htmlFor="log-next-action" className="text-xs text-gray-600">Next action (optional)</Label>
+            <Input id="log-next-action" value={nextAction} onChange={(e) => setNextAction(e.target.value)} placeholder="e.g. Call back after board meeting" className="mt-1" />
+          </div>
           <div className="flex items-end gap-2">
             <div className="flex-1">
               <Label htmlFor="log-follow-up" className="text-xs text-gray-600">Next follow-up (optional)</Label>
@@ -305,6 +388,20 @@ export function LeadDetailScreen({
         members={members}
         initial={formInitial}
         leadId={lead.id}
+      />
+
+      {lead.phone ? (
+        <WhatsAppSheet open={waOpen} onClose={() => setWaOpen(false)} leadId={lead.id} phone={lead.phone} context={templateContext} />
+      ) : null}
+
+      <StartProjectSheet
+        open={projectOpen}
+        onClose={() => setProjectOpen(false)}
+        leadId={lead.id}
+        company={lead.company}
+        teams={teams}
+        members={members}
+        defaultAssigneeId={lead.owner?.id ?? null}
       />
 
       <Sheet open={lostOpen} onClose={() => setLostOpen(false)} title="Mark as lost">

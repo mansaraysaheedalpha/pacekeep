@@ -68,6 +68,11 @@ function prefEnabled(
       return Boolean(prefs.notifyTeamDigest);
     case "workspace_digest_rollup":
       return Boolean(prefs.notifyWorkspaceDigestRollup);
+    // CRM reminders share the due-soon / overdue toggles.
+    case "lead_follow_up_due":
+      return Boolean(prefs.notifyTargetDueSoon);
+    case "lead_stale":
+      return Boolean(prefs.notifyTargetOverdue);
   }
 }
 
@@ -307,3 +312,37 @@ function isExpectedCronError(err: unknown): boolean {
 // notifyTargetDueSoon / notifyTargetOverdue were dropped: targets no
 // longer have an owner to ping. Task-level due/overdue notifications
 // (per-assignee) and the weekly team digest cover the same ground.
+
+// CRM: daily reminder to a lead's owner. Deduped per (user, kind,
+// lead, day) by the notifications_dedupe_lead_reminders index, so a
+// retried cron run is a no-op.
+export async function notifyLead(params: {
+  kind: "lead_follow_up_due" | "lead_stale";
+  workspaceId: string;
+  ownerUserId: string;
+  leadId: string;
+  company: string;
+  nextAction: string | null;
+  daysIdle?: number;
+}): Promise<Notification | null> {
+  const prefs = await readPrefs(prisma, params.ownerUserId);
+  if (!prefEnabled(prefs, params.kind)) return null;
+  try {
+    return await prisma.notification.create({
+      data: {
+        workspaceId: params.workspaceId,
+        userId: params.ownerUserId,
+        kind: params.kind,
+        payload: {
+          leadId: params.leadId,
+          company: params.company,
+          nextAction: params.nextAction,
+          daysIdle: params.daysIdle ?? null,
+        } as Prisma.InputJsonValue,
+      },
+    });
+  } catch (err) {
+    if (isExpectedCronError(err)) return null;
+    throw err;
+  }
+}

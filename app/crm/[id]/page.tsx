@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 
 import { getOptionalSession } from "@/lib/auth/session";
+import { prisma } from "@/lib/db/prisma";
+import { quoteTotals } from "@/lib/crm/quotes";
 import { getLeadById } from "@/lib/db/queries/leads";
 import { getWorkspaceMembers } from "@/lib/db/queries/targets";
 import { LeadDetailScreen } from "@/components/crm/lead-detail-screen";
@@ -13,11 +15,29 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
   if (!session) redirect("/signin");
   const { id } = await params;
 
-  const [lead, members] = await Promise.all([
+  const [lead, members, quotes, teams, me, workspace] = await Promise.all([
     getLeadById(session.workspaceId, id),
     getWorkspaceMembers(session.workspaceId),
+    prisma.quote.findMany({
+      where: { leadId: id, workspaceId: session.workspaceId },
+      orderBy: { createdAt: "desc" },
+      include: { items: true },
+    }),
+    prisma.team.findMany({
+      where: { workspaceId: session.workspaceId, archivedAt: null },
+      orderBy: { createdAt: "asc" },
+      select: { id: true, name: true },
+    }),
+    prisma.user.findUnique({ where: { id: session.userId }, select: { name: true } }),
+    prisma.workspace.findUnique({ where: { id: session.workspaceId }, select: { name: true } }),
   ]);
   if (!lead) notFound();
+  const project = lead.projectTargetId
+    ? await prisma.target.findFirst({
+        where: { id: lead.projectTargetId, workspaceId: session.workspaceId },
+        select: { id: true, title: true },
+      })
+    : null;
 
   const canDelete =
     session.role === "admin" ||
@@ -38,6 +58,8 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
         value: lead.value,
         owner: lead.owner,
         nextFollowUpOn: lead.nextFollowUpOn ? lead.nextFollowUpOn.toISOString() : null,
+        nextAction: lead.nextAction,
+        project,
         notes: lead.notes,
         lostReason: lead.lostReason,
         createdBy: lead.createdBy,
@@ -55,6 +77,21 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
       }))}
       members={members.map((m) => ({ userId: m.user.id, name: m.user.name, email: m.user.email }))}
       canDelete={canDelete}
+      quotes={quotes.map((q) => ({
+        id: q.id,
+        number: q.number,
+        status: q.status,
+        currency: q.currency,
+        total: quoteTotals(q.items, q.discount, q.taxPercent).total,
+        createdAt: q.createdAt.toISOString(),
+      }))}
+      teams={teams}
+      templateContext={{
+        contactFirstName: lead.contactName ? lead.contactName.trim().split(/\s+/)[0] : null,
+        company: lead.company,
+        senderName: me?.name ?? "",
+        businessName: workspace?.name ?? "",
+      }}
     />
   );
 }

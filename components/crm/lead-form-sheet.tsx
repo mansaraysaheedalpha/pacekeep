@@ -24,6 +24,7 @@ export type LeadFormValues = {
   value: string;
   ownerId: string;
   nextFollowUpOn: string;
+  nextAction: string;
   notes: string;
 };
 
@@ -38,6 +39,7 @@ export function emptyLeadForm(ownerId: string): LeadFormValues {
     value: "",
     ownerId,
     nextFollowUpOn: "",
+    nextAction: "",
     notes: "",
   };
 }
@@ -146,6 +148,7 @@ export function LeadFormSheet({
           {field("value", "Deal value", { inputMode: "numeric", placeholder: "0" })}
           {field("nextFollowUpOn", "Next follow-up", { type: "date" })}
         </div>
+        {field("nextAction", "Next action", { placeholder: "e.g. Send revised quote" })}
         <div>
           <Label htmlFor="lead-owner">Owner</Label>
           <select

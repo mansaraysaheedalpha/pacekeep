@@ -16,6 +16,7 @@ export const leadListSelect = {
   stage: true,
   value: true,
   nextFollowUpOn: true,
+  nextAction: true,
   updatedAt: true,
   owner: { select: { id: true, name: true } },
 } satisfies Prisma.LeadSelect;

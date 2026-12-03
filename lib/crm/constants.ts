@@ -59,6 +59,10 @@ export const ACTIVITY_LABEL: Record<string, string> = {
   meeting: "Meeting",
   stage_changed: "Stage changed",
   owner_changed: "Owner changed",
+  quote_created: "Quote created",
+  quote_status_changed: "Quote updated",
+  project_started: "Delivery project started",
+  imported: "Imported from spreadsheet",
 };
 
 export const INDUSTRY_SUGGESTIONS = [
@@ -80,4 +84,11 @@ export function formatMoney(v: number | null): string {
 export function whatsappChatUrl(phone: string): string | null {
   const digits = phone.replace(/[^\d]/g, "");
   return digits.length >= 7 ? `https://wa.me/${digits}` : null;
+}
+
+// Days without any activity before an open lead counts as "going cold".
+export const STALE_AFTER_DAYS = 7;
+
+export function isStale(updatedAt: Date | string, now: Date = new Date()): boolean {
+  return now.getTime() - new Date(updatedAt).getTime() > STALE_AFTER_DAYS * 24 * 60 * 60 * 1000;
 }

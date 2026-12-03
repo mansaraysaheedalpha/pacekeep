@@ -119,6 +119,18 @@ grouped by area and ranked by priority:
 
 ---
 
+## Delivered in v1.1
+
+These items from the build order below are now built:
+
+| Feature | Where to find it |
+|---|---|
+| Follow-up reminders + stale-lead ("going cold") alerts + next-action text | Daily 07:00 UTC notification to the lead owner; "Going cold" badge on the Sales list; "Next action" on each lead |
+| CSV import / export | Sales → Import CSV (auto-matches columns, skips duplicates); Sales → Export CSV |
+| WhatsApp message templates with automatic logging | Lead → WhatsApp: six templates, editable before sending, logged on the timeline |
+| Service packages + quotation builder | Sales → Service packages; Lead → New quote → printable quote (Print / Save as PDF, share on WhatsApp, status tracking) |
+| Won → start project | Marking a lead Won offers to create a delivery target with starter tasks under a team, linked back to the lead |
+
 ## Suggested build order
 
 1. Follow-up reminders and stale-lead alerts
