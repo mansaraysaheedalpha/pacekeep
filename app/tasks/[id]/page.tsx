@@ -5,6 +5,7 @@ import { getOptionalSession } from "@/lib/auth/session";
 import { prisma } from "@/lib/db/prisma";
 import { getTaskActivity, getTaskById } from "@/lib/db/queries/tasks";
 import { getWorkspaceMembers } from "@/lib/db/queries/targets";
+import { canManageAllTasksOnTarget } from "@/lib/tasks/can-manage";
 import { TaskDetailScreen } from "@/components/task-detail/task-detail-screen";
 import type { LocalTask } from "@/lib/local/types";
 
@@ -53,6 +54,10 @@ export default async function TaskDetailPage({
     getWorkspaceMembers(session.workspaceId),
   ]);
   if (!parent) notFound();
+  const canManageAllTasks = await canManageAllTasksOnTarget(
+    session,
+    parent.team?.id ?? null,
+  );
 
   // Seed shape mirrors LocalTask exactly so the L3 hook on the client
   // can take over after first paint with no translation.
@@ -101,6 +106,7 @@ export default async function TaskDetailPage({
       }))}
       currentUserId={session.userId}
       workspaceId={session.workspaceId}
+      canManageAllTasks={canManageAllTasks}
     />
   );
 }
