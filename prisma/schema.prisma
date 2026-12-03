@@ -36,6 +36,7 @@ model User {
   ownedLeads              Lead[]                   @relation("LeadOwner")
   createdLeads            Lead[]                   @relation("LeadCreatedBy")
   leadActivity            LeadActivity[]
+  createdQuotes           Quote[]                  @relation("QuoteCreatedBy")
 
   @@map("users")
 }
@@ -64,6 +65,8 @@ model Workspace {
   taskActivity   TaskActivity[]
   leads          Lead[]
   leadActivity   LeadActivity[]
+  servicePackages ServicePackage[]
+  quotes          Quote[]
 
   @@map("workspaces")
 }
@@ -184,6 +187,7 @@ model Target {
   activity      TargetActivity[]
   notifications Notification[]
   tasks         Task[]
+  wonLeads      Lead[]           @relation("LeadProject")
 
   @@index([workspaceId])
   @@index([planId])
@@ -242,6 +246,8 @@ enum NotificationKind {
   // for the workspace into a single notification. Same cron, same
   // schedule. Payload carries the per-team mini-digests.
   workspace_digest_rollup
+  lead_follow_up_due
+  lead_stale
 
   @@map("notification_kind")
 }
@@ -564,6 +570,10 @@ enum LeadActivityKind {
   meeting
   stage_changed
   owner_changed
+  quote_created
+  quote_status_changed
+  project_started
+  imported
 
   @@map("lead_activity_kind")
 }
@@ -581,6 +591,8 @@ model Lead {
   value          Int?
   ownerId        String?   @map("owner_id")
   nextFollowUpOn DateTime? @map("next_follow_up_on") @db.Date
+  nextAction     String?   @map("next_action")
+  projectTargetId String?  @map("project_target_id")
   notes          String?
   lostReason     String?   @map("lost_reason")
   closedAt       DateTime? @map("closed_at")
@@ -592,6 +604,8 @@ model Lead {
   owner     User?          @relation("LeadOwner", fields: [ownerId], references: [id], onDelete: SetNull)
   creator   User?          @relation("LeadCreatedBy", fields: [createdBy], references: [id], onDelete: SetNull)
   activity  LeadActivity[]
+  project   Target?        @relation("LeadProject", fields: [projectTargetId], references: [id], onDelete: SetNull)
+  quotes    Quote[]
 
   @@index([workspaceId, stage])
   @@index([workspaceId, ownerId])
@@ -616,4 +630,73 @@ model LeadActivity {
   @@index([leadId, createdAt])
   @@index([workspaceId, createdAt])
   @@map("lead_activity")
+}
+
+// Reusable priced offerings ("Website Starter", "Monthly support").
+// Quote lines copy name/price at quote time so later edits don't
+// rewrite history.
+model ServicePackage {
+  id          String    @id @default(cuid())
+  workspaceId String    @map("workspace_id")
+  name        String
+  description String?
+  price       Int
+  unit        String?
+  archivedAt  DateTime? @map("archived_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, archivedAt])
+  @@map("service_packages")
+}
+
+enum QuoteStatus {
+  draft
+  sent
+  accepted
+  declined
+
+  @@map("quote_status")
+}
+
+model Quote {
+  id          String      @id @default(cuid())
+  workspaceId String      @map("workspace_id")
+  leadId      String      @map("lead_id")
+  number      Int
+  status      QuoteStatus @default(draft)
+  currency    String      @default("SLE")
+  discount    Int         @default(0)
+  taxPercent  Int         @default(0) @map("tax_percent")
+  validUntil  DateTime?   @map("valid_until") @db.Date
+  notes       String?
+  sentAt      DateTime?   @map("sent_at")
+  createdBy   String?     @map("created_by")
+  createdAt   DateTime    @default(now()) @map("created_at")
+  updatedAt   DateTime    @updatedAt @map("updated_at")
+
+  workspace Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  lead      Lead        @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  creator   User?       @relation("QuoteCreatedBy", fields: [createdBy], references: [id], onDelete: SetNull)
+  items     QuoteItem[]
+
+  @@unique([workspaceId, number])
+  @@index([leadId])
+  @@map("quotes")
+}
+
+model QuoteItem {
+  id          String @id @default(cuid())
+  quoteId     String @map("quote_id")
+  position    Int
+  description String
+  quantity    Int
+  unitPrice   Int    @map("unit_price")
+
+  quote Quote @relation(fields: [quoteId], references: [id], onDelete: Cascade)
+
+  @@index([quoteId])
+  @@map("quote_items")
 }

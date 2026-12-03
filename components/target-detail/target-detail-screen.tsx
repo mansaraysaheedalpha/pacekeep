@@ -338,7 +338,7 @@ export function TargetDetailScreen({
             message: "Deletion saved locally — will sync when you reconnect.",
           });
         }
-        router.replace("/");
+        router.replace("/projects");
         router.refresh();
       } catch (_err) {
         showNetworkErrorToast();
@@ -353,7 +353,7 @@ export function TargetDetailScreen({
     <main id="main" tabIndex={-1} className="flex min-h-screen flex-col bg-gray-50 pb-20">
       <header className="sticky top-0 z-10 flex items-center justify-between border-b border-gray-200 bg-white px-3 py-3">
         <Link
-          href="/"
+          href="/projects"
           aria-label="Back"
           className="grid h-10 w-10 place-items-center rounded-full text-gray-700 hover:bg-gray-100"
         >

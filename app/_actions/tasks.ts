@@ -62,6 +62,7 @@ function fromZod<K extends string>(error: ZodError): FieldErrors<K> {
 
 function revalidateTask(taskId: string, targetId?: string) {
   revalidatePath("/");
+  revalidatePath("/projects");
   revalidatePath("/plans");
   if (targetId) revalidatePath(`/targets/${targetId}`);
   revalidatePath(`/tasks/${taskId}`);
@@ -274,5 +275,6 @@ export async function deleteTaskAction(
   if (!result.value) return { ok: false, fieldErrors: { form: "Task not found." } };
 
   revalidatePath("/");
+  revalidatePath("/projects");
   return { ok: true, data: { id: parsed.data.id } };
 }

@@ -47,6 +47,7 @@ function revalidateTarget(id: string, _planId?: string | null) {
   // live surfaces. Home shows the team list and re-fetches on its
   // own revalidation.
   revalidatePath("/");
+  revalidatePath("/projects");
   revalidatePath(`/targets/${id}`);
 }
 
@@ -227,5 +228,6 @@ export async function deleteTargetAction(
   }
 
   revalidatePath("/");
+  revalidatePath("/projects");
   return { ok: true, data: { id: parsed.data.id } };
 }

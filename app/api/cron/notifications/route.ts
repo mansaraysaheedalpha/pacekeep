@@ -17,6 +17,7 @@ import {
   notifyTaskOverdue,
 } from "@/lib/notifications/fan-out";
 import { dispatchPushForNotifications } from "@/lib/notifications/push";
+import { runLeadReminders } from "@/lib/crm/reminders";
 
 export const runtime = "nodejs";
 
@@ -105,6 +106,10 @@ export async function GET(req: NextRequest) {
     }
   }
 
+  // CRM: follow-ups due today and leads going cold → lead owner.
+  const leads = await runLeadReminders(today);
+  minted.push(...leads.minted);
+
   // Push fan-out is fire-and-forget but we await the dispatch so the
   // cron doesn't return before the network calls start (Vercel's
   // serverless can freeze background work after the response).
@@ -115,6 +120,8 @@ export async function GET(req: NextRequest) {
     scanned: {
       tasksDueTomorrow: tasksDueTomorrow.length,
       tasksOverdue: tasksOverdue.length,
+      leadFollowUpsDue: leads.followUps,
+      leadsStale: leads.stale,
     },
     minted: minted.length,
     skippedExMember,

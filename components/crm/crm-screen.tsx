@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils";
 import { firstName, formatDueDate } from "@/lib/date";
 import {
   formatMoney,
+  isStale,
   LEAD_STAGES,
   OPEN_STAGES,
   STAGE_LABEL,
@@ -79,6 +80,18 @@ export function CrmScreen({
         </div>
         <AddLeadButton members={members} currentUserId={currentUserId} />
       </header>
+
+      <nav aria-label="Sales tools" className="mt-3 flex gap-2 overflow-x-auto px-5 text-sm">
+        <Link href="/crm/import" className="shrink-0 rounded-md border border-gray-200 bg-white px-3 py-1.5 text-gray-700 hover:border-[#2E7D45]">
+          Import CSV
+        </Link>
+        <a href="/api/crm/export" className="shrink-0 rounded-md border border-gray-200 bg-white px-3 py-1.5 text-gray-700 hover:border-[#2E7D45]">
+          Export CSV
+        </a>
+        <Link href="/crm/packages" className="shrink-0 rounded-md border border-gray-200 bg-white px-3 py-1.5 text-gray-700 hover:border-[#2E7D45]">
+          Service packages
+        </Link>
+      </nav>
 
       <section className="mx-5 mt-4 grid grid-cols-3 gap-2">
         <div className="rounded-xl border border-gray-200 bg-white px-3 py-2.5">
@@ -188,7 +201,11 @@ export function CrmScreen({
                       {due && l.stage !== "won" && l.stage !== "lost" ? (
                         <p className={cn("mt-0.5 text-xs", due.tone === "danger" ? "text-red-600" : due.tone === "warn" ? "text-amber-700" : "text-gray-500")}>
                           Follow up: {due.text}
+                          {l.nextAction ? ` — ${l.nextAction}` : ""}
                         </p>
+                      ) : null}
+                      {l.stage !== "won" && l.stage !== "lost" && isStale(l.updatedAt) ? (
+                        <p className="mt-0.5 text-xs font-medium text-red-600">Going cold: no activity in over a week</p>
                       ) : null}
                     </div>
                     <div className="flex shrink-0 items-center gap-1 text-sm tabular-nums text-gray-700">

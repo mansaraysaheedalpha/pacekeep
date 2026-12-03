@@ -210,6 +210,25 @@ export function describeNotification(row: NotificationLikeRow): {
         body: `${teams} ${teams === 1 ? "team" : "teams"} this week`,
       };
     }
+    case "lead_follow_up_due": {
+      const company =
+        typeof row.payload?.company === "string" ? row.payload.company : "a lead";
+      const next =
+        typeof row.payload?.nextAction === "string" && row.payload.nextAction
+          ? ` — ${row.payload.nextAction}`
+          : "";
+      return { title: "Follow-up due", body: `Follow up with ${company}${next}` };
+    }
+    case "lead_stale": {
+      const company =
+        typeof row.payload?.company === "string" ? row.payload.company : "a lead";
+      const days =
+        typeof row.payload?.daysIdle === "number" ? row.payload.daysIdle : null;
+      return {
+        title: "Lead going cold",
+        body: `No activity on ${company}${days ? ` for ${days} days` : ""}`,
+      };
+    }
     default:
       return {
         title: "Notification",
@@ -239,4 +258,6 @@ export const NOTIFICATION_TONE: Record<
   // a few overdue tasks at any given time.
   team_digest: "info",
   workspace_digest_rollup: "info",
+  lead_follow_up_due: "warn",
+  lead_stale: "danger",
 };

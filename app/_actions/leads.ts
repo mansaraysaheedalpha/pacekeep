@@ -7,6 +7,8 @@ import { getCurrentSession } from "@/lib/auth/session";
 import { prisma } from "@/lib/db/prisma";
 import {
   deleteLeadSchema,
+  importLeadsSchema,
+  type ImportLeadsInput,
   leadFieldsSchema,
   logLeadActivitySchema,
   setLeadStageSchema,
@@ -77,6 +79,7 @@ export async function createLeadAction(
         value: d.value ? Number(d.value) : null,
         ownerId,
         nextFollowUpOn: toDate(d.nextFollowUpOn),
+        nextAction: blank(d.nextAction),
         notes: blank(d.notes),
         createdBy: session.userId,
       },
@@ -125,6 +128,7 @@ export async function updateLeadAction(
         value: d.value ? Number(d.value) : null,
         ownerId,
         nextFollowUpOn: toDate(d.nextFollowUpOn),
+        nextAction: blank(d.nextAction),
         notes: blank(d.notes),
       },
     });
@@ -192,7 +196,7 @@ export async function logLeadActivityAction(
   const session = await getCurrentSession();
   const parsed = logLeadActivitySchema.safeParse(raw);
   if (!parsed.success) return { ok: false, fieldErrors: fromZod(parsed.error) };
-  const { id, kind, body, nextFollowUpOn } = parsed.data;
+  const { id, kind, body, nextFollowUpOn, nextAction } = parsed.data;
 
   const exists = await prisma.lead.findFirst({
     where: { id, workspaceId: session.workspaceId },
@@ -214,10 +218,11 @@ export async function logLeadActivityAction(
     // next follow-up in the same step.
     prisma.lead.update({
       where: { id },
-      data:
-        nextFollowUpOn !== undefined && nextFollowUpOn !== ""
-          ? { nextFollowUpOn: toDate(nextFollowUpOn) }
-          : { updatedAt: new Date() },
+      data: {
+        updatedAt: new Date(),
+        ...(nextFollowUpOn ? { nextFollowUpOn: toDate(nextFollowUpOn) } : {}),
+        ...(nextAction !== undefined && nextAction !== "" ? { nextAction } : {}),
+      },
     }),
   ]);
 
@@ -251,4 +256,78 @@ export async function deleteLeadAction(raw: {
   await prisma.lead.delete({ where: { id: parsed.data.id } });
   revalidateCrm();
   return { ok: true, data: { id: parsed.data.id } };
+}
+
+// Bulk import from a spreadsheet. Skips rows whose company (case-
+// insensitive) already exists in the workspace when skipDuplicates.
+export async function importLeadsAction(
+  raw: ImportLeadsInput,
+): Promise<LeadActionResult<{ created: number; skipped: number; invalid: number }>> {
+  const session = await getCurrentSession();
+  const parsed = importLeadsSchema.safeParse(raw);
+  if (!parsed.success) return { ok: false, fieldErrors: { form: "The file has no usable rows." } };
+  const { rows, skipDuplicates } = parsed.data;
+  const ownerId = await resolveOwner(session.workspaceId, parsed.data.ownerId);
+
+  const existing = skipDuplicates
+    ? new Set(
+        (
+          await prisma.lead.findMany({
+            where: { workspaceId: session.workspaceId },
+            select: { company: true },
+          })
+        ).map((l) => l.company.trim().toLowerCase()),
+      )
+    : new Set<string>();
+
+  let skipped = 0;
+  let invalid = 0;
+  const toCreate: typeof rows = [];
+  for (const r of rows) {
+    const key = r.company.trim().toLowerCase();
+    if (existing.has(key)) {
+      skipped++;
+      continue;
+    }
+    existing.add(key);
+    toCreate.push(r);
+  }
+
+  let created = 0;
+  for (const r of toCreate) {
+    const digits = (r.value ?? "").replace(/[^\d]/g, "");
+    const value = digits && digits.length <= 9 ? Number(digits) : null;
+    const email = r.email && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(r.email) ? r.email : null;
+    if (r.email && !email) invalid++;
+    await prisma.$transaction(async (tx) => {
+      const lead = await tx.lead.create({
+        data: {
+          workspaceId: session.workspaceId,
+          company: r.company,
+          contactName: blank(r.contactName),
+          phone: blank(r.phone),
+          email,
+          industry: blank(r.industry),
+          source: blank(r.source) ?? "Import",
+          value,
+          notes: blank(r.notes),
+          ownerId,
+          createdBy: session.userId,
+        },
+        select: { id: true },
+      });
+      await tx.leadActivity.create({
+        data: {
+          leadId: lead.id,
+          workspaceId: session.workspaceId,
+          userId: session.userId,
+          kind: "imported",
+        },
+      });
+    });
+    created++;
+  }
+
+  revalidateCrm();
+  return { ok: true, data: { created, skipped, invalid } };
 }

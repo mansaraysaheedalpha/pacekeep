@@ -64,6 +64,7 @@ function fromZod<K extends string>(error: ZodError): FieldErrors<K> {
 function revalidateTeams() {
   revalidatePath("/settings");
   revalidatePath("/");
+  revalidatePath("/projects");
   revalidatePath("/plans");
 }
 

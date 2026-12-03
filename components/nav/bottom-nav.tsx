@@ -3,73 +3,105 @@
 import { useEffect } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { BarChart3, Briefcase, Home, ListChecks, Settings } from "lucide-react";
+import {
+  BarChart3,
+  Briefcase,
+  Home,
+  LayoutGrid,
+  ListChecks,
+  Settings,
+} from "lucide-react";
 import { cn } from "@/lib/utils";
 
 // Phone-first bottom tab bar. Mounted once in the root layout; the
 // component itself decides whether to render based on the route, so we
-// don't need a separate authed-layout wrapper. Three tabs match the v2
-// mental model:
+// don't need a separate authed-layout wrapper. The tab set depends on
+// which tool the user is in (see tabsFor below):
 //
-//   Home       — workspace landing (first-run team-CTA, or the team
-//                list once teams exist — tap a team to drill in)
-//   My tasks   — cross-team list of work assigned to the viewer
-//   Settings   — workspace settings (join codes, locale, notifications,
-//                members, archived teams)
+//   Projects & Targets — Tools · Projects · My tasks · Progress · Settings
+//   Sales CRM          — Tools · Pipeline · Settings
 //
-// A separate Teams tab was tried briefly and dropped: with Home
-// showing teams already, a Teams tab was a redundant second entry
-// point. Team detail still lives at /settings/teams/<id> — that
-// pathname highlights Home so the user reads it as "drilling into
-// a team from home", not as a settings sub-page.
+// "Tools" returns to the picker at "/", where the bar is hidden.
 //
 // Heights are tuned for a 44px minimum tap target with comfortable
 // vertical padding; safe-area-inset is added so the bar clears the
 // home indicator on iPhone X+.
 
-const TABS = [
+type Tab = {
+  href: string;
+  label: string;
+  icon: typeof Home;
+  match: (p: string) => boolean;
+};
+
+// Pacekeep holds two tools. "/" is the tool picker; each tool gets its
+// own tab set, and the first tab ("Tools") always returns to the picker.
+const TOOLS_TAB: Tab = {
+  href: "/",
+  label: "Tools",
+  icon: LayoutGrid,
+  match: (p) => p === "/",
+};
+
+const SETTINGS_TAB: Tab = {
+  href: "/settings",
+  label: "Settings",
+  icon: Settings,
+  // Exact /settings and nested settings pages, except team detail
+  // (which belongs to the projects home conceptually).
+  match: (p) =>
+    (p === "/settings" || p.startsWith("/settings/")) &&
+    !p.startsWith("/settings/teams/"),
+};
+
+const PROJECT_TABS: Tab[] = [
+  TOOLS_TAB,
   {
-    href: "/",
-    label: "Home",
+    href: "/projects",
+    label: "Projects",
     icon: Home,
-    // Highlight Home when on the root OR drilled into a team's detail
-    // page, since team-detail is reached from the home team list.
-    match: (p: string) => p === "/" || p.startsWith("/settings/teams/"),
+    // Highlight when on the projects home OR drilled into a team's
+    // detail page, since team-detail is reached from the team list.
+    match: (p) => p === "/projects" || p.startsWith("/settings/teams/"),
   },
   {
     href: "/my-tasks",
     label: "My tasks",
     icon: ListChecks,
-    match: (p: string) => p === "/my-tasks" || p.startsWith("/my-tasks/"),
-  },
-  {
-    href: "/crm",
-    label: "Sales",
-    icon: Briefcase,
-    match: (p: string) => p === "/crm",
+    match: (p) => p === "/my-tasks" || p.startsWith("/my-tasks/"),
   },
   {
     href: "/progress",
     label: "Progress",
     icon: BarChart3,
-    match: (p: string) => p === "/progress" || p.startsWith("/progress/"),
+    match: (p) => p === "/progress" || p.startsWith("/progress/"),
   },
+  SETTINGS_TAB,
+];
+
+const SALES_TABS: Tab[] = [
+  TOOLS_TAB,
   {
-    href: "/settings",
-    label: "Settings",
-    icon: Settings,
-    // Exact /settings and nested settings pages, except team detail
-    // (which belongs to Home conceptually — handled above).
-    match: (p: string) =>
-      (p === "/settings" || p.startsWith("/settings/")) &&
-      !p.startsWith("/settings/teams/"),
+    href: "/crm",
+    label: "Pipeline",
+    icon: Briefcase,
+    match: (p) => p === "/crm",
   },
-] as const;
+  SETTINGS_TAB,
+];
+
+function tabsFor(pathname: string): Tab[] {
+  return pathname === "/crm" || pathname.startsWith("/crm/")
+    ? SALES_TABS
+    : PROJECT_TABS;
+}
 
 // Routes that suppress the bottom nav entirely. Auth pages obviously,
 // and full-screen modal-like pages (offline shell, target/plan detail
 // where the back-arrow header is the primary nav).
 function shouldHide(pathname: string): boolean {
+  // The tool picker is a full-screen choice; no tab bar.
+  if (pathname === "/") return true;
   if (pathname.startsWith("/signin")) return true;
   if (pathname.startsWith("/signup")) return true;
   if (pathname.startsWith("/reset-password")) return true;
@@ -115,7 +147,7 @@ export function BottomNav() {
       className="fixed inset-x-0 bottom-0 z-20 border-t border-gray-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur"
     >
       <ul className="mx-auto flex max-w-screen-sm items-stretch">
-        {TABS.map((tab) => {
+        {tabsFor(pathname).map((tab) => {
           const Icon = tab.icon;
           const active = tab.match(pathname);
           return (

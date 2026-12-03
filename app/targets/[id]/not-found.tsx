@@ -8,10 +8,10 @@ export default function TargetNotFound() {
         This target doesn&apos;t exist, or it belongs to a different workspace.
       </p>
       <Link
-        href="/"
+        href="/projects"
         className="mt-6 inline-flex h-12 items-center justify-center rounded-md bg-[#2E7D45] px-5 text-base font-medium text-white hover:bg-[#266b3a]"
       >
-        Back to plan
+        Back to projects
       </Link>
     </main>
   );
