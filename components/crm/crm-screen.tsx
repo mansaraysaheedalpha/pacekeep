@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { CalendarClock, ChevronRight, Search } from "lucide-react";
+import { Suspense } from "react";
+import { CalendarClock, ChevronRight } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { firstName, formatDueDate } from "@/lib/date";
@@ -15,6 +16,7 @@ import {
 import type { LeadListRow, PipelineSummary } from "@/lib/db/queries/leads";
 import type { ClientMember } from "@/components/current-plan/types";
 import { AddLeadButton } from "./add-lead-button";
+import { LeadSearch } from "./lead-search";
 
 export type CrmFilterState = {
   stage: LeadStageValue | "open" | "all";
@@ -147,18 +149,9 @@ export function CrmScreen({
         </ul>
       </section>
 
-      <form action="/crm" className="mx-5 mt-4 flex items-center gap-2 rounded-md border border-gray-300 bg-white px-3">
-        <Search className="h-4 w-4 text-gray-400" aria-hidden />
-        <input
-          name="q"
-          defaultValue={filter.q}
-          placeholder="Search company or contact"
-          aria-label="Search leads"
-          className="h-10 flex-1 bg-transparent text-base outline-none"
-        />
-        {filter.stage !== "open" ? <input type="hidden" name="stage" value={filter.stage} /> : null}
-        {filter.mine ? <input type="hidden" name="mine" value="1" /> : null}
-      </form>
+      <Suspense fallback={<div className="mx-5 mt-4 h-[42px] rounded-md border border-gray-300 bg-white" />}>
+        <LeadSearch initial={filter.q} />
+      </Suspense>
 
       <nav aria-label="Filter leads" className="mt-3 flex gap-2 overflow-x-auto px-5 pb-1">
         <Chip href={hrefFor(filter, { mine: !filter.mine })} active={filter.mine}>Mine</Chip>
