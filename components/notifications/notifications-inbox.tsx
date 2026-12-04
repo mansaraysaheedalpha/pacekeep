@@ -93,6 +93,7 @@ export function NotificationsInbox({
   );
 
   function navTo(row: LocalNotification): string {
+    if (row.kind === "announcement") return "/";
     if (typeof row.payload?.leadId === "string") return `/crm/${row.payload.leadId}`;
     if (row.targetId) return `/targets/${row.targetId}`;
     if (row.planId) return `/plans/${row.planId}`;

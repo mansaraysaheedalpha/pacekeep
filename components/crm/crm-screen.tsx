@@ -58,6 +58,7 @@ export function CrmScreen({
   filter,
   members,
   currentUserId,
+  openNewLead = false,
 }: {
   workspaceName: string;
   summary: PipelineSummary;
@@ -65,6 +66,7 @@ export function CrmScreen({
   filter: CrmFilterState;
   members: ClientMember[];
   currentUserId: string;
+  openNewLead?: boolean;
 }) {
   const openCount = OPEN_STAGES.reduce((n, s) => n + summary.byStage[s].count, 0);
   const openValue = OPEN_STAGES.reduce((n, s) => n + summary.byStage[s].value, 0);
@@ -80,7 +82,7 @@ export function CrmScreen({
           <p className="text-xs font-medium uppercase tracking-wide text-gray-500">{workspaceName}</p>
           <h1 className="text-2xl font-semibold text-gray-900">Sales</h1>
         </div>
-        <AddLeadButton members={members} currentUserId={currentUserId} />
+        <AddLeadButton members={members} currentUserId={currentUserId} autoOpen={openNewLead} />
       </header>
 
       <nav aria-label="Sales tools" className="mt-3 flex gap-2 overflow-x-auto px-5 text-sm">

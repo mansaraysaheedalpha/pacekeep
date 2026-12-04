@@ -13,7 +13,7 @@ export const metadata: Metadata = { title: "Sales" };
 export default async function CrmPage({
   searchParams,
 }: {
-  searchParams: Promise<{ stage?: string; mine?: string; due?: string; q?: string }>;
+  searchParams: Promise<{ stage?: string; mine?: string; due?: string; q?: string; new?: string }>;
 }) {
   const session = await getOptionalSession();
   if (!session) redirect("/signin");
@@ -51,6 +51,7 @@ export default async function CrmPage({
       filter={filter}
       members={members.map((m) => ({ userId: m.user.id, name: m.user.name, email: m.user.email }))}
       currentUserId={session.userId}
+      openNewLead={sp.new === "1"}
     />
   );
 }

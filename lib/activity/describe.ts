@@ -229,6 +229,14 @@ export function describeNotification(row: NotificationLikeRow): {
         body: `No activity on ${company}${days ? ` for ${days} days` : ""}`,
       };
     }
+    case "announcement": {
+      const raw = typeof row.payload?.body === "string" ? row.payload.body : "";
+      const from = typeof row.payload?.authorName === "string" ? row.payload.authorName : actor;
+      return {
+        title: `Announcement from ${from}`,
+        body: raw.length > 140 ? `${raw.slice(0, 137)}...` : raw,
+      };
+    }
     default:
       return {
         title: "Notification",
@@ -260,4 +268,5 @@ export const NOTIFICATION_TONE: Record<
   workspace_digest_rollup: "info",
   lead_follow_up_due: "warn",
   lead_stale: "danger",
+  announcement: "info",
 };

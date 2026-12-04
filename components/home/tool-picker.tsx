@@ -40,57 +40,70 @@ export function ToolPicker({
         Hi {userName.split(" ")[0]}, where are you working today?
       </h1>
 
-      <ul className="mt-6 space-y-4">
-        <li>
-          <Link
-            href="/projects"
-            className="block rounded-2xl border border-gray-200 bg-white p-5 shadow-sm transition hover:border-[#2E7D45] hover:shadow"
-          >
-            <div className="flex items-center gap-3">
-              <span className="grid h-12 w-12 place-items-center rounded-xl bg-[#2E7D45]/10 text-[#2E7D45]">
-                <FolderKanban className="h-6 w-6" />
-              </span>
-              <div className="min-w-0 flex-1">
-                <h2 className="text-lg font-semibold text-gray-900">Projects &amp; Targets</h2>
-                <p className="text-sm text-gray-500">Plans, targets, tasks and team progress</p>
-              </div>
-              <ChevronRight className="h-5 w-5 text-gray-400" />
-            </div>
-            <dl className="mt-4 grid grid-cols-3 gap-2 text-center">
-              <Stat label="Complete" value={`${projects.percentDone}%`} />
-              <Stat label="My open tasks" value={projects.myOpenTasks} />
-              <Stat label="Overdue" value={projects.overdue} danger />
-            </dl>
-          </Link>
-        </li>
-        <li>
-          <Link
-            href="/crm"
-            className="block rounded-2xl border border-gray-200 bg-white p-5 shadow-sm transition hover:border-[#2E7D45] hover:shadow"
-          >
-            <div className="flex items-center gap-3">
-              <span className="grid h-12 w-12 place-items-center rounded-xl bg-sky-50 text-sky-700">
-                <Briefcase className="h-6 w-6" />
-              </span>
-              <div className="min-w-0 flex-1">
-                <h2 className="text-lg font-semibold text-gray-900">Sales CRM</h2>
-                <p className="text-sm text-gray-500">Leads, pipeline, follow-ups and deals</p>
-              </div>
-              <ChevronRight className="h-5 w-5 text-gray-400" />
-            </div>
-            <dl className="mt-4 grid grid-cols-3 gap-2 text-center">
-              <Stat label="Open leads" value={sales.openLeads} />
-              <Stat label="Follow-ups due" value={sales.followUpsDue} danger />
-              <Stat label="Won this month" value={sales.wonThisMonth} />
-            </dl>
-          </Link>
-        </li>
-      </ul>
+      <ToolCards projects={projects} sales={sales} className="mt-6" />
 
       <Link href="/settings" className="mt-8 text-center text-sm text-gray-500 underline-offset-2 hover:underline">
         Workspace settings
       </Link>
     </main>
+  );
+}
+
+export type ToolStats = {
+  projects: { percentDone: number; openTasks: number; myOpenTasks: number; overdue: number };
+  sales: { openLeads: number; followUpsDue: number; wonThisMonth: number };
+};
+
+// The two tool cards with a live glance at each; used by the picker and
+// the Today screen.
+export function ToolCards({ projects, sales, className }: ToolStats & { className?: string }) {
+  return (
+    <ul className={`space-y-4 ${className ?? ""}`}>
+      <li>
+        <Link
+          href="/projects"
+          className="block rounded-2xl border border-gray-200 bg-white p-5 shadow-sm transition hover:border-[#2E7D45] hover:shadow"
+        >
+          <div className="flex items-center gap-3">
+            <span className="grid h-12 w-12 place-items-center rounded-xl bg-[#2E7D45]/10 text-[#2E7D45]">
+              <FolderKanban className="h-6 w-6" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <h2 className="text-lg font-semibold text-gray-900">Projects &amp; Targets</h2>
+              <p className="text-sm text-gray-500">Plans, targets, tasks and team progress</p>
+            </div>
+            <ChevronRight className="h-5 w-5 text-gray-400" />
+          </div>
+          <dl className="mt-4 grid grid-cols-3 gap-2 text-center">
+            <Stat label="Complete" value={`${projects.percentDone}%`} />
+            <Stat label="My open tasks" value={projects.myOpenTasks} />
+            <Stat label="Overdue" value={projects.overdue} danger />
+          </dl>
+        </Link>
+      </li>
+      <li>
+        <Link
+          href="/crm"
+          className="block rounded-2xl border border-gray-200 bg-white p-5 shadow-sm transition hover:border-[#2E7D45] hover:shadow"
+        >
+          <div className="flex items-center gap-3">
+            <span className="grid h-12 w-12 place-items-center rounded-xl bg-sky-50 text-sky-700">
+              <Briefcase className="h-6 w-6" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <h2 className="text-lg font-semibold text-gray-900">Sales CRM</h2>
+              <p className="text-sm text-gray-500">Leads, pipeline, follow-ups and deals</p>
+            </div>
+            <ChevronRight className="h-5 w-5 text-gray-400" />
+          </div>
+          <dl className="mt-4 grid grid-cols-3 gap-2 text-center">
+            <Stat label="Open leads" value={sales.openLeads} />
+            <Stat label="Follow-ups due" value={sales.followUpsDue} danger />
+            <Stat label="Won this month" value={sales.wonThisMonth} />
+          </dl>
+        </Link>
+      </li>
+    </ul>
   );
 }
 

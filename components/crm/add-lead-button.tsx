@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -10,11 +10,21 @@ import { emptyLeadForm, LeadFormSheet } from "./lead-form-sheet";
 export function AddLeadButton({
   members,
   currentUserId,
+  autoOpen = false,
 }: {
   members: ClientMember[];
   currentUserId: string;
+  autoOpen?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  // /crm?new=1 (the Today screen's "Add lead" quick action) opens the form.
+  useEffect(() => {
+    if (!autoOpen) return;
+    setOpen(true);
+    const url = new URL(window.location.href);
+    url.searchParams.delete("new");
+    window.history.replaceState(null, "", url.pathname + url.search);
+  }, [autoOpen]);
   return (
     <>
       <Button size="sm" onClick={() => setOpen(true)}>

@@ -73,6 +73,9 @@ function prefEnabled(
       return Boolean(prefs.notifyTargetDueSoon);
     case "lead_stale":
       return Boolean(prefs.notifyTargetOverdue);
+    // Messages from management always reach people.
+    case "announcement":
+      return true;
   }
 }
 
