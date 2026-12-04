@@ -9,6 +9,10 @@
 //   P1002 lock timeouts. Uses DIRECT_URL if set, otherwise derives it
 //   from DATABASE_URL by dropping "-pooler" from the host.
 // - Retries on P1002 in case two production builds overlap.
+//   If P1002 persists, a lock leaked by an old pooled connection is
+//   still held; end it in Neon's SQL editor:
+//     SELECT pg_terminate_backend(pid) FROM pg_locks
+//     WHERE locktype = 'advisory' AND objid = 72707369;
 import { spawnSync } from "node:child_process";
 
 const env = process.env.VERCEL_ENV ?? process.env.VERCEL_TARGET_ENV;
