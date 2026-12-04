@@ -32,7 +32,9 @@ export async function startProjectFromLeadAction(
   if (lead.projectTargetId) return { ok: false, error: "A project already exists for this deal." };
 
   const startsOn = new Date(`${d.startsOn}T00:00:00.000Z`);
-  const endsOn = new Date(startsOn.getTime() + (d.durationDays - 1) * DAY_MS);
+  // "30 days" from 4 Dec ends on 3 Jan: day N is startsOn + N days, so the
+  // last starter task (day 30) lands on the end date instead of a day short.
+  const endsOn = new Date(startsOn.getTime() + d.durationDays * DAY_MS);
 
   const notifications: Notification[] = [];
   const targetId = await prisma.$transaction(
