@@ -64,6 +64,7 @@ model Workspace {
   taskAssignees  TaskAssignee[]
   taskActivity   TaskActivity[]
   leads          Lead[]
+  branding       WorkspaceBranding?
   leadActivity   LeadActivity[]
   servicePackages ServicePackage[]
   quotes          Quote[]
@@ -699,4 +700,26 @@ model QuoteItem {
 
   @@index([quoteId])
   @@map("quote_items")
+}
+
+// Letterhead used on quotes. Kept out of Workspace so the logo (a small
+// data URL) isn't loaded by every workspace query.
+model WorkspaceBranding {
+  workspaceId String   @id @map("workspace_id")
+  logo        String?  // data:image/png;base64,… (resized client-side, ≤ ~300 KB)
+  legalName   String?  @map("legal_name")
+  tagline     String?
+  address     String?
+  email       String?
+  phone       String?
+  website     String?
+  regNo       String?  @map("reg_no")
+  color       String?  // accent hex, e.g. #0440A0
+  footer      String?  // e.g. bank details / payment terms
+  signatory   String?  // e.g. "Alpha Saheed Mansaray, Founder & CEO"
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@map("workspace_branding")
 }
