@@ -38,6 +38,7 @@ model User {
   leadActivity            LeadActivity[]
   createdQuotes           Quote[]                  @relation("QuoteCreatedBy")
 
+  announcements Announcement[] @relation("AnnouncementAuthor")
   @@map("users")
 }
 
@@ -65,6 +66,7 @@ model Workspace {
   taskActivity   TaskActivity[]
   leads          Lead[]
   branding       WorkspaceBranding?
+  announcements  Announcement[]
   leadActivity   LeadActivity[]
   servicePackages ServicePackage[]
   quotes          Quote[]
@@ -251,6 +253,8 @@ enum NotificationKind {
   lead_stale
 
   @@map("notification_kind")
+  // Today screen: a message from management to everyone or one team.
+  announcement
 }
 
 model Notification {
@@ -417,6 +421,7 @@ model Team {
   members   TeamMember[]
   targets   Target[]
 
+  announcements Announcement[]
   @@unique([workspaceId, slug])
   @@index([workspaceId])
   @@map("teams")
@@ -722,4 +727,24 @@ model WorkspaceBranding {
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 
   @@map("workspace_branding")
+}
+
+// Today screen: short messages from admins / team admins. teamId null =
+// whole workspace; otherwise only that team's members see it.
+model Announcement {
+  id          String    @id @default(cuid())
+  workspaceId String    @map("workspace_id")
+  teamId      String?   @map("team_id")
+  authorId    String?   @map("author_id")
+  body        String
+  pinned      Boolean   @default(false)
+  expiresAt   DateTime? @map("expires_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  team      Team?     @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  author    User?     @relation("AnnouncementAuthor", fields: [authorId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, createdAt])
+  @@map("announcements")
 }
