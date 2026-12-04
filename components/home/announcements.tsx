@@ -39,6 +39,8 @@ export function Announcements({
   const [expires, setExpires] = useState<string>("7");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [showAll, setShowAll] = useState(false);
+  const SHOWN = 2;
 
   if (items.length === 0 && !canPost) return null;
 
@@ -81,8 +83,8 @@ export function Announcements({
   }
 
   return (
-    <section className="mt-6" aria-labelledby="ann-h">
-      <div className="mb-2 flex items-center justify-between">
+    <section className="mt-5" aria-labelledby="ann-h">
+      <div className="mb-1.5 flex items-center justify-between">
         <h2 id="ann-h" className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-gray-500">
           <Megaphone className="h-3.5 w-3.5" /> From management
         </h2>
@@ -94,13 +96,12 @@ export function Announcements({
       </div>
 
       {items.length === 0 ? (
-        <p className="rounded-xl border border-dashed border-gray-300 bg-white px-4 py-3 text-sm text-gray-500">
-          No announcements. Post one to tell everyone what matters this week.
-        </p>
+        // Posters just see the header with "Post"; no empty box.
+        null
       ) : (
         <ul className="space-y-2">
-          {items.map((a) => (
-            <li key={a.id} className={`rounded-xl border bg-white px-4 py-3 ${a.pinned ? "border-amber-300" : "border-gray-200"}`}>
+          {(showAll ? items : items.slice(0, SHOWN)).map((a) => (
+            <li key={a.id} className={`rounded-xl border bg-white px-3 py-2.5 ${a.pinned ? "border-amber-300" : "border-gray-200"}`}>
               <p className="whitespace-pre-wrap text-sm text-gray-900">{a.body}</p>
               <div className="mt-1.5 flex items-center gap-2 text-xs text-gray-500">
                 {a.pinned ? <Pin className="h-3 w-3 text-amber-600" aria-label="Pinned" /> : null}
@@ -116,6 +117,13 @@ export function Announcements({
               </div>
             </li>
           ))}
+          {items.length > SHOWN ? (
+            <li>
+              <button type="button" onClick={() => setShowAll((v) => !v)} className="w-full py-1 text-center text-xs font-medium text-[#2E7D45]">
+                {showAll ? "Show less" : `Show ${items.length - SHOWN} more`}
+              </button>
+            </li>
+          ) : null}
         </ul>
       )}
 
