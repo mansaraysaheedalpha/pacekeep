@@ -1,14 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, MessageCircle, Printer } from "lucide-react";
+import { ArrowLeft, Download, MessageCircle, Share2 } from "lucide-react";
 
 import { showNetworkErrorToast, showToast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 import { setQuoteStatusAction } from "@/app/_actions/quotes";
-import { logLeadActivityAction } from "@/app/_actions/leads";
 import { whatsappChatUrl } from "@/lib/crm/constants";
 import { QUOTE_STATUS_LABEL, type QuoteStatusValue } from "@/lib/crm/quotes";
 
@@ -18,12 +17,14 @@ export function QuoteToolbar({
   status,
   phone,
   shareText,
+  fileName,
 }: {
   quoteId: string;
   leadId: string;
   status: QuoteStatusValue;
   phone: string | null;
   shareText: string;
+  fileName: string;
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
@@ -43,17 +44,65 @@ export function QuoteToolbar({
     }
   }
 
-  async function shareWhatsApp() {
+  const pdfUrl = `/api/crm/quotes/${quoteId}/pdf`;
+  // Fetch the PDF ahead of time so "Share PDF" can hand it to the share
+  // sheet immediately (browsers require the share to follow the tap).
+  const pdfFile = useRef<File | null>(null);
+  const [canShareFile, setCanShareFile] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    fetch(pdfUrl)
+      .then((r) => (r.ok ? r.blob() : Promise.reject()))
+      .then((blob) => {
+        if (!alive) return;
+        const f = new File([blob], fileName, { type: "application/pdf" });
+        pdfFile.current = f;
+        setCanShareFile(typeof navigator.canShare === "function" && navigator.canShare({ files: [f] }));
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [pdfUrl, fileName]);
+
+  // Logged with a beacon so it survives the page being backgrounded when
+  // WhatsApp or the share sheet opens on a phone.
+  function logActivity(body: string) {
+    const payload = JSON.stringify({ id: leadId, kind: "whatsapp", body });
+    const ok = typeof navigator.sendBeacon === "function" &&
+      navigator.sendBeacon("/api/crm/activity", new Blob([payload], { type: "text/plain" }));
+    if (!ok) void fetch("/api/crm/activity", { method: "POST", body: payload, keepalive: true }).catch(() => {});
+  }
+
+  function markSent() {
+    if (status === "draft") void setQuoteStatusAction({ id: quoteId, status: "sent" }).catch(() => {});
+    const back = () => {
+      if (document.visibilityState === "visible") {
+        router.refresh();
+        document.removeEventListener("visibilitychange", back);
+      }
+    };
+    document.addEventListener("visibilitychange", back);
+    setTimeout(() => router.refresh(), 1500);
+  }
+
+  function shareWhatsApp() {
     const url = `${wa ?? "https://wa.me/"}?text=${encodeURIComponent(shareText)}`;
+    logActivity("Shared the quote on WhatsApp.");
+    markSent();
     window.open(url, "_blank", "noopener,noreferrer");
-    // Sending the quote on WhatsApp both logs the touchpoint and marks
-    // the quote as sent.
+  }
+
+  async function sharePdf() {
+    const f = pdfFile.current;
+    if (!f) return;
     try {
-      await logLeadActivityAction({ id: leadId, kind: "whatsapp", body: "Shared the quote on WhatsApp." });
-      if (status === "draft") await setQuoteStatusAction({ id: quoteId, status: "sent" });
-      router.refresh();
-    } catch {
-      /* the message itself already opened; logging is best-effort */
+      await navigator.share({ files: [f], title: fileName, text: shareText });
+      logActivity(`Shared the quote PDF (${fileName}).`);
+      markSent();
+    } catch (e) {
+      if (e instanceof DOMException && e.name === "AbortError") return; // user cancelled
+      showToast({ kind: "error", message: "Couldn't open the share sheet. Use Download PDF instead." });
     }
   }
 
@@ -64,13 +113,24 @@ export function QuoteToolbar({
           <ArrowLeft className="h-5 w-5" />
         </Link>
         <h1 className="flex-1 text-lg font-semibold text-gray-900">Quote</h1>
-        <button type="button" onClick={() => window.print()} className="flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm">
-          <Printer className="h-4 w-4" /> Print / PDF
-        </button>
-        <button type="button" onClick={shareWhatsApp} className="flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm">
-          <MessageCircle className="h-4 w-4 text-[#25D366]" /> WhatsApp
-        </button>
       </header>
+      <div className="grid grid-cols-2 gap-2 px-5 pt-3 sm:grid-cols-3">
+        <a
+          href={`${pdfUrl}?download=1`}
+          download={fileName}
+          className="flex items-center justify-center gap-1.5 rounded-md border border-gray-300 bg-white px-3 py-2 text-sm"
+        >
+          <Download className="h-4 w-4" /> Download PDF
+        </a>
+        {canShareFile ? (
+          <button type="button" onClick={sharePdf} className="flex items-center justify-center gap-1.5 rounded-md bg-[#2E7D45] px-3 py-2 text-sm font-medium text-white">
+            <Share2 className="h-4 w-4" /> Share PDF
+          </button>
+        ) : null}
+        <button type="button" onClick={shareWhatsApp} className="flex items-center justify-center gap-1.5 rounded-md border border-gray-300 bg-white px-3 py-2 text-sm">
+          <MessageCircle className="h-4 w-4 text-[#25D366]" /> WhatsApp text
+        </button>
+      </div>
       <div className="flex flex-wrap items-center gap-2 px-5 pt-3">
         <span className="text-xs text-gray-500">Status:</span>
         {(Object.keys(QUOTE_STATUS_LABEL) as QuoteStatusValue[]).map((s) => (
@@ -90,7 +150,9 @@ export function QuoteToolbar({
         ))}
       </div>
       <p className="px-5 pt-2 text-xs text-gray-500">
-        To send a PDF: tap Print / PDF and choose &ldquo;Save as PDF&rdquo;, then attach it in WhatsApp or email.
+        {canShareFile
+          ? "Share PDF sends the quote as a PDF attachment, e.g. straight into a WhatsApp chat."
+          : "Download PDF saves the quote; attach it in WhatsApp or email."}
       </p>
     </div>
   );
