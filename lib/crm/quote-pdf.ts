@@ -186,8 +186,11 @@ export async function renderQuotePdf(q: QuotePdfInput): Promise<Uint8Array> {
     right(String(it.quantity), cols.qty, y, 9.5);
     right(formatMoney(it.unitPrice), cols.unit, y, 9.5);
     right(formatMoney(it.quantity * it.unitPrice), cols.amt, y, 9.5);
-    y -= rowH;
-    page.drawLine({ start: { x: M, y: y + 6 }, end: { x: A4.w - M, y: y + 6 }, thickness: 0.5, color: RULE });
+    // Rule sits below the row's last line (baseline - 6), then a gap
+    // before the next row's text.
+    const ruleY = y - (lines.length - 1) * 12 - 6;
+    page.drawLine({ start: { x: M, y: ruleY }, end: { x: A4.w - M, y: ruleY }, thickness: 0.5, color: RULE });
+    y = ruleY - 14;
   }
 
   // ── Totals ────────────────────────────────────────────────────────
