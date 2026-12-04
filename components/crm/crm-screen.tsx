@@ -72,7 +72,7 @@ export function CrmScreen({
   const maxStage = Math.max(1, ...OPEN_STAGES.map((s) => summary.byStage[s].count));
 
   return (
-    <main className="mx-auto min-h-screen max-w-screen-sm bg-gray-50 pb-24">
+    <main className="mx-auto w-full min-h-screen max-w-screen-sm bg-gray-50 pb-24">
       <header className="flex items-end justify-between px-5 pt-6">
         <div>
           <p className="text-xs font-medium uppercase tracking-wide text-gray-500">{workspaceName}</p>

@@ -47,7 +47,7 @@ export default async function QuotePage({ params }: { params: Promise<{ id: stri
     .join("\n");
 
   return (
-    <main className="mx-auto min-h-screen max-w-3xl bg-gray-50 pb-10 print:max-w-none print:bg-white print:pb-0">
+    <main className="mx-auto w-full min-h-screen max-w-3xl bg-gray-50 pb-10 print:max-w-none print:bg-white print:pb-0">
       <QuoteToolbar
         quoteId={quote.id}
         leadId={quote.lead.id}

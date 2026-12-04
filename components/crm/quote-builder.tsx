@@ -90,7 +90,7 @@ export function QuoteBuilder({
   }
 
   return (
-    <main className="mx-auto min-h-screen max-w-screen-sm bg-gray-50 pb-10">
+    <main className="mx-auto w-full min-h-screen max-w-screen-sm bg-gray-50 pb-10">
       <header className="flex items-center gap-2 border-b border-gray-200 bg-white px-3 py-3">
         <Link href={`/crm/${leadId}`} aria-label="Back to lead" className="grid h-9 w-9 place-items-center rounded-full hover:bg-gray-100">
           <ArrowLeft className="h-5 w-5" />
