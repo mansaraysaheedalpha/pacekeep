@@ -6,6 +6,7 @@ import { prisma } from "@/lib/db/prisma";
 import { formatMoney } from "@/lib/crm/constants";
 import { quoteNumberLabel, quoteTotals, QUOTE_STATUS_LABEL } from "@/lib/crm/quotes";
 import { QuoteToolbar } from "@/components/crm/quote-toolbar";
+import { Letterhead, LetterheadFooter, brandColor } from "@/components/crm/letterhead";
 
 export const metadata: Metadata = { title: "Quote" };
 
@@ -24,12 +25,15 @@ export default async function QuotePage({ params }: { params: Promise<{ id: stri
     include: {
       items: { orderBy: { position: "asc" } },
       lead: { select: { id: true, company: true, contactName: true, phone: true, email: true } },
-      workspace: { select: { name: true } },
+      workspace: { select: { name: true, branding: true } },
       creator: { select: { name: true, email: true } },
     },
   });
   if (!quote) notFound();
 
+  const brand = { ...(quote.workspace.branding ?? {}), name: quote.workspace.name };
+  const accent = brandColor(brand.color);
+  const companyName = brand.legalName || quote.workspace.name;
   const t = quoteTotals(quote.items, quote.discount, quote.taxPercent);
   const label = quoteNumberLabel(quote.number);
   const money = (n: number) => `${quote.currency} ${formatMoney(n)}`;
@@ -57,23 +61,18 @@ export default async function QuotePage({ params }: { params: Promise<{ id: stri
       />
 
       <article className="mx-5 mt-4 rounded-xl border border-gray-200 bg-white p-6 text-sm text-gray-800 print:m-0 print:rounded-none print:border-0 print:p-0">
-        <div className="flex items-start justify-between gap-6 border-b-4 border-[#2E7D45] pb-4">
-          <div>
-            <p className="text-xl font-bold text-gray-900">{quote.workspace.name}</p>
-            {quote.creator ? (
-              <p className="mt-1 text-xs text-gray-500">
-                {quote.creator.name} · {quote.creator.email}
-              </p>
-            ) : null}
-          </div>
-          <div className="text-right">
-            <p className="text-2xl font-semibold uppercase tracking-wide text-[#2E7D45]">Quotation</p>
-            <p className="font-medium">{label}</p>
-            <p className="text-xs text-gray-500">{QUOTE_STATUS_LABEL[quote.status]}</p>
-          </div>
-        </div>
+        <Letterhead
+          b={brand}
+          right={
+            <>
+              <p className="text-2xl font-semibold uppercase tracking-wide" style={{ color: accent }}>Quotation</p>
+              <p className="font-medium">{label}</p>
+              <p className="text-xs text-gray-500">{QUOTE_STATUS_LABEL[quote.status]}</p>
+            </>
+          }
+        />
 
-        <div className="mt-4 grid grid-cols-2 gap-6">
+        <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-6 print:grid-cols-2">
           <div>
             <p className="text-xs font-semibold uppercase text-gray-500">Prepared for</p>
             <p className="font-medium text-gray-900">{quote.lead.company}</p>
@@ -81,15 +80,15 @@ export default async function QuotePage({ params }: { params: Promise<{ id: stri
             {quote.lead.phone ? <p>{quote.lead.phone}</p> : null}
             {quote.lead.email ? <p>{quote.lead.email}</p> : null}
           </div>
-          <div className="text-right">
+          <div className="sm:text-right print:text-right">
             <p><span className="text-gray-500">Date: </span>{fmtDate(quote.createdAt)}</p>
             {quote.validUntil ? <p><span className="text-gray-500">Valid until: </span>{fmtDate(quote.validUntil)}</p> : null}
           </div>
         </div>
 
-        <table className="mt-6 w-full border-collapse">
+        <div className="-mx-2 mt-6 overflow-x-auto"><table className="w-full min-w-[420px] border-collapse">
           <thead>
-            <tr className="bg-gray-50 text-left text-xs uppercase text-gray-500 print:bg-gray-100">
+            <tr className="text-left text-xs uppercase text-white print:[-webkit-print-color-adjust:exact]" style={{ backgroundColor: accent }}>
               <th className="px-2 py-2">Description</th>
               <th className="px-2 py-2 text-right">Qty</th>
               <th className="px-2 py-2 text-right">Unit price</th>
@@ -106,9 +105,9 @@ export default async function QuotePage({ params }: { params: Promise<{ id: stri
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></div>
 
-        <dl className="ml-auto mt-4 w-64 space-y-1 tabular-nums">
+        <dl className="ml-auto mt-4 w-full max-w-64 space-y-1 tabular-nums">
           <div className="flex justify-between"><dt className="text-gray-500">Subtotal</dt><dd>{money(t.subtotal)}</dd></div>
           {t.discount ? <div className="flex justify-between"><dt className="text-gray-500">Discount</dt><dd>−{money(t.discount)}</dd></div> : null}
           {t.tax ? <div className="flex justify-between"><dt className="text-gray-500">Tax ({quote.taxPercent}%)</dt><dd>{money(t.tax)}</dd></div> : null}
@@ -122,7 +121,15 @@ export default async function QuotePage({ params }: { params: Promise<{ id: stri
           </div>
         ) : null}
 
-        <p className="mt-10 text-center text-xs text-gray-400">Thank you for considering {quote.workspace.name}.</p>
+        {brand.signatory ? (
+          <div className="mt-10 w-60">
+            <div className="border-b border-gray-400 pb-8" />
+            <p className="mt-1 text-xs text-gray-700">{brand.signatory}</p>
+            <p className="text-xs text-gray-500">{companyName}</p>
+          </div>
+        ) : null}
+
+        <LetterheadFooter b={brand} footer={brand.footer} />
       </article>
     </main>
   );
