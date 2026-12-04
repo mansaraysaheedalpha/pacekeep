@@ -88,7 +88,7 @@ export function ProgressScreen({
   const pct = percentDone(overall);
 
   return (
-    <main className="mx-auto min-h-screen max-w-screen-sm bg-gray-50 pb-24">
+    <main className="mx-auto w-full min-h-screen max-w-screen-sm bg-gray-50 pb-24">
       <header className="px-5 pt-6">
         <p className="text-xs font-medium uppercase tracking-wide text-gray-500">
           {workspaceName}
