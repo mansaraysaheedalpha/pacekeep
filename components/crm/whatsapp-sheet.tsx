@@ -7,7 +7,6 @@ import { Button } from "@/components/ui/button";
 import { Sheet } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
-import { logLeadActivityAction } from "@/app/_actions/leads";
 import { whatsappChatUrl } from "@/lib/crm/constants";
 import { WHATSAPP_TEMPLATES, type TemplateContext } from "@/lib/crm/whatsapp-templates";
 
@@ -39,24 +38,36 @@ export function WhatsAppSheet({
     setText(t.build(context));
   }
 
-  async function send() {
+  function send() {
     if (!base) return;
     const url = text.trim() ? `${base}?text=${encodeURIComponent(text)}` : base;
-    window.open(url, "_blank", "noopener,noreferrer");
     const label = WHATSAPP_TEMPLATES.find((t) => t.id === templateId)?.label;
-    try {
-      await logLeadActivityAction({
-        id: leadId,
-        kind: "whatsapp",
-        body: text.trim()
-          ? `${label ? `[${label}] ` : ""}${text.trim().slice(0, 1000)}`
-          : "Opened a WhatsApp chat.",
-      });
-      router.refresh();
-    } catch {
-      /* best-effort logging; WhatsApp already opened */
+    const payload = JSON.stringify({
+      id: leadId,
+      kind: "whatsapp",
+      body: text.trim()
+        ? `${label ? `[${label}] ` : ""}${text.trim().slice(0, 1000)}`
+        : "Opened a WhatsApp chat.",
+    });
+    // Queue the log BEFORE opening WhatsApp: on phones the page is
+    // backgrounded immediately, which kills ordinary requests. A beacon
+    // (or keepalive fetch) is delivered regardless.
+    const blob = new Blob([payload], { type: "text/plain" });
+    const queued = typeof navigator.sendBeacon === "function" && navigator.sendBeacon("/api/crm/activity", blob);
+    if (!queued) {
+      void fetch("/api/crm/activity", { method: "POST", body: payload, keepalive: true }).catch(() => {});
     }
+    window.open(url, "_blank", "noopener,noreferrer");
     onClose();
+    // Refresh when the user comes back so the new entry shows.
+    setTimeout(() => router.refresh(), 800);
+    const onBack = () => {
+      if (document.visibilityState === "visible") {
+        router.refresh();
+        document.removeEventListener("visibilitychange", onBack);
+      }
+    };
+    document.addEventListener("visibilitychange", onBack);
   }
 
   return (

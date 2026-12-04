@@ -1,20 +1,55 @@
 // Runs `prisma migrate deploy` before `next build`.
 //
-// - Skipped on Vercel preview builds: previews share the production
+// - Only production builds migrate. Preview builds share the production
 //   DATABASE_URL, and a pull request must never migrate production.
-// - Retries on P1002 (advisory-lock timeout), which happens when two
-//   builds try to migrate at the same moment.
+//   On Vercel, a build whose environment can't be identified is treated
+//   as a preview (skip) rather than risk it.
+// - Migrations run over Neon's DIRECT connection, not the "-pooler" one:
+//   Prisma's advisory lock is unreliable through PgBouncer and caused
+//   P1002 lock timeouts. Uses DIRECT_URL if set, otherwise derives it
+//   from DATABASE_URL by dropping "-pooler" from the host.
+// - Retries on P1002 in case two production builds overlap.
 import { spawnSync } from "node:child_process";
 
-if (process.env.VERCEL_ENV === "preview") {
-  console.log("[migrate] Preview build: skipping prisma migrate deploy.");
-  process.exit(0);
+const env = process.env.VERCEL_ENV ?? process.env.VERCEL_TARGET_ENV;
+const ref = process.env.VERCEL_GIT_COMMIT_REF;
+console.log(`[migrate] VERCEL=${process.env.VERCEL ?? "-"} VERCEL_ENV=${env ?? "-"} ref=${ref ?? "-"}`);
+
+if (process.env.VERCEL) {
+  const isProduction = env === "production" || (!env && ref === "main");
+  if (!isProduction) {
+    console.log("[migrate] Not a production build: skipping prisma migrate deploy.");
+    process.exit(0);
+  }
 }
+
+function directUrl() {
+  if (process.env.DIRECT_URL) return process.env.DIRECT_URL;
+  const raw = process.env.DATABASE_URL;
+  if (!raw) return undefined;
+  try {
+    const u = new URL(raw);
+    if (u.hostname.includes("-pooler.")) {
+      u.hostname = u.hostname.replace("-pooler.", ".");
+      u.searchParams.delete("pgbouncer");
+      console.log("[migrate] Using Neon direct connection for migrations.");
+      return u.toString();
+    }
+  } catch {
+    /* fall through */
+  }
+  return raw;
+}
+
+const childEnv = { ...process.env };
+const direct = directUrl();
+if (direct) childEnv.DATABASE_URL = direct;
 
 const ATTEMPTS = 4;
 for (let i = 1; i <= ATTEMPTS; i++) {
   const r = spawnSync("npx", ["prisma", "migrate", "deploy"], {
     encoding: "utf8",
+    env: childEnv,
     shell: process.platform === "win32",
   });
   process.stdout.write(r.stdout ?? "");
