@@ -7,7 +7,7 @@ import {
   BarChart3,
   Briefcase,
   Home,
-  LayoutGrid,
+  Sun,
   ListChecks,
   Settings,
 } from "lucide-react";
@@ -18,10 +18,11 @@ import { cn } from "@/lib/utils";
 // don't need a separate authed-layout wrapper. The tab set depends on
 // which tool the user is in (see tabsFor below):
 //
-//   Projects & Targets — Tools · Projects · My tasks · Progress · Settings
-//   Sales CRM          — Tools · Pipeline · Settings
+//   Projects & Targets — Today · Projects · My tasks · Progress · Settings
+//   Sales CRM          — Today · Pipeline · Settings
 //
-// "Tools" returns to the picker at "/", where the bar is hidden.
+// "Today" returns to the Today screen at "/" (which also holds the tool
+// cards), where the bar is hidden.
 //
 // Heights are tuned for a 44px minimum tap target with comfortable
 // vertical padding; safe-area-inset is added so the bar clears the
@@ -38,8 +39,8 @@ type Tab = {
 // own tab set, and the first tab ("Tools") always returns to the picker.
 const TOOLS_TAB: Tab = {
   href: "/",
-  label: "Tools",
-  icon: LayoutGrid,
+  label: "Today",
+  icon: Sun,
   match: (p) => p === "/",
 };
 
@@ -100,7 +101,7 @@ function tabsFor(pathname: string): Tab[] {
 // and full-screen modal-like pages (offline shell, target/plan detail
 // where the back-arrow header is the primary nav).
 function shouldHide(pathname: string): boolean {
-  // The tool picker is a full-screen choice; no tab bar.
+  // The Today screen has its own header and the tool cards; no tab bar.
   if (pathname === "/") return true;
   if (pathname.startsWith("/signin")) return true;
   if (pathname.startsWith("/signup")) return true;

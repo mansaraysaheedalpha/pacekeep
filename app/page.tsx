@@ -5,11 +5,13 @@ import { getOptionalSession } from "@/lib/auth/session";
 import { prisma } from "@/lib/db/prisma";
 import { countUnreadForUser } from "@/lib/db/queries/notifications";
 import { todayUtc } from "@/lib/date";
-import { ToolPicker } from "@/components/home/tool-picker";
+import { getTodayData } from "@/lib/db/queries/today";
+import { TodayScreen } from "@/components/home/today-screen";
 
-export const metadata: Metadata = { title: "Home" };
+export const metadata: Metadata = { title: "Today" };
 
-// Entry point: choose between Projects & Targets and the Sales CRM.
+// Entry point: the Today screen — what needs my attention across every
+// tool, announcements, the company view for admins, and the two tools.
 // The projects home itself lives at /projects.
 export default async function HomePage() {
   const session = await getOptionalSession();
@@ -18,8 +20,9 @@ export default async function HomePage() {
   const today = todayUtc();
   const monthStart = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1));
 
-  const [workspace, user, unreadCount, taskGroups, myOpenTasks, overdue, openLeads, followUpsDue, wonThisMonth] =
+  const [today_, workspace, user, unreadCount, taskGroups, myOpenTasks, overdue, openLeads, followUpsDue, wonThisMonth] =
     await Promise.all([
+      getTodayData({ workspaceId: ws, userId: session.userId, isAdmin: session.role === "admin" }),
       prisma.workspace.findUnique({ where: { id: ws }, select: { name: true } }),
       prisma.user.findUnique({ where: { id: session.userId }, select: { name: true } }),
       countUnreadForUser({ workspaceId: ws, userId: session.userId }),
@@ -40,17 +43,20 @@ export default async function HomePage() {
   const done = taskGroups.find((g) => g.status === "done")?._count._all ?? 0;
 
   return (
-    <ToolPicker
+    <TodayScreen
       workspaceName={workspace.name}
       userName={user.name}
       unreadCount={unreadCount}
-      projects={{
-        percentDone: total === 0 ? 0 : Math.round((done / total) * 100),
-        openTasks: total - done,
-        myOpenTasks,
-        overdue,
+      data={today_}
+      tools={{
+        projects: {
+          percentDone: total === 0 ? 0 : Math.round((done / total) * 100),
+          openTasks: total - done,
+          myOpenTasks,
+          overdue,
+        },
+        sales: { openLeads, followUpsDue, wonThisMonth },
       }}
-      sales={{ openLeads, followUpsDue, wonThisMonth }}
     />
   );
 }

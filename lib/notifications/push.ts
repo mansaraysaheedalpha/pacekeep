@@ -119,7 +119,9 @@ function payloadForNotification(
   // tasks live there in the UI today. When a per-task detail route
   // lands, switch on n.taskId first.
   const leadId = typeof payload?.leadId === "string" ? payload.leadId : null;
-  const url = leadId
+  const url = n.kind === "announcement"
+    ? "/"
+    : leadId
     ? `/crm/${leadId}`
     : n.targetId
     ? `/targets/${n.targetId}`
