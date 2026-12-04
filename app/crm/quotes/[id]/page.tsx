@@ -58,6 +58,7 @@ export default async function QuotePage({ params }: { params: Promise<{ id: stri
         status={quote.status}
         phone={quote.lead.phone}
         shareText={shareText}
+        fileName={`${label}-${quote.lead.company.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "quote"}.pdf`}
       />
 
       <article className="mx-5 mt-4 rounded-xl border border-gray-200 bg-white p-6 text-sm text-gray-800 print:m-0 print:rounded-none print:border-0 print:p-0">
