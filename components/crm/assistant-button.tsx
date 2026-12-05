@@ -68,7 +68,7 @@ function RichText({ text }: { text: string }) {
         );
         return (
           <span key={i}>
-            {heading ? <strong>{parts}</strong> : parts}
+            {heading ? <strong className="text-[17px]">{parts}</strong> : parts}
             {i < lines.length - 1 ? "\n" : null}
           </span>
         );
@@ -443,7 +443,7 @@ export function AssistantButton({ leadId }: { leadId?: string }) {
             ) : (
               <Sparkles className="ml-1 mr-1 h-5 w-5 text-[#2E7D45]" />
             )}
-            <h2 className="min-w-0 flex-1 truncate font-semibold text-gray-900">
+            <h2 className="min-w-0 flex-1 truncate text-[17px] font-semibold text-gray-900">
               {view === "history" ? "Your chats" : state.title || "Sales assistant"}
             </h2>
             {view === "chat" ? (
@@ -462,17 +462,17 @@ export function AssistantButton({ leadId }: { leadId?: string }) {
           {view === "history" ? (
             <div className="mx-auto w-full max-w-screen-sm flex-1 overflow-y-auto px-4 py-4">
               {chats === null ? (
-                <p className="text-sm text-gray-500">Loading…</p>
+                <p className="text-[15px] text-gray-500">Loading…</p>
               ) : chats.length === 0 ? (
-                <p className="text-sm text-gray-500">No saved chats yet. Chats are kept for 90 days.</p>
+                <p className="text-[15px] text-gray-500">No saved chats yet. Chats are kept for 90 days.</p>
               ) : (
                 <>
                   <ul className="divide-y divide-gray-100 rounded-xl border border-gray-200 bg-white">
                     {chats.map((c) => (
                       <li key={c.id} className="flex items-center gap-2 px-3 py-2.5">
                         <button type="button" onClick={() => void openChat(c.id)} className="min-w-0 flex-1 text-left">
-                          <p className={`truncate text-sm ${c.id === state.id ? "font-semibold text-[#2E7D45]" : "text-gray-900"}`}>{c.title}</p>
-                          <p className="text-xs text-gray-400">{when(c.updatedAt)}</p>
+                          <p className={`truncate text-[15px] ${c.id === state.id ? "font-semibold text-[#2E7D45]" : "text-gray-900"}`}>{c.title}</p>
+                          <p className="text-sm text-gray-400">{when(c.updatedAt)}</p>
                         </button>
                         <button type="button" onClick={() => void deleteChat(c.id)} aria-label={`Delete ${c.title}`} className="text-gray-400 hover:text-red-600">
                           <Trash2 className="h-4 w-4" />
@@ -480,7 +480,7 @@ export function AssistantButton({ leadId }: { leadId?: string }) {
                       </li>
                     ))}
                   </ul>
-                  <p className="mt-2 text-xs text-gray-400">Only you can see your chats. They&apos;re removed after 90 days without use.</p>
+                  <p className="mt-2 text-sm text-gray-400">Only you can see your chats. They&apos;re removed after 90 days without use.</p>
                 </>
               )}
             </div>
@@ -488,7 +488,7 @@ export function AssistantButton({ leadId }: { leadId?: string }) {
             <>
               <div className="mx-auto w-full max-w-screen-sm flex-1 overflow-y-auto px-4 py-4">
                 {state.bubbles.length === 0 ? (
-                  <div className="text-sm text-gray-600">
+                  <div className="text-[16px] leading-7 text-gray-700">
                     <p>
                       I can find and research businesses, add prospects, update leads, move stages, schedule follow-ups, draft
                       WhatsApp messages, keep Company facts up to date and help with sales strategy. I never send anything for you;
@@ -500,7 +500,7 @@ export function AssistantButton({ leadId }: { leadId?: string }) {
                           key={s}
                           type="button"
                           onClick={() => (s.endsWith(": ") ? (setText(s), inputRef.current?.focus()) : void send(s))}
-                          className="rounded-xl border border-gray-200 bg-white px-3 py-2 text-left text-gray-800 hover:border-[#2E7D45]"
+                          className="rounded-2xl border border-gray-200 bg-white px-4 py-3 text-left text-[15px] text-gray-800 hover:border-[#2E7D45]"
                         >
                           {s}
                         </button>
@@ -508,50 +508,50 @@ export function AssistantButton({ leadId }: { leadId?: string }) {
                     </div>
                   </div>
                 ) : (
-                  <ul className="space-y-3">
+                  <ul className="space-y-6">
                     {state.bubbles.map((b, i) => (
                       <li key={i} className={b.role === "user" ? "flex justify-end" : ""}>
                         <div
                           className={
                             b.role === "user"
-                              ? "max-w-[85%] whitespace-pre-wrap rounded-2xl bg-[#2E7D45] px-3 py-2 text-sm text-white"
-                              : `whitespace-pre-wrap rounded-2xl border bg-white px-3 py-2 text-sm text-gray-900 ${b.error ? "border-red-200 text-red-700" : "border-gray-200"}`
+                              ? "max-w-[85%] whitespace-pre-wrap rounded-3xl bg-[#2E7D45] px-4 py-2.5 text-[16px] leading-7 text-white"
+                              : `whitespace-pre-wrap text-[16px] leading-7 text-gray-900 ${b.error ? "rounded-2xl border border-red-200 bg-white px-4 py-3 text-red-700" : "px-1"}`
                           }
                         >
                           {b.role === "assistant" ? <RichText text={b.text} /> : b.text}
                           {b.actions?.length ? (
-                            <ul className="mt-2 space-y-1.5 border-t border-gray-100 pt-2">
+                            <ul className="mt-3 space-y-2 border-t border-gray-100 pt-3">
                               {b.actions.map((a, j) =>
                                 a.kind === "whatsapp" ? (
                                   <li key={j}>
                                     <button
                                       type="button"
                                       onClick={() => openWhatsApp(i, j)}
-                                      className="flex w-full items-center justify-center gap-1.5 rounded-md bg-[#25D366] px-3 py-2 text-sm font-medium text-white"
+                                      className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#25D366] px-3 py-2.5 text-[15px] font-medium text-white"
                                     >
                                       <MessageCircle className="h-4 w-4" /> {a.opened ? "Open in WhatsApp again" : "Open in WhatsApp"}
                                     </button>
-                                    <p className="mt-1 text-center text-xs text-gray-400">
+                                    <p className="mt-1 text-center text-sm text-gray-400">
                                       {a.opened ? "Logged on the lead's timeline." : "You press Send in WhatsApp. Opening it logs the message on the lead."}
                                     </p>
                                   </li>
                                 ) : (
                                   <li key={j} className="flex items-center gap-2">
                                     {a.undone ? (
-                                      <span className="min-w-0 flex-1 text-xs text-gray-400 line-through">{a.label}</span>
+                                      <span className="min-w-0 flex-1 text-sm text-gray-400 line-through">{a.label}</span>
                                     ) : (
-                                      <Link href={a.href} onClick={() => setOpen(false)} className="min-w-0 flex-1 text-xs font-medium text-[#2E7D45]">
+                                      <Link href={a.href} onClick={() => setOpen(false)} className="min-w-0 flex-1 text-sm font-medium text-[#2E7D45]">
                                         ✓ {a.label} ›
                                       </Link>
                                     )}
                                     {a.undoId ? (
                                       a.undone ? (
-                                        <span className="text-xs text-gray-400">Undone</span>
+                                        <span className="text-sm text-gray-400">Undone</span>
                                       ) : (
                                         <button
                                           type="button"
                                           onClick={() => void undo(i, j)}
-                                          className="shrink-0 rounded border border-gray-200 px-2 py-0.5 text-xs text-gray-600 hover:border-red-300 hover:text-red-600"
+                                          className="shrink-0 rounded-md border border-gray-200 px-2.5 py-1 text-sm text-gray-600 hover:border-red-300 hover:text-red-600"
                                         >
                                           Undo
                                         </button>
@@ -566,16 +566,16 @@ export function AssistantButton({ leadId }: { leadId?: string }) {
                             <button
                               type="button"
                               onClick={() => navigator.clipboard.writeText(plain(b.text)).then(() => showToast({ kind: "success", message: "Copied." }))}
-                              className="mt-1 flex items-center gap-1 text-xs text-gray-400 hover:text-gray-700"
+                              className="mt-2 flex items-center gap-1 text-sm text-gray-400 hover:text-gray-700"
                             >
-                              <Copy className="h-3 w-3" /> Copy
+                              <Copy className="h-3.5 w-3.5" /> Copy
                             </button>
                           ) : null}
                           {b.retry && i === state.bubbles.length - 1 && !busy ? (
                             <button
                               type="button"
                               onClick={retry}
-                              className="mt-2 flex items-center gap-1 rounded-md border border-gray-200 px-2 py-1 text-xs font-medium text-gray-700 hover:border-[#2E7D45]"
+                              className="mt-2 flex items-center gap-1 rounded-md border border-gray-200 px-2.5 py-1 text-sm font-medium text-gray-700 hover:border-[#2E7D45]"
                             >
                               <RotateCcw className="h-3 w-3" /> Retry
                             </button>
@@ -583,7 +583,7 @@ export function AssistantButton({ leadId }: { leadId?: string }) {
                         </div>
                       </li>
                     ))}
-                    {busy ? <li className="animate-pulse text-sm text-gray-500">Working on it… (searching the web can take up to a minute)</li> : null}
+                    {busy ? <li className="animate-pulse px-1 text-[15px] text-gray-500">Working on it… (searching the web can take up to a minute)</li> : null}
                   </ul>
                 )}
                 <div ref={endRef} />
@@ -613,7 +613,7 @@ export function AssistantButton({ leadId }: { leadId?: string }) {
                     maxLength={MAX_INPUT}
                     placeholder="Ask or tell me what to do…"
                     aria-label="Message the assistant"
-                    className="block max-h-[40vh] min-h-[44px] w-full resize-none overflow-hidden rounded-xl border border-gray-300 px-3 py-2.5 text-base leading-6"
+                    className="block max-h-[40vh] min-h-[48px] w-full resize-none overflow-hidden rounded-3xl border border-gray-300 px-4 py-3 text-[16px] leading-6 shadow-sm focus:border-gray-400 focus:outline-none"
                   />
                   {text.length > MAX_INPUT - 1000 ? (
                     <span className={`absolute bottom-1 right-2 text-[10px] ${text.length >= MAX_INPUT ? "text-red-600" : "text-gray-400"}`}>
@@ -626,7 +626,7 @@ export function AssistantButton({ leadId }: { leadId?: string }) {
                     type="button"
                     onClick={stop}
                     aria-label="Stop"
-                    className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-gray-800 text-white"
+                    className="grid h-12 w-12 shrink-0 place-items-center rounded-full bg-gray-800 text-white"
                   >
                     <Square className="h-4 w-4 fill-current" />
                   </button>
@@ -635,7 +635,7 @@ export function AssistantButton({ leadId }: { leadId?: string }) {
                     type="submit"
                     disabled={!text.trim()}
                     aria-label="Send"
-                    className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[#2E7D45] text-white disabled:opacity-40"
+                    className="grid h-12 w-12 shrink-0 place-items-center rounded-full bg-[#2E7D45] text-white disabled:opacity-40"
                   >
                     <Send className="h-5 w-5" />
                   </button>
