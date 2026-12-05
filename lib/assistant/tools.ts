@@ -6,6 +6,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/db/prisma";
 import { todayUtc } from "@/lib/date";
 import { isStale, LEAD_STAGES, OPEN_STAGES } from "@/lib/crm/constants";
+import { categoryInfo, FACT_CATEGORY_KEYS, isFactStale } from "@/lib/company-facts";
 
 // The assistant's tools. Each one runs as the signed-in user, scoped to
 // their workspace, with the same rules as the app's own screens.
@@ -15,8 +16,8 @@ import { isStale, LEAD_STAGES, OPEN_STAGES } from "@/lib/crm/constants";
 //   - sending anything to a client: never (the assistant only drafts)
 // Every write is recorded on the lead's timeline with payload.by = "assistant".
 
-export type ToolCtx = { workspaceId: string; userId: string };
-export type ToolAction = { label: string; href: string };
+export type ToolCtx = { workspaceId: string; userId: string; isAdmin: boolean };
+export type ToolAction = { label: string; href: string; undoId?: string };
 type ToolOutput = { result: unknown; actions?: ToolAction[] };
 
 const BY = { by: "assistant" } as const;
@@ -160,13 +161,57 @@ export const TOOL_DEFS: Anthropic.Tool[] = [
     description: "The priced service packages set up in the CRM (used on quotes).",
     input_schema: { type: "object", additionalProperties: false, properties: {}, required: [] },
   },
+  {
+    name: "list_company_facts",
+    description: "All Company facts with their ids, categories and review status. Use before updating a fact.",
+    input_schema: { type: "object", additionalProperties: false, properties: {}, required: [] },
+  },
+  {
+    name: "save_company_fact",
+    description:
+      "Add a Company fact (fact_id null) or replace an existing one's category, title and text. Workspace admins only. Before calling, show the user the exact new text (and for an update, what changes) and get their explicit yes in chat; set confirmed=true only then. Saving restarts the fact's review date.",
+    input_schema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        fact_id: { type: ["string", "null"] },
+        category: { type: "string", enum: [...FACT_CATEGORY_KEYS] },
+        title: { type: "string" },
+        body: { type: "string" },
+        confirmed: { type: "boolean", description: "true only if the user explicitly approved this exact change in the chat." },
+      },
+      required: ["fact_id", "category", "title", "body", "confirmed"],
+    },
+  },
 ];
 
 async function findLead(ctx: ToolCtx, id: string) {
   return prisma.lead.findFirst({
     where: { id, workspaceId: ctx.workspaceId },
-    select: { id: true, company: true, stage: true, closedAt: true },
+    select: {
+      id: true, company: true, stage: true, closedAt: true, lostReason: true, nextFollowUpOn: true, nextAction: true,
+      contactName: true, phone: true, email: true, industry: true, source: true, value: true, notes: true,
+    },
   });
+}
+
+// Records an assistant change so it can be undone. Dates are stored as
+// ISO strings.
+async function record(
+  ctx: ToolCtx,
+  kind: string,
+  label: string,
+  targetId: string,
+  before: Record<string, unknown> = {},
+  after: Record<string, unknown> = {},
+): Promise<string> {
+  const json = (o: Record<string, unknown>) =>
+    JSON.parse(JSON.stringify(o, (_k, v) => (v instanceof Date ? v.toISOString() : v)));
+  const a = await prisma.assistantAction.create({
+    data: { workspaceId: ctx.workspaceId, userId: ctx.userId, kind, label, targetId, before: json(before), after: json(after) },
+    select: { id: true },
+  });
+  return a.id;
 }
 
 const leadHref = (id: string) => `/crm/${id}`;
@@ -243,7 +288,7 @@ const HANDLERS: Record<string, (ctx: ToolCtx, input: unknown) => Promise<ToolOut
     const { leads } = z.object({ leads: z.array(row).min(1).max(50) }).parse(raw);
     const existing = await prisma.lead.findMany({ where: { workspaceId: ctx.workspaceId }, select: { company: true }, take: 10000 });
     const seen = new Set(existing.map((e) => e.company.trim().toLowerCase()));
-    const added: { id: string; company: string }[] = [];
+    const added: { id: string; company: string; undoId: string }[] = [];
     const skipped: string[] = [];
     for (const r of leads) {
       const key = r.company.trim().toLowerCase();
@@ -263,11 +308,12 @@ const HANDLERS: Record<string, (ctx: ToolCtx, input: unknown) => Promise<ToolOut
         });
         return c;
       });
-      added.push(created);
+      const undoId = await record(ctx, "lead_created", `Added ${created.company}`, created.id);
+      added.push({ ...created, undoId });
     }
     return {
       result: { added: added.map((a) => ({ id: a.id, company: a.company })), skipped_already_in_crm: skipped },
-      actions: added.slice(0, 10).map((a) => ({ label: `Added ${a.company}`, href: leadHref(a.id) })),
+      actions: added.slice(0, 15).map((a) => ({ label: `Added ${a.company}`, href: leadHref(a.id), undoId: a.undoId })),
     };
   },
 
@@ -287,6 +333,7 @@ const HANDLERS: Record<string, (ctx: ToolCtx, input: unknown) => Promise<ToolOut
     if (i.value !== null) data.value = i.value;
     if (i.notes !== null) data.notes = blank(i.notes);
     if (Object.keys(data).length === 0) return { result: { ok: true, changed: [] } };
+    const before = Object.fromEntries(Object.keys(data).map((k) => [k, (lead as Record<string, unknown>)[k]]));
     await prisma.$transaction([
       prisma.lead.update({ where: { id: lead.id }, data }),
       prisma.leadActivity.create({
@@ -296,7 +343,8 @@ const HANDLERS: Record<string, (ctx: ToolCtx, input: unknown) => Promise<ToolOut
         },
       }),
     ]);
-    return { result: { ok: true, changed: Object.keys(data) }, actions: [{ label: `Updated ${lead.company}`, href: leadHref(lead.id) }] };
+    const undoId = await record(ctx, "lead_updated", `Updated ${lead.company}`, lead.id, before, data);
+    return { result: { ok: true, changed: Object.keys(data) }, actions: [{ label: `Updated ${lead.company}`, href: leadHref(lead.id), undoId }] };
   },
 
   async set_stage(ctx, raw) {
@@ -321,20 +369,27 @@ const HANDLERS: Record<string, (ctx: ToolCtx, input: unknown) => Promise<ToolOut
         },
       }),
     ]);
-    return { result: { ok: true, from: lead.stage, to: i.stage }, actions: [{ label: `${lead.company} → ${i.stage}`, href: leadHref(lead.id) }] };
+    const undoId = await record(
+      ctx, "stage_changed", `${lead.company} → ${i.stage}`, lead.id,
+      { stage: lead.stage, closedAt: lead.closedAt, lostReason: lead.lostReason }, { stage: i.stage },
+    );
+    return { result: { ok: true, from: lead.stage, to: i.stage }, actions: [{ label: `${lead.company} → ${i.stage}`, href: leadHref(lead.id), undoId }] };
   },
 
   async log_activity(ctx, raw) {
     const i = z.object({ lead_id: z.string(), kind: z.enum(["note", "call", "whatsapp", "email", "meeting"]), body: str(2000).min(1) }).parse(raw);
     const lead = await findLead(ctx, i.lead_id);
     if (!lead) return { result: { error: "Lead not found." } };
-    await prisma.$transaction([
+    const [act] = await prisma.$transaction([
       prisma.leadActivity.create({
         data: { leadId: lead.id, workspaceId: ctx.workspaceId, userId: ctx.userId, kind: i.kind, body: i.body, payload: BY },
+        select: { id: true },
       }),
       prisma.lead.update({ where: { id: lead.id }, data: { updatedAt: new Date() } }),
     ]);
-    return { result: { ok: true }, actions: [{ label: `Logged ${i.kind} on ${lead.company}`, href: leadHref(lead.id) }] };
+    const label = `Logged ${i.kind} on ${lead.company}`;
+    const undoId = await record(ctx, "activity_logged", label, act.id);
+    return { result: { ok: true }, actions: [{ label, href: leadHref(lead.id), undoId }] };
   },
 
   async set_follow_up(ctx, raw) {
@@ -355,7 +410,13 @@ const HANDLERS: Record<string, (ctx: ToolCtx, input: unknown) => Promise<ToolOut
         },
       }),
     ]);
-    return { result: { ok: true }, actions: [{ label: `Follow-up ${i.date} · ${lead.company}`, href: leadHref(lead.id) }] };
+    const label = `Follow-up ${i.date} · ${lead.company}`;
+    const undoId = await record(
+      ctx, "follow_up_set", label, lead.id,
+      { nextFollowUpOn: lead.nextFollowUpOn, nextAction: lead.nextAction },
+      { nextFollowUpOn: d, ...(i.next_action !== null ? { nextAction: blank(i.next_action) } : {}) },
+    );
+    return { result: { ok: true }, actions: [{ label, href: leadHref(lead.id), undoId }] };
   },
 
   async pipeline_summary(ctx) {
@@ -386,6 +447,49 @@ const HANDLERS: Record<string, (ctx: ToolCtx, input: unknown) => Promise<ToolOut
       orderBy: { name: "asc" },
     });
     return { result: p };
+  },
+
+  async list_company_facts(ctx) {
+    const facts = await prisma.companyFact.findMany({
+      where: { workspaceId: ctx.workspaceId },
+      select: { id: true, category: true, title: true, body: true, reviewBy: true },
+      orderBy: { createdAt: "asc" },
+    });
+    return {
+      result: facts.map((f) => ({
+        id: f.id, category: f.category, title: f.title, body: f.body,
+        review_by: f.reviewBy?.toISOString().slice(0, 10) ?? null, needs_review: isFactStale(f.reviewBy),
+      })),
+    };
+  },
+
+  async save_company_fact(ctx, raw) {
+    if (!ctx.isAdmin) return { result: { error: "Only workspace admins can change Company facts. Ask an admin." } };
+    const i = z.object({
+      fact_id: nul(z.string()), category: z.enum(FACT_CATEGORY_KEYS), title: str(120).min(1), body: str(4000).min(1), confirmed: z.boolean(),
+    }).parse(raw);
+    if (!i.confirmed) return { result: { error: "Show the user the exact change and get their yes first, then call again with confirmed=true." } };
+    const days = categoryInfo(i.category).reviewDays;
+    const reviewBy = days ? new Date(Date.now() + days * 24 * 60 * 60 * 1000) : null;
+    const data = { category: i.category, title: i.title, body: i.body, reviewBy, updatedById: ctx.userId };
+    if (i.fact_id) {
+      const old = await prisma.companyFact.findFirst({
+        where: { id: i.fact_id, workspaceId: ctx.workspaceId },
+        select: { id: true, category: true, title: true, body: true, reviewBy: true, updatedById: true },
+      });
+      if (!old) return { result: { error: "Fact not found." } };
+      await prisma.companyFact.update({ where: { id: old.id }, data });
+      const label = `Updated fact: ${i.title}`;
+      const undoId = await record(ctx, "fact_updated", label, old.id,
+        { category: old.category, title: old.title, body: old.body, reviewBy: old.reviewBy, updatedById: old.updatedById }, data);
+      return { result: { ok: true }, actions: [{ label, href: "/settings/company-facts", undoId }] };
+    }
+    const count = await prisma.companyFact.count({ where: { workspaceId: ctx.workspaceId } });
+    if (count >= 300) return { result: { error: "The 300-fact limit is reached." } };
+    const f = await prisma.companyFact.create({ data: { ...data, workspaceId: ctx.workspaceId }, select: { id: true } });
+    const label = `Added fact: ${i.title}`;
+    const undoId = await record(ctx, "fact_created", label, f.id);
+    return { result: { ok: true, id: f.id }, actions: [{ label, href: "/settings/company-facts", undoId }] };
   },
 };
 
