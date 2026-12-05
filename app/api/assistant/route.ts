@@ -150,6 +150,7 @@ export async function POST(req: Request) {
       actions,
     });
   } catch (e) {
+    console.error("[assistant]", e);
     if (wrote) revalidatePath("/crm", "layout");
     const msg =
       e instanceof Anthropic.RateLimitError
@@ -157,7 +158,7 @@ export async function POST(req: Request) {
         : e instanceof Anthropic.AuthenticationError
           ? "The assistant's API key isn't working. Ask an admin to check it."
           : e instanceof Anthropic.APIError && e.status === 400
-            ? "Something in this chat confused the assistant. Start a new chat."
+            ? `The assistant rejected this request. Start a new chat. (${e.message.slice(0, 200)})`
             : "The assistant couldn't reply. Try again.";
     return NextResponse.json({ error: msg, actions }, { status: 502 });
   }
