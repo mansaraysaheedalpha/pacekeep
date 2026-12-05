@@ -32,6 +32,8 @@ type ChatSummary = { id: string; title: string; updatedAt: string };
 
 const KEY = "pacekeep.assistant.v2";
 const ASK_EVENT = "pacekeep:assistant-ask";
+const DRAFT_KEY = "pacekeep.assistant.draft";
+const OPEN_KEY = "pacekeep.assistant.open";
 
 export function askAssistant(text: string) {
   window.dispatchEvent(new CustomEvent(ASK_EVENT, { detail: { text } }));
@@ -117,6 +119,47 @@ export function AssistantButton({ leadId }: { leadId?: string }) {
 
   useEffect(() => {
     setState(load());
+    // Bring back an unsent draft and the open chat after a refresh.
+    try {
+      const d = localStorage.getItem(DRAFT_KEY);
+      if (d) setText(d);
+      if (sessionStorage.getItem(OPEN_KEY) === "1") setOpen(true);
+    } catch {
+      /* storage blocked */
+    }
+  }, []);
+  // Save the draft as it's typed (a moment after typing stops).
+  useEffect(() => {
+    const t = setTimeout(() => {
+      try {
+        if (text) localStorage.setItem(DRAFT_KEY, text);
+        else localStorage.removeItem(DRAFT_KEY);
+      } catch {
+        /* storage full or blocked */
+      }
+    }, 300);
+    return () => clearTimeout(t);
+  }, [text]);
+  useEffect(() => {
+    try {
+      if (open) sessionStorage.setItem(OPEN_KEY, "1");
+      else sessionStorage.removeItem(OPEN_KEY);
+    } catch {
+      /* ignore */
+    }
+  }, [open]);
+  // Last-moment save if the page is being refreshed or closed.
+  useEffect(() => {
+    function onHide() {
+      try {
+        const v = inputRef.current?.value ?? "";
+        if (v) localStorage.setItem(DRAFT_KEY, v);
+      } catch {
+        /* ignore */
+      }
+    }
+    window.addEventListener("pagehide", onHide);
+    return () => window.removeEventListener("pagehide", onHide);
   }, []);
   useEffect(() => {
     if (!state.id) return;
@@ -151,6 +194,11 @@ export function AssistantButton({ leadId }: { leadId?: string }) {
       const withUser: Saved = { ...base, title, bubbles: [...base.bubbles, { role: "user", text: t }] };
       setState(withUser);
       setText("");
+      try {
+        localStorage.removeItem(DRAFT_KEY);
+      } catch {
+        /* ignore */
+      }
       const fail = (text: string, actions?: Action[]): Saved => ({
         ...withUser,
         bubbles: [...withUser.bubbles, { role: "assistant", text, actions, error: true, retry: true }],
@@ -331,7 +379,10 @@ export function AssistantButton({ leadId }: { leadId?: string }) {
     const el = inputRef.current;
     if (!el) return;
     el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, Math.round(window.innerHeight * 0.4))}px`;
+    const max = Math.round(window.innerHeight * 0.4);
+    el.style.height = `${Math.min(el.scrollHeight, max)}px`;
+    // Only show a scrollbar once the box has reached its maximum height.
+    el.style.overflowY = el.scrollHeight > max ? "auto" : "hidden";
   }, [text, open, view]);
 
   // Escape closes the chat (unless a reply is on its way).
@@ -562,7 +613,7 @@ export function AssistantButton({ leadId }: { leadId?: string }) {
                     maxLength={MAX_INPUT}
                     placeholder="Ask or tell me what to do…"
                     aria-label="Message the assistant"
-                    className="block max-h-[40vh] min-h-[44px] w-full resize-none overflow-y-auto rounded-xl border border-gray-300 px-3 py-2.5 text-base leading-6"
+                    className="block max-h-[40vh] min-h-[44px] w-full resize-none overflow-hidden rounded-xl border border-gray-300 px-3 py-2.5 text-base leading-6"
                   />
                   {text.length > MAX_INPUT - 1000 ? (
                     <span className={`absolute bottom-1 right-2 text-[10px] ${text.length >= MAX_INPUT ? "text-red-600" : "text-gray-400"}`}>
