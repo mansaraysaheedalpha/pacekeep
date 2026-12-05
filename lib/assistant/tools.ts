@@ -36,7 +36,6 @@ export const TOOL_DEFS: Anthropic.Tool[] = [
     name: "search_leads",
     description:
       "Search the CRM's leads. Use before adding leads (to avoid duplicates) or to find a lead by name. Returns up to 25 leads with id, company, stage, contact, owner, value, next follow-up and whether it's going cold.",
-    strict: true,
     input_schema: {
       type: "object",
       additionalProperties: false,
@@ -52,7 +51,6 @@ export const TOOL_DEFS: Anthropic.Tool[] = [
   {
     name: "get_lead",
     description: "Get one lead's full details and its 15 most recent timeline entries.",
-    strict: true,
     input_schema: {
       type: "object",
       additionalProperties: false,
@@ -64,7 +62,6 @@ export const TOOL_DEFS: Anthropic.Tool[] = [
     name: "add_leads",
     description:
       "Add new prospects to the CRM (stage: prospect, owned by the user). Businesses whose name already exists are skipped and reported. Max 50 per call. Only add businesses the user asked for or approved.",
-    strict: true,
     input_schema: {
       type: "object",
       additionalProperties: false,
@@ -94,7 +91,6 @@ export const TOOL_DEFS: Anthropic.Tool[] = [
   {
     name: "update_lead",
     description: "Change details on a lead. Fields set to null are left unchanged.",
-    strict: true,
     input_schema: {
       type: "object",
       additionalProperties: false,
@@ -114,7 +110,6 @@ export const TOOL_DEFS: Anthropic.Tool[] = [
   {
     name: "set_stage",
     description: "Move a lead to a pipeline stage. Give a lost_reason when moving to 'lost'.",
-    strict: true,
     input_schema: {
       type: "object",
       additionalProperties: false,
@@ -130,7 +125,6 @@ export const TOOL_DEFS: Anthropic.Tool[] = [
     name: "log_activity",
     description:
       "Record on a lead's timeline something the user says already happened (a call, meeting, WhatsApp or email they sent, or a note). This does NOT send anything.",
-    strict: true,
     input_schema: {
       type: "object",
       additionalProperties: false,
@@ -145,7 +139,6 @@ export const TOOL_DEFS: Anthropic.Tool[] = [
   {
     name: "set_follow_up",
     description: "Schedule a lead's next follow-up date and next action.",
-    strict: true,
     input_schema: {
       type: "object",
       additionalProperties: false,
@@ -160,13 +153,11 @@ export const TOOL_DEFS: Anthropic.Tool[] = [
   {
     name: "pipeline_summary",
     description: "Counts and values per stage, follow-ups due and leads going cold, for the whole workspace and for the user.",
-    strict: true,
     input_schema: { type: "object", additionalProperties: false, properties: {}, required: [] },
   },
   {
     name: "list_service_packages",
     description: "The priced service packages set up in the CRM (used on quotes).",
-    strict: true,
     input_schema: { type: "object", additionalProperties: false, properties: {}, required: [] },
   },
 ];
