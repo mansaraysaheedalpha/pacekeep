@@ -8,6 +8,7 @@ import { todayUtc } from "@/lib/date";
 import { isStale, LEAD_STAGES, OPEN_STAGES } from "@/lib/crm/constants";
 import { categoryInfo, FACT_CATEGORY_KEYS, isFactStale } from "@/lib/company-facts";
 import { whatsappChatUrl } from "@/lib/crm/constants";
+import { computeInsights } from "@/lib/crm/insights";
 
 // The assistant's tools. Each one runs as the signed-in user, scoped to
 // their workspace, with the same rules as the app's own screens.
@@ -202,6 +203,20 @@ export const TOOL_DEFS: Anthropic.Tool[] = [
       additionalProperties: false,
       properties: { path: { type: "string" } },
       required: ["path"],
+    },
+  },
+  {
+    name: "revenue_report",
+    description:
+      "Exact sales numbers from the CRM: open pipeline and weighted forecast by stage, won/lost, win rate, average deal, days to win, time in each stage, lead sources and what they turned into, top lost reasons, and won revenue by month. Use for any question about performance, forecasts or where to focus. Quote these numbers; never estimate them.",
+    input_schema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        period: { type: "string", enum: ["month", "quarter", "all"], description: "Period for won/lost/new-lead figures. Pipeline is always as of now." },
+        mine_only: { type: "boolean" },
+      },
+      required: ["period", "mine_only"],
     },
   },
   {
@@ -567,6 +582,11 @@ ${i.brief}`, payload: { ...BY, type: "brief" },
     const undoId = await record(ctx, "fact_created", label, f.id);
     return { result: { ok: true, id: f.id }, actions: [{ label, href: "/settings/company-facts", undoId }] };
   },
+  async revenue_report(ctx, raw) {
+    const i = z.object({ period: z.enum(["month", "quarter", "all"]), mine_only: z.boolean().default(false) }).parse(raw);
+    return { result: await computeInsights(ctx.workspaceId, i.period, i.mine_only ? ctx.userId : undefined) };
+  },
+
   read_our_website: async (_ctx, input) => {
     const i = z.object({ path: z.string().max(300) }).parse(input);
     const site = new URL(process.env.COMPANY_WEBSITE || "https://tabempa.com");
