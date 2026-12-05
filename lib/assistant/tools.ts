@@ -194,6 +194,17 @@ export const TOOL_DEFS: Anthropic.Tool[] = [
     },
   },
   {
+    name: "read_our_website",
+    description:
+      "Read a page of our own company website (no link needed). path is like \"/\" or \"/services/hospitality\". Returns the page text and the links to other pages on our site, so start with \"/\" to find pages. Use this instead of web search/fetch for our own site.",
+    input_schema: {
+      type: "object",
+      additionalProperties: false,
+      properties: { path: { type: "string" } },
+      required: ["path"],
+    },
+  },
+  {
     name: "list_company_facts",
     description: "All Company facts with their ids, categories and review status. Use before updating a fact.",
     input_schema: { type: "object", additionalProperties: false, properties: {}, required: [] },
@@ -555,6 +566,61 @@ ${i.brief}`, payload: { ...BY, type: "brief" },
     const label = `Added fact: ${i.title}`;
     const undoId = await record(ctx, "fact_created", label, f.id);
     return { result: { ok: true, id: f.id }, actions: [{ label, href: "/settings/company-facts", undoId }] };
+  },
+  read_our_website: async (_ctx, input) => {
+    const i = z.object({ path: z.string().max(300) }).parse(input);
+    const site = new URL(process.env.COMPANY_WEBSITE || "https://tabempa.com");
+    let path = i.path.trim();
+    try {
+      // Accept a full URL only if it's on our own site.
+      if (/^https?:/i.test(path)) {
+        const u = new URL(path);
+        if (u.hostname.replace(/^www\./, "") !== site.hostname.replace(/^www\./, "")) {
+          return { result: { error: "That isn't our website. Use web search/fetch for other sites." } };
+        }
+        path = u.pathname + u.search;
+      }
+    } catch {
+      return { result: { error: "Invalid path." } };
+    }
+    if (!path.startsWith("/")) path = "/" + path;
+    const url = new URL(path, site);
+    if (url.hostname !== site.hostname) return { result: { error: "Invalid path." } };
+
+    let res: Response;
+    try {
+      res = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(10_000), headers: { "User-Agent": "PacekeepAssistant/1.0" } });
+    } catch {
+      return { result: { error: "Our website didn't respond. Try again shortly." } };
+    }
+    if (new URL(res.url).hostname.replace(/^www\./, "") !== site.hostname.replace(/^www\./, "")) {
+      return { result: { error: "That page redirects off our site." } };
+    }
+    if (!res.ok) return { result: { error: `Page not found (${res.status}). Read "/" to see which pages exist.` } };
+    const html = (await res.text()).slice(0, 600_000);
+
+    const links = new Set<string>();
+    for (const m of html.matchAll(/href=["']([^"'#]+)["']/gi)) {
+      try {
+        const u = new URL(m[1], url);
+        if (u.hostname.replace(/^www\./, "") === site.hostname.replace(/^www\./, "") && !/\.(png|jpe?g|svg|webp|ico|css|js|xml|pdf)$/i.test(u.pathname)) {
+          links.add(u.pathname);
+        }
+      } catch {
+        /* skip */
+      }
+    }
+    const text = html
+      .replace(/<(script|style|noscript|svg)[\s\S]*?<\/\1>/gi, " ")
+      .replace(/<\/(p|div|li|h[1-6]|section|br|tr)>/gi, "\n")
+      .replace(/<br\s*\/?>/gi, "\n")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&#39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+      .replace(/[ \t]+/g, " ")
+      .replace(/\s*\n\s*/g, "\n")
+      .trim()
+      .slice(0, 20_000);
+    return { result: { url: url.toString(), text, pages_on_our_site: [...links].slice(0, 80) } };
   },
 };
 
