@@ -17,6 +17,7 @@ import type { LeadListRow, PipelineSummary } from "@/lib/db/queries/leads";
 import type { ClientMember } from "@/components/current-plan/types";
 import { AddLeadButton } from "./add-lead-button";
 import { LeadSearch } from "./lead-search";
+import { AssistantButton } from "./assistant-button";
 
 export type CrmFilterState = {
   stage: LeadStageValue | "open" | "all";
@@ -220,6 +221,7 @@ export function CrmScreen({
           </ul>
         )}
       </section>
+      <AssistantButton />
     </main>
   );
 }

@@ -1,0 +1,410 @@
+import "server-only";
+
+import type Anthropic from "@anthropic-ai/sdk";
+import { z } from "zod";
+
+import { prisma } from "@/lib/db/prisma";
+import { todayUtc } from "@/lib/date";
+import { isStale, LEAD_STAGES, OPEN_STAGES } from "@/lib/crm/constants";
+
+// The assistant's tools. Each one runs as the signed-in user, scoped to
+// their workspace, with the same rules as the app's own screens.
+// Guardrails (agreed with the business):
+//   - read, search, add, update, move stages, log, schedule: allowed
+//   - delete, bulk owner changes: not offered
+//   - sending anything to a client: never (the assistant only drafts)
+// Every write is recorded on the lead's timeline with payload.by = "assistant".
+
+export type ToolCtx = { workspaceId: string; userId: string };
+export type ToolAction = { label: string; href: string };
+type ToolOutput = { result: unknown; actions?: ToolAction[] };
+
+const BY = { by: "assistant" } as const;
+const stage = z.enum(LEAD_STAGES as unknown as [string, ...string[]]);
+const nul = <T extends z.ZodTypeAny>(t: T) => t.nullable();
+const str = (max: number) => z.string().trim().max(max);
+
+function blank(v: string | null | undefined): string | null {
+  const t = (v ?? "").trim();
+  return t ? t : null;
+}
+
+const STAGE_LIST = [...LEAD_STAGES] as string[];
+
+export const TOOL_DEFS: Anthropic.Tool[] = [
+  {
+    name: "search_leads",
+    description:
+      "Search the CRM's leads. Use before adding leads (to avoid duplicates) or to find a lead by name. Returns up to 25 leads with id, company, stage, contact, owner, value, next follow-up and whether it's going cold.",
+    strict: true,
+    input_schema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        query: { type: ["string", "null"], description: "Text to match in company, contact, phone, email or industry. null = no text filter." },
+        stage: { type: ["string", "null"], enum: [...STAGE_LIST, "open", "all", null], description: "A stage, 'open' (not won/lost, the default) or 'all'." },
+        mine_only: { type: ["boolean", "null"], description: "true = only leads owned by the user." },
+        follow_up_due: { type: ["boolean", "null"], description: "true = only open leads whose follow-up date is today or earlier." },
+      },
+      required: ["query", "stage", "mine_only", "follow_up_due"],
+    },
+  },
+  {
+    name: "get_lead",
+    description: "Get one lead's full details and its 15 most recent timeline entries.",
+    strict: true,
+    input_schema: {
+      type: "object",
+      additionalProperties: false,
+      properties: { lead_id: { type: "string" } },
+      required: ["lead_id"],
+    },
+  },
+  {
+    name: "add_leads",
+    description:
+      "Add new prospects to the CRM (stage: prospect, owned by the user). Businesses whose name already exists are skipped and reported. Max 50 per call. Only add businesses the user asked for or approved.",
+    strict: true,
+    input_schema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        leads: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: false,
+            properties: {
+              company: { type: "string" },
+              contact_name: { type: ["string", "null"] },
+              phone: { type: ["string", "null"] },
+              email: { type: ["string", "null"] },
+              industry: { type: ["string", "null"] },
+              source: { type: ["string", "null"] },
+              value: { type: ["integer", "null"], description: "Estimated deal value in whole currency units." },
+              notes: { type: ["string", "null"] },
+            },
+            required: ["company", "contact_name", "phone", "email", "industry", "source", "value", "notes"],
+          },
+        },
+      },
+      required: ["leads"],
+    },
+  },
+  {
+    name: "update_lead",
+    description: "Change details on a lead. Fields set to null are left unchanged.",
+    strict: true,
+    input_schema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        lead_id: { type: "string" },
+        contact_name: { type: ["string", "null"] },
+        phone: { type: ["string", "null"] },
+        email: { type: ["string", "null"] },
+        industry: { type: ["string", "null"] },
+        source: { type: ["string", "null"] },
+        value: { type: ["integer", "null"] },
+        notes: { type: ["string", "null"], description: "Replaces the lead's notes field." },
+      },
+      required: ["lead_id", "contact_name", "phone", "email", "industry", "source", "value", "notes"],
+    },
+  },
+  {
+    name: "set_stage",
+    description: "Move a lead to a pipeline stage. Give a lost_reason when moving to 'lost'.",
+    strict: true,
+    input_schema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        lead_id: { type: "string" },
+        stage: { type: "string", enum: STAGE_LIST },
+        lost_reason: { type: ["string", "null"] },
+      },
+      required: ["lead_id", "stage", "lost_reason"],
+    },
+  },
+  {
+    name: "log_activity",
+    description:
+      "Record on a lead's timeline something the user says already happened (a call, meeting, WhatsApp or email they sent, or a note). This does NOT send anything.",
+    strict: true,
+    input_schema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        lead_id: { type: "string" },
+        kind: { type: "string", enum: ["note", "call", "whatsapp", "email", "meeting"] },
+        body: { type: "string", description: "What happened, in a sentence or two." },
+      },
+      required: ["lead_id", "kind", "body"],
+    },
+  },
+  {
+    name: "set_follow_up",
+    description: "Schedule a lead's next follow-up date and next action.",
+    strict: true,
+    input_schema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        lead_id: { type: "string" },
+        date: { type: "string", description: "YYYY-MM-DD" },
+        next_action: { type: ["string", "null"], description: "e.g. 'Send proposal'. null = keep the current one." },
+      },
+      required: ["lead_id", "date", "next_action"],
+    },
+  },
+  {
+    name: "pipeline_summary",
+    description: "Counts and values per stage, follow-ups due and leads going cold, for the whole workspace and for the user.",
+    strict: true,
+    input_schema: { type: "object", additionalProperties: false, properties: {}, required: [] },
+  },
+  {
+    name: "list_service_packages",
+    description: "The priced service packages set up in the CRM (used on quotes).",
+    strict: true,
+    input_schema: { type: "object", additionalProperties: false, properties: {}, required: [] },
+  },
+];
+
+async function findLead(ctx: ToolCtx, id: string) {
+  return prisma.lead.findFirst({
+    where: { id, workspaceId: ctx.workspaceId },
+    select: { id: true, company: true, stage: true, closedAt: true },
+  });
+}
+
+const leadHref = (id: string) => `/crm/${id}`;
+
+const HANDLERS: Record<string, (ctx: ToolCtx, input: unknown) => Promise<ToolOutput>> = {
+  async search_leads(ctx, raw) {
+    const i = z
+      .object({ query: nul(str(100)), stage: nul(z.string()), mine_only: nul(z.boolean()), follow_up_due: nul(z.boolean()) })
+      .parse(raw);
+    const now = new Date();
+    const st = i.stage ?? "open";
+    const q = blank(i.query);
+    const leads = await prisma.lead.findMany({
+      where: {
+        workspaceId: ctx.workspaceId,
+        ...(st === "all" ? {} : st === "open" ? { stage: { in: [...OPEN_STAGES] } } : { stage: st as never }),
+        ...(i.mine_only ? { ownerId: ctx.userId } : {}),
+        ...(i.follow_up_due ? { stage: { in: [...OPEN_STAGES] }, nextFollowUpOn: { lte: todayUtc(now) } } : {}),
+        ...(q
+          ? {
+              OR: ["company", "contactName", "phone", "email", "industry"].map((f) => ({
+                [f]: { contains: q, mode: "insensitive" as const },
+              })),
+            }
+          : {}),
+      },
+      select: {
+        id: true, company: true, stage: true, contactName: true, phone: true, industry: true, value: true,
+        nextFollowUpOn: true, nextAction: true, updatedAt: true, owner: { select: { name: true } },
+      },
+      orderBy: [{ nextFollowUpOn: { sort: "asc", nulls: "last" } }, { updatedAt: "desc" }],
+      take: 25,
+    });
+    return {
+      result: leads.map((l) => ({
+        id: l.id, company: l.company, stage: l.stage, contact: l.contactName, phone: l.phone, industry: l.industry,
+        value: l.value, owner: l.owner?.name ?? null,
+        next_follow_up: l.nextFollowUpOn?.toISOString().slice(0, 10) ?? null, next_action: l.nextAction,
+        going_cold: l.stage !== "won" && l.stage !== "lost" && isStale(l.updatedAt, now),
+      })),
+    };
+  },
+
+  async get_lead(ctx, raw) {
+    const { lead_id } = z.object({ lead_id: z.string() }).parse(raw);
+    const l = await prisma.lead.findFirst({
+      where: { id: lead_id, workspaceId: ctx.workspaceId },
+      include: {
+        owner: { select: { name: true } },
+        activity: { orderBy: { createdAt: "desc" }, take: 15, select: { kind: true, body: true, createdAt: true, payload: true, user: { select: { name: true } } } },
+        quotes: { select: { number: true, status: true, createdAt: true }, orderBy: { createdAt: "desc" }, take: 5 },
+      },
+    });
+    if (!l) return { result: { error: "Lead not found." } };
+    return {
+      result: {
+        id: l.id, company: l.company, stage: l.stage, contact: l.contactName, phone: l.phone, email: l.email,
+        industry: l.industry, source: l.source, value: l.value, owner: l.owner?.name ?? null, notes: l.notes,
+        next_follow_up: l.nextFollowUpOn?.toISOString().slice(0, 10) ?? null, next_action: l.nextAction,
+        lost_reason: l.lostReason, last_updated: l.updatedAt.toISOString().slice(0, 10),
+        quotes: l.quotes.map((q) => ({ number: q.number, status: q.status, date: q.createdAt.toISOString().slice(0, 10) })),
+        timeline: l.activity.map((a) => ({
+          date: a.createdAt.toISOString().slice(0, 10), kind: a.kind, body: a.body, by: a.user?.name ?? null, details: a.payload,
+        })),
+      },
+    };
+  },
+
+  async add_leads(ctx, raw) {
+    const row = z.object({
+      company: str(200).min(1), contact_name: nul(str(200)), phone: nul(str(50)), email: nul(str(200)),
+      industry: nul(str(100)), source: nul(str(100)), value: nul(z.number().int().min(0).max(1_000_000_000)), notes: nul(str(2000)),
+    });
+    const { leads } = z.object({ leads: z.array(row).min(1).max(50) }).parse(raw);
+    const existing = await prisma.lead.findMany({ where: { workspaceId: ctx.workspaceId }, select: { company: true }, take: 10000 });
+    const seen = new Set(existing.map((e) => e.company.trim().toLowerCase()));
+    const added: { id: string; company: string }[] = [];
+    const skipped: string[] = [];
+    for (const r of leads) {
+      const key = r.company.trim().toLowerCase();
+      if (seen.has(key)) { skipped.push(r.company); continue; }
+      seen.add(key);
+      const created = await prisma.$transaction(async (tx) => {
+        const c = await tx.lead.create({
+          data: {
+            workspaceId: ctx.workspaceId, company: r.company.trim(), contactName: blank(r.contact_name), phone: blank(r.phone),
+            email: blank(r.email), industry: blank(r.industry), source: blank(r.source), value: r.value, notes: blank(r.notes),
+            ownerId: ctx.userId, createdBy: ctx.userId,
+          },
+          select: { id: true, company: true },
+        });
+        await tx.leadActivity.create({
+          data: { leadId: c.id, workspaceId: ctx.workspaceId, userId: ctx.userId, kind: "created", body: "Added by the assistant.", payload: BY },
+        });
+        return c;
+      });
+      added.push(created);
+    }
+    return {
+      result: { added: added.map((a) => ({ id: a.id, company: a.company })), skipped_already_in_crm: skipped },
+      actions: added.slice(0, 10).map((a) => ({ label: `Added ${a.company}`, href: leadHref(a.id) })),
+    };
+  },
+
+  async update_lead(ctx, raw) {
+    const i = z.object({
+      lead_id: z.string(), contact_name: nul(str(200)), phone: nul(str(50)), email: nul(str(200)), industry: nul(str(100)),
+      source: nul(str(100)), value: nul(z.number().int().min(0).max(1_000_000_000)), notes: nul(str(5000)),
+    }).parse(raw);
+    const lead = await findLead(ctx, i.lead_id);
+    if (!lead) return { result: { error: "Lead not found." } };
+    const data: Record<string, unknown> = {};
+    if (i.contact_name !== null) data.contactName = blank(i.contact_name);
+    if (i.phone !== null) data.phone = blank(i.phone);
+    if (i.email !== null) data.email = blank(i.email);
+    if (i.industry !== null) data.industry = blank(i.industry);
+    if (i.source !== null) data.source = blank(i.source);
+    if (i.value !== null) data.value = i.value;
+    if (i.notes !== null) data.notes = blank(i.notes);
+    if (Object.keys(data).length === 0) return { result: { ok: true, changed: [] } };
+    await prisma.$transaction([
+      prisma.lead.update({ where: { id: lead.id }, data }),
+      prisma.leadActivity.create({
+        data: {
+          leadId: lead.id, workspaceId: ctx.workspaceId, userId: ctx.userId, kind: "note",
+          body: `Assistant updated: ${Object.keys(data).join(", ")}.`, payload: BY,
+        },
+      }),
+    ]);
+    return { result: { ok: true, changed: Object.keys(data) }, actions: [{ label: `Updated ${lead.company}`, href: leadHref(lead.id) }] };
+  },
+
+  async set_stage(ctx, raw) {
+    const i = z.object({ lead_id: z.string(), stage, lost_reason: nul(str(500)) }).parse(raw);
+    const lead = await findLead(ctx, i.lead_id);
+    if (!lead) return { result: { error: "Lead not found." } };
+    if (lead.stage === i.stage) return { result: { ok: true, unchanged: true } };
+    const closing = i.stage === "won" || i.stage === "lost";
+    await prisma.$transaction([
+      prisma.lead.update({
+        where: { id: lead.id },
+        data: {
+          stage: i.stage as never,
+          closedAt: closing ? lead.closedAt ?? new Date() : null,
+          lostReason: i.stage === "lost" ? blank(i.lost_reason) : null,
+        },
+      }),
+      prisma.leadActivity.create({
+        data: {
+          leadId: lead.id, workspaceId: ctx.workspaceId, userId: ctx.userId, kind: "stage_changed",
+          body: i.stage === "lost" ? blank(i.lost_reason) : null, payload: { from: lead.stage, to: i.stage, ...BY },
+        },
+      }),
+    ]);
+    return { result: { ok: true, from: lead.stage, to: i.stage }, actions: [{ label: `${lead.company} → ${i.stage}`, href: leadHref(lead.id) }] };
+  },
+
+  async log_activity(ctx, raw) {
+    const i = z.object({ lead_id: z.string(), kind: z.enum(["note", "call", "whatsapp", "email", "meeting"]), body: str(2000).min(1) }).parse(raw);
+    const lead = await findLead(ctx, i.lead_id);
+    if (!lead) return { result: { error: "Lead not found." } };
+    await prisma.$transaction([
+      prisma.leadActivity.create({
+        data: { leadId: lead.id, workspaceId: ctx.workspaceId, userId: ctx.userId, kind: i.kind, body: i.body, payload: BY },
+      }),
+      prisma.lead.update({ where: { id: lead.id }, data: { updatedAt: new Date() } }),
+    ]);
+    return { result: { ok: true }, actions: [{ label: `Logged ${i.kind} on ${lead.company}`, href: leadHref(lead.id) }] };
+  },
+
+  async set_follow_up(ctx, raw) {
+    const i = z.object({ lead_id: z.string(), date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), next_action: nul(str(200)) }).parse(raw);
+    const lead = await findLead(ctx, i.lead_id);
+    if (!lead) return { result: { error: "Lead not found." } };
+    const d = new Date(`${i.date}T00:00:00.000Z`);
+    if (Number.isNaN(d.getTime())) return { result: { error: "Invalid date." } };
+    await prisma.$transaction([
+      prisma.lead.update({
+        where: { id: lead.id },
+        data: { nextFollowUpOn: d, ...(i.next_action !== null ? { nextAction: blank(i.next_action) } : {}) },
+      }),
+      prisma.leadActivity.create({
+        data: {
+          leadId: lead.id, workspaceId: ctx.workspaceId, userId: ctx.userId, kind: "note",
+          body: `Assistant set follow-up for ${i.date}${i.next_action ? `: ${i.next_action}` : ""}.`, payload: BY,
+        },
+      }),
+    ]);
+    return { result: { ok: true }, actions: [{ label: `Follow-up ${i.date} · ${lead.company}`, href: leadHref(lead.id) }] };
+  },
+
+  async pipeline_summary(ctx) {
+    const now = new Date();
+    const today = todayUtc(now);
+    const [groups, mine, due, myDue, open] = await Promise.all([
+      prisma.lead.groupBy({ by: ["stage"], where: { workspaceId: ctx.workspaceId }, _count: { _all: true }, _sum: { value: true } }),
+      prisma.lead.groupBy({ by: ["stage"], where: { workspaceId: ctx.workspaceId, ownerId: ctx.userId }, _count: { _all: true } }),
+      prisma.lead.count({ where: { workspaceId: ctx.workspaceId, stage: { in: [...OPEN_STAGES] }, nextFollowUpOn: { lte: today } } }),
+      prisma.lead.count({ where: { workspaceId: ctx.workspaceId, ownerId: ctx.userId, stage: { in: [...OPEN_STAGES] }, nextFollowUpOn: { lte: today } } }),
+      prisma.lead.findMany({ where: { workspaceId: ctx.workspaceId, stage: { in: [...OPEN_STAGES] } }, select: { updatedAt: true }, take: 5000 }),
+    ]);
+    return {
+      result: {
+        by_stage: Object.fromEntries(groups.map((g) => [g.stage, { count: g._count._all, value: g._sum.value ?? 0 }])),
+        my_leads_by_stage: Object.fromEntries(mine.map((g) => [g.stage, g._count._all])),
+        follow_ups_due: due,
+        my_follow_ups_due: myDue,
+        going_cold: open.filter((l) => isStale(l.updatedAt, now)).length,
+      },
+    };
+  },
+
+  async list_service_packages(ctx) {
+    const p = await prisma.servicePackage.findMany({
+      where: { workspaceId: ctx.workspaceId, archivedAt: null },
+      select: { name: true, description: true, price: true, unit: true },
+      orderBy: { name: "asc" },
+    });
+    return { result: p };
+  },
+};
+
+export async function runTool(name: string, input: unknown, ctx: ToolCtx): Promise<ToolOutput & { isError?: boolean }> {
+  const h = HANDLERS[name];
+  if (!h) return { result: { error: `Unknown tool ${name}` }, isError: true };
+  try {
+    return await h(ctx, input);
+  } catch (e) {
+    const msg = e instanceof z.ZodError ? `Invalid input: ${e.issues[0]?.message ?? "check the fields"}` : "The action failed. Try again.";
+    return { result: { error: msg }, isError: true };
+  }
+}
