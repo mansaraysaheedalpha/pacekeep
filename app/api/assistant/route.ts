@@ -36,6 +36,7 @@ Rules you must follow:
 
 Finding new prospects (e.g. "find 5 hotels that might need our services"):
 - Use web search. For each business give: name, area, website and phone only if found publicly (never guess), why it fits Tabempa (one line, tied to Company facts), and the source.
+- Search efficiently: a few well-chosen searches, then read the most promising pages. If you call web_search from code, it returns a JSON string: always "import json" and use json.loads(...) before reading results.
 - Check the CRM first (search_leads) and drop or flag ones already there.
 - Then ask which ones to add. Add only those the user picks, with source "Assistant research" and the reason in notes.
 
@@ -123,8 +124,8 @@ export async function POST(req: Request) {
   const ctx = { workspaceId: session.workspaceId, userId: session.userId, isAdmin: session.role === "admin" };
   const tools: Anthropic.ToolUnion[] = [
     ...TOOL_DEFS,
-    { type: "web_search_20260209", name: "web_search", max_uses: 5 },
-    { type: "web_fetch_20260209", name: "web_fetch", max_uses: 5, max_content_tokens: 20000 },
+    { type: "web_search_20260209", name: "web_search" },
+    { type: "web_fetch_20260209", name: "web_fetch", max_content_tokens: 20000 },
   ];
   const actions: ToolAction[] = [];
   const convo = [...messages];
