@@ -22,6 +22,13 @@ export default async function PackagesPage() {
         description: p.description,
         price: p.price,
         unit: p.unit,
+        currency: p.currency,
+        billing: p.billing,
+        priceIsFrom: p.priceIsFrom,
+        offerGroup: p.offerGroup,
+        offerLimit: p.offerLimit,
+        regularPrice: p.regularPrice,
+        regularAfterMonths: p.regularAfterMonths,
         archived: p.archivedAt !== null,
       }))}
     />

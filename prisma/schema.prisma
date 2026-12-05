@@ -37,6 +37,7 @@ model User {
   createdLeads            Lead[]                   @relation("LeadCreatedBy")
   leadActivity            LeadActivity[]
   createdQuotes           Quote[]                  @relation("QuoteCreatedBy")
+  createdProposals        Proposal[]               @relation("ProposalCreatedBy")
 
   announcements       Announcement[]    @relation("AnnouncementAuthor")
   companyFactsUpdated CompanyFact[]     @relation("CompanyFactUpdater")
@@ -79,6 +80,7 @@ model Workspace {
   leadActivity     LeadActivity[]
   servicePackages  ServicePackage[]
   quotes           Quote[]
+  proposals        Proposal[]
 
   @@map("workspaces")
 }
@@ -622,6 +624,7 @@ model Lead {
   activity  LeadActivity[]
   project   Target?        @relation("LeadProject", fields: [projectTargetId], references: [id], onDelete: SetNull)
   quotes    Quote[]
+  proposals Proposal[]
 
   @@index([workspaceId, stage])
   @@index([workspaceId, ownerId])
@@ -652,15 +655,23 @@ model LeadActivity {
 // Quote lines copy name/price at quote time so later edits don't
 // rewrite history.
 model ServicePackage {
-  id          String    @id @default(cuid())
-  workspaceId String    @map("workspace_id")
-  name        String
-  description String?
-  price       Int
-  unit        String?
-  archivedAt  DateTime? @map("archived_at")
-  createdAt   DateTime  @default(now()) @map("created_at")
-  updatedAt   DateTime  @updatedAt @map("updated_at")
+  id                 String    @id @default(cuid())
+  workspaceId        String    @map("workspace_id")
+  name               String
+  description        String?
+  price              Int
+  unit               String?
+  // Pricing details used by proposals.
+  currency           String    @default("USD")
+  billing            String    @default("one_off") // one_off | monthly
+  priceIsFrom        Boolean   @default(false) @map("price_is_from") // "from" price: may be raised
+  offerGroup         String?   @map("offer_group") // limited offer, e.g. "Founding – Full"
+  offerLimit         Int?      @map("offer_limit") // slots in that group
+  regularPrice       Int?      @map("regular_price") // price after the offer period
+  regularAfterMonths Int?      @map("regular_after_months")
+  archivedAt         DateTime? @map("archived_at")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
 
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 
@@ -841,4 +852,65 @@ model ProspectSearch {
 
   @@index([workspaceId, userId, createdAt])
   @@map("prospect_searches")
+}
+
+model Proposal {
+  id            String    @id @default(cuid())
+  workspaceId   String    @map("workspace_id")
+  leadId        String    @map("lead_id")
+  number        Int
+  version       Int       @default(1)
+  status        String    @default("draft") // draft | sent | accepted | declined | expired
+  currency      String    @default("USD")
+  validUntil    DateTime? @map("valid_until") @db.Date
+  sections      Json      @db.JsonB
+  sentAt        DateTime? @map("sent_at")
+  decidedAt     DateTime? @map("decided_at")
+  declineReason String?   @map("decline_reason")
+  shareToken    String?   @unique @map("share_token")
+  shareEnabled  Boolean   @default(false) @map("share_enabled")
+  createdBy     String?   @map("created_by")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  workspace Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  lead      Lead           @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  creator   User?          @relation("ProposalCreatedBy", fields: [createdBy], references: [id], onDelete: SetNull)
+  items     ProposalItem[]
+
+  @@unique([workspaceId, number, version])
+  @@index([leadId])
+  @@index([workspaceId, status])
+  @@map("proposals")
+}
+
+model ProposalItem {
+  id                 String    @id @default(cuid())
+  proposalId         String    @map("proposal_id")
+  position           Int
+  packageId          String?   @map("package_id")
+  name               String
+  description        String?
+  billing            String    @default("one_off")
+  unit               String?
+  quantity           Int       @default(1)
+  // Copied from the package when added, so later package changes don't
+  // alter a proposal.
+  listPrice          Int       @map("list_price") // package price, in packageCurrency
+  packageCurrency    String    @map("package_currency")
+  rate               Float     @default(1) // 1 packageCurrency = rate × proposal currency
+  priceIsFrom        Boolean   @default(false) @map("price_is_from")
+  offerGroup         String?   @map("offer_group")
+  regularPrice       Int?      @map("regular_price")
+  regularAfterMonths Int?      @map("regular_after_months")
+  unitPrice          Int       @map("unit_price") // in the proposal currency
+  adjustReason       String?   @map("adjust_reason")
+  approval           String    @default("none") // none | pending | approved | rejected
+  approvedById       String?   @map("approved_by_id")
+  approvedAt         DateTime? @map("approved_at")
+
+  proposal Proposal @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+
+  @@index([proposalId])
+  @@map("proposal_items")
 }

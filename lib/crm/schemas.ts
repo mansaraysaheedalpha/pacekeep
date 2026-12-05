@@ -81,6 +81,13 @@ export const servicePackageSchema = z.object({
   description: z.string().trim().max(1000).optional(),
   price: z.string().regex(/^\d{1,9}$/, "Whole number only."),
   unit: z.string().trim().max(40).optional(),
+  currency: z.enum(["USD", "SLE", "EUR", "GBP"]).optional(),
+  billing: z.enum(["one_off", "monthly"]).optional(),
+  priceIsFrom: z.boolean().optional(),
+  offerGroup: z.string().trim().max(60).optional(),
+  offerLimit: z.string().regex(/^\d{0,4}$/, "Slots must be a whole number.").optional(),
+  regularPrice: z.string().regex(/^\d{0,9}$/, "Whole number only.").optional(),
+  regularAfterMonths: z.string().regex(/^\d{0,3}$/, "Whole number of months.").optional(),
 });
 export type ServicePackageInput = z.input<typeof servicePackageSchema>;
 

@@ -23,7 +23,7 @@ export default async function NewQuotePage({ params }: { params: Promise<{ id: s
     <QuoteBuilder
       leadId={lead.id}
       company={lead.company}
-      packages={packages.map((p) => ({ id: p.id, name: p.name, description: p.description, price: p.price, unit: p.unit, archived: false }))}
+      packages={packages.map((p) => ({ ...p, archived: false }))}
     />
   );
 }
