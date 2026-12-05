@@ -3,8 +3,8 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, FileText, FolderKanban, Mail, MessageCircle, Pencil, Phone, Plus, Trash2 } from "lucide-react";
-import { AssistantButton } from "./assistant-button";
+import { ArrowLeft, FileText, FolderKanban, Mail, MessageCircle, Pencil, Phone, Plus, Search, Sparkles, Trash2 } from "lucide-react";
+import { AssistantButton, askAssistant } from "./assistant-button";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -251,6 +251,15 @@ export function LeadDetailScreen({
             ) : null}
           </div>
         ) : null}
+
+        <div className="mt-3 flex gap-2">
+          <button type="button" onClick={() => askAssistant("Research this lead and save a brief")} className="flex flex-1 items-center justify-center gap-1.5 rounded-md border border-[#2E7D45]/40 bg-white py-2 text-sm text-[#2E7D45]">
+            <Search className="h-4 w-4" /> Research
+          </button>
+          <button type="button" onClick={() => askAssistant("Draft a WhatsApp message for this lead")} className="flex flex-1 items-center justify-center gap-1.5 rounded-md border border-[#2E7D45]/40 bg-white py-2 text-sm text-[#2E7D45]">
+            <Sparkles className="h-4 w-4" /> Draft message
+          </button>
+        </div>
 
         {lead.notes ? (
           <div className="mt-3 rounded-xl border border-gray-200 bg-white p-4">
