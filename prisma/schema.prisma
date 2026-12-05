@@ -42,6 +42,7 @@ model User {
   companyFactsUpdated CompanyFact[]     @relation("CompanyFactUpdater")
   assistantActions    AssistantAction[]
   assistantChats      AssistantChat[]
+  prospectSearches    ProspectSearch[]
 
   @@map("users")
 }
@@ -74,6 +75,7 @@ model Workspace {
   companyFacts     CompanyFact[]
   assistantActions AssistantAction[]
   assistantChats   AssistantChat[]
+  prospectSearches ProspectSearch[]
   leadActivity     LeadActivity[]
   servicePackages  ServicePackage[]
   quotes           Quote[]
@@ -819,4 +821,24 @@ model AssistantChat {
 
   @@index([workspaceId, userId, updatedAt])
   @@map("assistant_chats")
+}
+
+model ProspectSearch {
+  id          String    @id @default(cuid())
+  workspaceId String    @map("workspace_id")
+  userId      String    @map("user_id")
+  query       Json      @db.JsonB
+  status      String    @default("running")
+  messages    Json      @db.JsonB
+  results     Json?     @db.JsonB
+  error       String?
+  lockedUntil DateTime? @map("locked_until")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, userId, createdAt])
+  @@map("prospect_searches")
 }

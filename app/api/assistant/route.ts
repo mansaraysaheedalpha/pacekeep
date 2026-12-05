@@ -4,7 +4,7 @@ import Anthropic from "@anthropic-ai/sdk";
 
 import { getOptionalSession } from "@/lib/auth/session";
 import { prisma } from "@/lib/db/prisma";
-import { categoryInfo, FACT_CATEGORIES, isFactStale } from "@/lib/company-facts";
+import { companyFactsBlock } from "@/lib/assistant/facts";
 import { runTool, TOOL_DEFS, type ToolAction } from "@/lib/assistant/tools";
 
 // The CRM assistant: a sales expert that also operates the CRM for the
@@ -54,25 +54,6 @@ Drafting a WhatsApp message for a lead:
 Style: concise and plain. Short paragraphs or bullets. Phone-sized answers. Follow the company's tone of voice for any drafted message. Use the company's currency for money (quotes use SLE by default).`;
 
 type Body = { messages?: Anthropic.MessageParam[]; context?: { leadId?: string } };
-
-async function companyFactsBlock(workspaceId: string): Promise<string> {
-  const facts = await prisma.companyFact.findMany({
-    where: { workspaceId },
-    select: { category: true, title: true, body: true, reviewBy: true },
-    orderBy: { createdAt: "asc" },
-  });
-  const now = new Date();
-  const parts: string[] = [];
-  for (const c of FACT_CATEGORIES) {
-    const items = facts.filter((f) => categoryInfo(f.category).key === c.key);
-    parts.push(`## ${c.label}`);
-    if (items.length === 0) parts.push("(empty)");
-    for (const f of items) {
-      parts.push(`### ${f.title}${isFactStale(f.reviewBy, now) ? " [NEEDS REVIEW]" : ""}\n${f.body}`);
-    }
-  }
-  return `<company_facts>\n${parts.join("\n\n")}\n</company_facts>`;
-}
 
 export async function POST(req: Request) {
   const origin = req.headers.get("origin");
