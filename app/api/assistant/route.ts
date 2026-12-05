@@ -124,8 +124,8 @@ export async function POST(req: Request) {
   const ctx = { workspaceId: session.workspaceId, userId: session.userId, isAdmin: session.role === "admin" };
   const tools: Anthropic.ToolUnion[] = [
     ...TOOL_DEFS,
-    { type: "web_search_20260209", name: "web_search", max_uses: 12 },
-    { type: "web_fetch_20260209", name: "web_fetch", max_uses: 5, max_content_tokens: 20000 },
+    { type: "web_search_20260209", name: "web_search" },
+    { type: "web_fetch_20260209", name: "web_fetch", max_content_tokens: 20000 },
   ];
   const actions: ToolAction[] = [];
   const convo = [...messages];
