@@ -132,6 +132,30 @@ export async function POST(req: Request) {
       message = "Fact restored.";
       break;
     }
+    case "package_created": {
+      // Archive rather than delete, in case a quote already uses it.
+      await prisma.servicePackage.updateMany({ where: { id: a.targetId, workspaceId: ws }, data: { archivedAt: new Date() } });
+      message = "Package removed.";
+      break;
+    }
+    case "package_updated": {
+      const p = await prisma.servicePackage.findFirst({ where: { id: a.targetId, workspaceId: ws } });
+      if (!p) return NextResponse.json({ error: "That package no longer exists." }, { status: 404 });
+      if (p.name !== after.name || p.price !== after.price) {
+        return NextResponse.json({ error: "The package has been edited since, so this wasn't undone." }, { status: 409 });
+      }
+      await prisma.servicePackage.update({
+        where: { id: p.id },
+        data: {
+          name: String(before.name),
+          description: (before.description as string | null) ?? null,
+          price: Number(before.price),
+          unit: (before.unit as string | null) ?? null,
+        },
+      });
+      message = "Package restored.";
+      break;
+    }
     default:
       return NextResponse.json({ error: "This change can't be undone." }, { status: 400 });
   }
@@ -139,6 +163,7 @@ export async function POST(req: Request) {
   await prisma.assistantAction.update({ where: { id: a.id }, data: { undoneAt: new Date() } });
   revalidatePath("/crm", "layout");
   revalidatePath("/settings/company-facts");
+  revalidatePath("/crm/packages");
   if (skipped.length) message = `Undone, except ${skipped.join(", ")}, which changed since.`;
   return NextResponse.json({ ok: true, message });
 }

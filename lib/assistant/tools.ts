@@ -169,8 +169,26 @@ export const TOOL_DEFS: Anthropic.Tool[] = [
   },
   {
     name: "list_service_packages",
-    description: "The priced service packages set up in the CRM (used on quotes).",
+    description: "The priced service packages set up in the CRM (used on quotes), with their ids. Use before updating one.",
     input_schema: { type: "object", additionalProperties: false, properties: {}, required: [] },
+  },
+  {
+    name: "save_service_package",
+    description:
+      "Create a priced service package (package_id null) or update one (name, description, price, unit). Packages appear on quotes. Workspace admins only. Before calling, show the user the exact package(s) (name, what's included, price, unit) and get their explicit yes in chat; set confirmed=true only then. For several packages, call once per package after one approval of the full list.",
+    input_schema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        package_id: { type: ["string", "null"] },
+        name: { type: "string", description: "Short name, max 120 characters." },
+        description: { type: ["string", "null"], description: "What's included, max 1000 characters." },
+        price: { type: "integer", description: "Price in whole currency units (SLE unless stated)." },
+        unit: { type: ["string", "null"], description: 'e.g. "one-off", "per month", "per year". Max 40 characters.' },
+        confirmed: { type: "boolean", description: "true only after the user approved this exact package in chat." },
+      },
+      required: ["package_id", "name", "description", "price", "unit", "confirmed"],
+    },
   },
   {
     name: "save_lead_brief",
@@ -501,10 +519,46 @@ const HANDLERS: Record<string, (ctx: ToolCtx, input: unknown) => Promise<ToolOut
   async list_service_packages(ctx) {
     const p = await prisma.servicePackage.findMany({
       where: { workspaceId: ctx.workspaceId, archivedAt: null },
-      select: { name: true, description: true, price: true, unit: true },
+      select: { id: true, name: true, description: true, price: true, unit: true },
       orderBy: { name: "asc" },
     });
     return { result: p };
+  },
+
+  async save_service_package(ctx, raw) {
+    const i = z.object({
+      package_id: nul(z.string()),
+      name: str(120).min(1),
+      description: nul(str(1000)),
+      price: z.number().int().min(0).max(999_999_999),
+      unit: nul(str(40)),
+      confirmed: z.boolean(),
+    }).parse(raw);
+    if (!ctx.isAdmin) return { result: { error: "Only workspace admins can change service packages." } };
+    if (!i.confirmed) return { result: { error: "Show the user the exact package and get their yes first, then call again with confirmed=true." } };
+    const data = { name: i.name.trim(), description: blank(i.description), price: i.price, unit: blank(i.unit) };
+    if (i.package_id) {
+      const before = await prisma.servicePackage.findFirst({
+        where: { id: i.package_id, workspaceId: ctx.workspaceId },
+        select: { id: true, name: true, description: true, price: true, unit: true },
+      });
+      if (!before) return { result: { error: "Package not found. Use list_service_packages for ids." } };
+      await prisma.servicePackage.update({ where: { id: before.id }, data });
+      const label = `Updated package: ${data.name}`;
+      const undoId = await record(ctx, "package_updated", label, before.id, before, data);
+      return { result: { ok: true, id: before.id }, actions: [{ label, href: "/crm/packages", undoId }] };
+    }
+    const count = await prisma.servicePackage.count({ where: { workspaceId: ctx.workspaceId, archivedAt: null } });
+    if (count >= 200) return { result: { error: "There are already 200 packages. Archive some first." } };
+    const dup = await prisma.servicePackage.findFirst({
+      where: { workspaceId: ctx.workspaceId, archivedAt: null, name: { equals: data.name, mode: "insensitive" } },
+      select: { id: true },
+    });
+    if (dup) return { result: { error: `A package named "${data.name}" already exists (id ${dup.id}). Update it instead.` } };
+    const created = await prisma.servicePackage.create({ data: { ...data, workspaceId: ctx.workspaceId }, select: { id: true } });
+    const label = `Added package: ${data.name}`;
+    const undoId = await record(ctx, "package_created", label, created.id);
+    return { result: { ok: true, id: created.id }, actions: [{ label, href: "/crm/packages", undoId }] };
   },
 
   async save_lead_brief(ctx, raw) {
