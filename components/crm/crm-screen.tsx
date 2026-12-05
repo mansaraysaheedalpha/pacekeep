@@ -86,6 +86,9 @@ export function CrmScreen({
       </header>
 
       <nav aria-label="Sales tools" className="mt-3 flex gap-2 overflow-x-auto px-5 text-sm">
+        <Link href="/crm/quick-add" className="shrink-0 rounded-md border border-[#2E7D45] bg-[#2E7D45]/5 px-3 py-1.5 font-medium text-[#2E7D45]">
+          Quick add
+        </Link>
         <Link href="/crm/import" className="shrink-0 rounded-md border border-gray-200 bg-white px-3 py-1.5 text-gray-700 hover:border-[#2E7D45]">
           Import CSV
         </Link>
@@ -173,6 +176,9 @@ export function CrmScreen({
             <p className="mt-1 text-sm text-gray-500">
               Add the businesses you&apos;re targeting and move them through the pipeline as you talk to them.
             </p>
+            <Link href="/crm/quick-add" className="mt-3 inline-block rounded-md bg-[#2E7D45] px-4 py-2 text-sm font-medium text-white">
+              Quick add your prospect list
+            </Link>
           </div>
         ) : (
           <ul className="divide-y divide-gray-100 rounded-xl border border-gray-200 bg-white">

@@ -230,8 +230,8 @@ export function TodayScreen({
         <H2
           right={
             <div className="flex gap-3 text-xs font-medium text-[#2E7D45]">
-              <Link href="/crm?new=1" className="inline-flex items-center gap-0.5">
-                <Plus className="h-3.5 w-3.5" /> Lead
+              <Link href="/crm/quick-add" className="inline-flex items-center gap-0.5">
+                <Plus className="h-3.5 w-3.5" /> Leads
               </Link>
               <Link href="/my-tasks">My tasks</Link>
             </div>

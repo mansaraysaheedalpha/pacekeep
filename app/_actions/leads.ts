@@ -266,7 +266,7 @@ export async function importLeadsAction(
   const session = await getCurrentSession();
   const parsed = importLeadsSchema.safeParse(raw);
   if (!parsed.success) return { ok: false, fieldErrors: { form: "The file has no usable rows." } };
-  const { rows, skipDuplicates } = parsed.data;
+  const { rows, skipDuplicates, via } = parsed.data;
   const ownerId = await resolveOwner(session.workspaceId, parsed.data.ownerId);
 
   const existing = skipDuplicates
@@ -322,6 +322,7 @@ export async function importLeadsAction(
           workspaceId: session.workspaceId,
           userId: session.userId,
           kind: "imported",
+          body: via === "quick_add" ? "Added with Quick add." : "Imported from a spreadsheet (CSV).",
         },
       });
     });

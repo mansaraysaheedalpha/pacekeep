@@ -70,6 +70,8 @@ export const importLeadsSchema = z.object({
   rows: z.array(importLeadRowSchema).min(1).max(1000),
   ownerId: z.string().optional(),
   skipDuplicates: z.boolean().default(true),
+  // Where the rows came from, shown on each lead's timeline.
+  via: z.enum(["csv", "quick_add"]).default("csv"),
 });
 export type ImportLeadsInput = z.input<typeof importLeadsSchema>;
 
