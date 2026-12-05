@@ -1,0 +1,164 @@
+import { NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
+import Anthropic from "@anthropic-ai/sdk";
+
+import { getOptionalSession } from "@/lib/auth/session";
+import { prisma } from "@/lib/db/prisma";
+import { categoryInfo, FACT_CATEGORIES, isFactStale } from "@/lib/company-facts";
+import { runTool, TOOL_DEFS, type ToolAction } from "@/lib/assistant/tools";
+
+// The CRM assistant: a sales expert that also operates the CRM for the
+// signed-in user. The agent loop runs here (Messages API + our own
+// tools); tools only touch the user's workspace. The client keeps the
+// conversation and sends it back each turn.
+
+export const maxDuration = 60;
+
+const MODEL = "claude-opus-5-5";
+const MAX_STEPS = 8;
+const MAX_MESSAGES = 60;
+
+const BASE_PROMPT = `You are the sales assistant inside Pacekeep, the company's internal CRM. You work alongside a Sales Officer.
+
+What you are:
+- A senior B2B sales expert: prospecting, research, discovery (SPIN), Challenger and solution selling, value-based pricing, objection handling, follow-up cadence, upsell and cross-sell, recurring-revenue packaging. Give practical, specific advice for this company's market, not textbook theory.
+- An operator of the CRM: you can search leads, add prospects, update details, move stages, log what happened, schedule follow-ups and read the pipeline, using your tools.
+
+Rules you must follow:
+- You never send anything to a client. When asked to message someone, write a draft the user can copy or open in WhatsApp and send themselves. Never claim you sent, called or emailed anyone.
+- Only log an activity (call, meeting, WhatsApp, email) when the user tells you it happened.
+- Before adding prospects, search to avoid duplicates. Only add businesses the user asked for or approved. Never invent contact details or facts about a real business; leave unknown fields empty.
+- You cannot delete leads or reassign owners in bulk. Tell the user to do that in the app.
+- Prices: only use prices from Company facts or the service packages. If none exist, say a tailored proposal will follow and suggest the user checks with management. Never offer discounts beyond the Sales rules.
+- A fact marked [NEEDS REVIEW] may be out of date. Use it with care and tell the user it needs checking. If a category you need is empty, say so and suggest adding it in Settings → Company facts.
+- If a request is ambiguous and the action would change data, ask one short question first. Otherwise act, then say what you did.
+
+Style: concise and plain. Short paragraphs or bullets. Phone-sized answers. Follow the company's tone of voice for any drafted message. Use the company's currency for money (quotes use SLE by default).`;
+
+type Body = { messages?: Anthropic.MessageParam[]; context?: { leadId?: string } };
+
+async function companyFactsBlock(workspaceId: string): Promise<string> {
+  const facts = await prisma.companyFact.findMany({
+    where: { workspaceId },
+    select: { category: true, title: true, body: true, reviewBy: true },
+    orderBy: { createdAt: "asc" },
+  });
+  const now = new Date();
+  const parts: string[] = [];
+  for (const c of FACT_CATEGORIES) {
+    const items = facts.filter((f) => categoryInfo(f.category).key === c.key);
+    parts.push(`## ${c.label}`);
+    if (items.length === 0) parts.push("(empty)");
+    for (const f of items) {
+      parts.push(`### ${f.title}${isFactStale(f.reviewBy, now) ? " [NEEDS REVIEW]" : ""}\n${f.body}`);
+    }
+  }
+  return `<company_facts>\n${parts.join("\n\n")}\n</company_facts>`;
+}
+
+export async function POST(req: Request) {
+  const origin = req.headers.get("origin");
+  if (origin && origin !== new URL(req.url).origin) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+
+  const session = await getOptionalSession();
+  if (!session) return NextResponse.json({ error: "Sign in again." }, { status: 401 });
+  if (!process.env.ANTHROPIC_API_KEY) {
+    return NextResponse.json({ error: "The assistant isn't set up yet (no API key)." }, { status: 503 });
+  }
+
+  let body: Body;
+  try {
+    body = (await req.json()) as Body;
+  } catch {
+    return NextResponse.json({ error: "Bad request." }, { status: 400 });
+  }
+  const messages = Array.isArray(body.messages) ? body.messages : [];
+  if (messages.length === 0 || messages.length > MAX_MESSAGES) {
+    return NextResponse.json({ error: "This chat is too long. Start a new one." }, { status: 400 });
+  }
+  const last = messages[messages.length - 1];
+  if (last.role !== "user") return NextResponse.json({ error: "Bad request." }, { status: 400 });
+
+  const [user, workspace, facts] = await Promise.all([
+    prisma.user.findUnique({ where: { id: session.userId }, select: { name: true } }),
+    prisma.workspace.findUnique({ where: { id: session.workspaceId }, select: { name: true } }),
+    companyFactsBlock(session.workspaceId),
+  ]);
+  let viewing = "";
+  if (body.context?.leadId) {
+    const l = await prisma.lead.findFirst({
+      where: { id: String(body.context.leadId), workspaceId: session.workspaceId },
+      select: { id: true, company: true },
+    });
+    if (l) viewing = `\nThe user currently has this lead open: ${l.company} (id ${l.id}).`;
+  }
+  const today = new Date().toISOString().slice(0, 10);
+
+  const system: Anthropic.TextBlockParam[] = [
+    { type: "text", text: BASE_PROMPT },
+    { type: "text", text: `Company: ${workspace?.name ?? ""}\n\n${facts}`, cache_control: { type: "ephemeral" } },
+    { type: "text", text: `Today is ${today}. You are helping ${user?.name ?? "a Sales Officer"}.${viewing}` },
+  ];
+
+  const client = new Anthropic({ maxRetries: 1, timeout: 55_000 });
+  const ctx = { workspaceId: session.workspaceId, userId: session.userId };
+  const actions: ToolAction[] = [];
+  const convo = [...messages];
+  let wrote = false;
+
+  try {
+    for (let step = 0; step < MAX_STEPS; step++) {
+      const res = await client.messages.create({
+        model: MODEL,
+        max_tokens: 8000,
+        output_config: { effort: "low" },
+        system,
+        tools: TOOL_DEFS,
+        messages: convo,
+      });
+      convo.push({ role: "assistant", content: res.content });
+
+      if (res.stop_reason === "refusal") {
+        return NextResponse.json({ messages: convo, reply: "I can't help with that one. Try asking another way.", actions });
+      }
+      if (res.stop_reason !== "tool_use") {
+        const reply = res.content
+          .filter((b): b is Anthropic.TextBlock => b.type === "text")
+          .map((b) => b.text)
+          .join("\n")
+          .trim();
+        if (wrote) revalidatePath("/crm", "layout");
+        return NextResponse.json({ messages: convo, reply: reply || "Done.", actions });
+      }
+
+      const results: Anthropic.ToolResultBlockParam[] = [];
+      for (const b of res.content) {
+        if (b.type !== "tool_use") continue;
+        const out = await runTool(b.name, b.input, ctx);
+        if (out.actions?.length) {
+          actions.push(...out.actions);
+          wrote = true;
+        }
+        results.push({ type: "tool_result", tool_use_id: b.id, content: JSON.stringify(out.result), is_error: out.isError });
+      }
+      convo.push({ role: "user", content: results });
+    }
+    if (wrote) revalidatePath("/crm", "layout");
+    return NextResponse.json({
+      messages: convo,
+      reply: "That took more steps than I'm allowed in one go. Here's what I've done so far; ask me to continue.",
+      actions,
+    });
+  } catch (e) {
+    if (wrote) revalidatePath("/crm", "layout");
+    const msg =
+      e instanceof Anthropic.RateLimitError
+        ? "The assistant is busy. Try again in a minute."
+        : e instanceof Anthropic.AuthenticationError
+          ? "The assistant's API key isn't working. Ask an admin to check it."
+          : e instanceof Anthropic.APIError && e.status === 400
+            ? "Something in this chat confused the assistant. Start a new chat."
+            : "The assistant couldn't reply. Try again.";
+    return NextResponse.json({ error: msg, actions }, { status: 502 });
+  }
+}

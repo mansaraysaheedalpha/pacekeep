@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, FileText, FolderKanban, Mail, MessageCircle, Pencil, Phone, Plus, Trash2 } from "lucide-react";
+import { AssistantButton } from "./assistant-button";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -454,6 +455,7 @@ export function LeadDetailScreen({
           </Button>
         </div>
       </Sheet>
+      <AssistantButton leadId={lead.id} />
     </main>
   );
 }
