@@ -62,6 +62,8 @@ export type TodayData = {
   postableTeams: { id: string; name: string }[];
   canPostToEveryone: boolean;
   company: CompanyView | null;
+  // Admins only: company facts past their review date.
+  staleFacts: number;
 };
 
 export async function getTodayData(params: {
@@ -198,6 +200,7 @@ export async function getTodayData(params: {
     postableTeams,
     canPostToEveryone: isAdmin,
     company: isAdmin ? await getCompanyView(ws, today, weekStart) : null,
+    staleFacts: isAdmin ? await prisma.companyFact.count({ where: { workspaceId: ws, reviewBy: { lt: now } } }) : 0,
   };
 }
 

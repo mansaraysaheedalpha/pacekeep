@@ -257,6 +257,14 @@ export function TodayScreen({
         )}
       </section>
 
+      {data.staleFacts > 0 ? (
+        <Link
+          href="/settings/company-facts"
+          className="mt-4 block rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900"
+        >
+          {data.staleFacts === 1 ? "1 company fact needs" : `${data.staleFacts} company facts need`} a review ›
+        </Link>
+      ) : null}
       <Announcements items={data.announcements} teams={data.postableTeams} canPostToEveryone={data.canPostToEveryone} />
 
       {/* Your week: one line */}
