@@ -90,7 +90,14 @@ export async function POST(req: Request) {
   } catch {
     return NextResponse.json({ error: "Bad request." }, { status: 400 });
   }
-  const messages = Array.isArray(body.messages) ? body.messages : [];
+  // Thinking from earlier turns is signed against the context it was
+  // written in (which includes Company facts). If facts changed since,
+  // the API rejects it, and it isn't used for past turns anyway: drop it.
+  const messages = (Array.isArray(body.messages) ? body.messages : []).map((m) =>
+    m.role === "assistant" && Array.isArray(m.content)
+      ? { ...m, content: m.content.filter((b) => b.type !== "thinking" && b.type !== "redacted_thinking") }
+      : m,
+  ).filter((m) => !(Array.isArray(m.content) && m.content.length === 0));
   if (messages.length === 0 || messages.length > MAX_MESSAGES) {
     return NextResponse.json({ error: "This chat is too long. Start a new one." }, { status: 400 });
   }
