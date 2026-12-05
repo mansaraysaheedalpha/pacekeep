@@ -63,6 +63,47 @@ Style: concise and plain. Short paragraphs or bullets. Phone-sized answers. Foll
 
 type Body = { messages?: Anthropic.MessageParam[]; context?: { leadId?: string } };
 
+const TIME_BUDGET_MS = 52_000;
+const OUT_OF_TIME = 'I ran out of time for this step. What I\'ve done so far is saved. Say "continue" and I\'ll carry on.';
+const KEEP_MESSAGES = 40;
+const MAX_HISTORY_CHARS = 400_000;
+
+// Long chats: keep the most recent part. Cut only at a plain user message,
+// so tool calls and their results stay together.
+function trimHistory(messages: Anthropic.MessageParam[]): Anthropic.MessageParam[] {
+  const size = (ms: Anthropic.MessageParam[]) => JSON.stringify(ms).length;
+  if (messages.length <= MAX_MESSAGES && size(messages) <= MAX_HISTORY_CHARS) return messages;
+  for (let i = 1; i < messages.length; i++) {
+    const m = messages[i];
+    if (m.role !== "user" || typeof m.content !== "string") continue;
+    const rest = messages.slice(i);
+    if (rest.length <= KEEP_MESSAGES && size(rest) <= MAX_HISTORY_CHARS) {
+      return [{ role: "user", content: `(Earlier parts of this chat were trimmed to keep it fast.)\n\n${m.content}` }, ...rest.slice(1)];
+    }
+  }
+  return [messages[messages.length - 1]];
+}
+
+// Text-only copy of a chat (drops tool calls, results and web data).
+function plainHistory(messages: Anthropic.MessageParam[]): Anthropic.MessageParam[] {
+  const out: Anthropic.MessageParam[] = [];
+  for (const m of messages) {
+    const text =
+      typeof m.content === "string"
+        ? m.content
+        : m.content
+            .filter((b): b is Anthropic.TextBlockParam => b.type === "text")
+            .map((b) => b.text)
+            .join("\n");
+    if (!text.trim()) continue;
+    const prev = out[out.length - 1];
+    if (prev && prev.role === m.role) prev.content = `${prev.content as string}\n\n${text}`;
+    else out.push({ role: m.role, content: text });
+  }
+  while (out.length && out[0].role !== "user") out.shift();
+  return out;
+}
+
 export async function POST(req: Request) {
   const origin = req.headers.get("origin");
   if (origin && origin !== new URL(req.url).origin) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
@@ -87,11 +128,13 @@ export async function POST(req: Request) {
       ? { ...m, content: m.content.filter((b) => b.type !== "thinking" && b.type !== "redacted_thinking") }
       : m,
   ).filter((m) => !(Array.isArray(m.content) && m.content.length === 0));
-  if (messages.length === 0 || messages.length > MAX_MESSAGES) {
-    return NextResponse.json({ error: "This chat is too long. Start a new one." }, { status: 400 });
-  }
+  if (messages.length === 0) return NextResponse.json({ error: "Bad request." }, { status: 400 });
   const last = messages[messages.length - 1];
   if (last.role !== "user") return NextResponse.json({ error: "Bad request." }, { status: 400 });
+  if (typeof last.content === "string" && last.content.length > 8000) {
+    return NextResponse.json({ error: "That message is too long. Keep it under 8,000 characters." }, { status: 400 });
+  }
+  const trimmed = trimHistory(messages);
 
   const [user, workspace, facts] = await Promise.all([
     prisma.user.findUnique({ where: { id: session.userId }, select: { name: true } }),
@@ -117,7 +160,7 @@ export async function POST(req: Request) {
     },
   ];
 
-  const client = new Anthropic({ maxRetries: 1, timeout: 55_000 });
+  const client = new Anthropic({ maxRetries: 1 });
   const ctx = { workspaceId: session.workspaceId, userId: session.userId, isAdmin: session.role === "admin" };
   const tools: Anthropic.ToolUnion[] = [
     ...TOOL_DEFS,
@@ -125,20 +168,49 @@ export async function POST(req: Request) {
     { type: "web_fetch_20260209", name: "web_fetch", max_content_tokens: 20000 },
   ];
   const actions: ToolAction[] = [];
-  const convo = [...messages];
+  const convo = [...trimmed];
+  const started = Date.now();
   let wrote = false;
+  let retriedPlain = false;
 
   try {
     for (let step = 0; step < MAX_STEPS; step++) {
-      const res = await client.messages.create({
-        model: MODEL,
-        max_tokens: 8000,
-        output_config: { effort: "low" },
-        system,
-        tools,
-        messages: convo,
-      });
-      convo.push({ role: "assistant", content: res.content });
+      // Vercel stops the request at 60s. Leave room to reply; the user can
+      // say "continue" and the saved conversation picks up from here.
+      const left = TIME_BUDGET_MS - (Date.now() - started);
+      if (step > 0 && left < 15_000) {
+        if (wrote) revalidatePath("/crm", "layout");
+        return NextResponse.json({ messages: convo, reply: OUT_OF_TIME, actions });
+      }
+      let res: Anthropic.Message;
+      try {
+        res = await client.messages.create(
+          { model: MODEL, max_tokens: 8000, output_config: { effort: "low" }, system, tools, messages: convo },
+          { timeout: Math.max(10_000, left) },
+        );
+      } catch (e) {
+        // A broken history (e.g. an interrupted tool call) gives a 400.
+        // Retry once with a plain-text copy of the chat before giving up.
+        if (step === 0 && !retriedPlain && e instanceof Anthropic.BadRequestError) {
+          retriedPlain = true;
+          const plain = plainHistory(convo);
+          convo.length = 0;
+          convo.push(...plain);
+          step--;
+          continue;
+        }
+        // Out of time or connection lost after doing some work: keep what
+        // was done so it isn't repeated, and let the user continue.
+        if (step > 0 && (e instanceof Anthropic.APIConnectionError || e instanceof Anthropic.InternalServerError)) {
+          if (wrote) revalidatePath("/crm", "layout");
+          return NextResponse.json({ messages: convo, reply: OUT_OF_TIME, actions });
+        }
+        throw e;
+      }
+      // A reply cut off mid tool call can't be continued; drop the partial call.
+      const content =
+        res.stop_reason === "max_tokens" ? res.content.filter((b) => b.type !== "tool_use" && b.type !== "server_tool_use") : res.content;
+      convo.push({ role: "assistant", content: content.length ? content : [{ type: "text", text: "(cut short)" }] });
 
       if (res.stop_reason === "refusal") {
         return NextResponse.json({ messages: convo, reply: "I can't help with that one. Try asking another way.", actions });
@@ -152,7 +224,8 @@ export async function POST(req: Request) {
           .join("\n")
           .trim();
         if (wrote) revalidatePath("/crm", "layout");
-        return NextResponse.json({ messages: convo, reply: reply || "Done.", actions });
+        const cut = res.stop_reason === "max_tokens" ? '\n\n(My reply was cut short. Say "continue" for the rest.)' : "";
+        return NextResponse.json({ messages: convo, reply: (reply || "Done.") + cut, actions });
       }
 
       const results: Anthropic.ToolResultBlockParam[] = [];
@@ -177,8 +250,10 @@ export async function POST(req: Request) {
     console.error("[assistant]", e);
     if (wrote) revalidatePath("/crm", "layout");
     const msg =
-      e instanceof Anthropic.RateLimitError
-        ? "The assistant is busy. Try again in a minute."
+      e instanceof Anthropic.RateLimitError || (e instanceof Anthropic.APIError && e.status === 529)
+        ? "The assistant is busy right now. Try again in a minute."
+        : e instanceof Anthropic.APIConnectionError
+          ? "The assistant took too long to answer. Press Retry, or ask for something smaller."
         : e instanceof Anthropic.AuthenticationError
           ? "The assistant's API key isn't working. Ask an admin to check it."
           : e instanceof Anthropic.APIError && e.status === 400

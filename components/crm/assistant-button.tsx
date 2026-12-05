@@ -1,9 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Copy, History, MessageCircle, Plus, Send, Sparkles, Trash2, X } from "lucide-react";
+import { ArrowLeft, Copy, History, MessageCircle, Plus, RotateCcw, Send, Sparkles, Square, Trash2, X } from "lucide-react";
 
 import { showToast } from "@/components/ui/toast";
 
@@ -24,7 +24,9 @@ type Action = {
   text?: string;
   opened?: boolean;
 };
-type Bubble = { role: "user" | "assistant"; text: string; actions?: Action[]; error?: boolean };
+type Bubble = { role: "user" | "assistant"; text: string; actions?: Action[]; error?: boolean; retry?: boolean };
+
+const MAX_INPUT = 8000;
 type Saved = { id: string; title: string; api: ApiMessage[]; bubbles: Bubble[] };
 type ChatSummary = { id: string; title: string; updatedAt: string };
 
@@ -109,6 +111,7 @@ export function AssistantButton({ leadId }: { leadId?: string }) {
   const [chats, setChats] = useState<ChatSummary[] | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const abortRef = useRef<AbortController | null>(null);
   const stateRef = useRef(state);
   stateRef.current = state;
 
@@ -148,20 +151,43 @@ export function AssistantButton({ leadId }: { leadId?: string }) {
       const withUser: Saved = { ...base, title, bubbles: [...base.bubbles, { role: "user", text: t }] };
       setState(withUser);
       setText("");
+      const fail = (text: string, actions?: Action[]): Saved => ({
+        ...withUser,
+        bubbles: [...withUser.bubbles, { role: "assistant", text, actions, error: true, retry: true }],
+      });
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        const next = fail("You're offline. Check your connection, then press Retry.");
+        setState(next);
+        persist(next);
+        return;
+      }
       setBusy(true);
+      const ctrl = new AbortController();
+      abortRef.current = ctrl;
+      // The server gives up at ~55s; don't wait forever if the network hangs.
+      const timer = setTimeout(() => ctrl.abort("timeout"), 75_000);
       let next: Saved = withUser;
       try {
         const res = await fetch("/api/assistant", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ messages: api, context: leadId ? { leadId } : undefined }),
+          signal: ctrl.signal,
         });
-        const data = (await res.json()) as { messages?: ApiMessage[]; reply?: string; actions?: Action[]; error?: string };
-        if (!res.ok || !data.messages) {
-          next = {
-            ...withUser,
-            bubbles: [...withUser.bubbles, { role: "assistant", text: data.error ?? "Something went wrong.", actions: data.actions, error: true }],
-          };
+        let data: { messages?: ApiMessage[]; reply?: string; actions?: Action[]; error?: string } = {};
+        try {
+          data = await res.json();
+        } catch {
+          /* non-JSON (e.g. a gateway timeout page) */
+        }
+        if (res.status === 401) {
+          next = fail("You've been signed out. Refresh the page and sign in again; this chat is saved.");
+        } else if (!res.ok || !data.messages) {
+          next = fail(
+            data.error ??
+              (res.status === 504 ? "That took too long. Press Retry, or ask for something smaller." : "Something went wrong. Press Retry."),
+            data.actions,
+          );
         } else {
           next = {
             ...withUser,
@@ -171,8 +197,16 @@ export function AssistantButton({ leadId }: { leadId?: string }) {
         }
         if (data.actions?.some((a) => a.kind !== "whatsapp")) router.refresh();
       } catch {
-        next = { ...withUser, bubbles: [...withUser.bubbles, { role: "assistant", text: "You seem to be offline. Try again.", error: true }] };
+        const reason = ctrl.signal.aborted ? ctrl.signal.reason : null;
+        next =
+          reason === "stopped"
+            ? { ...withUser, bubbles: [...withUser.bubbles, { role: "assistant", text: "Stopped. If I'd already started changing something, it may have gone through; check before trying again.", retry: true }] }
+            : reason === "timeout"
+              ? fail("No reply after more than a minute. Press Retry, or ask for something smaller.")
+              : fail("Couldn't reach the assistant. Check your connection, then press Retry.");
       } finally {
+        clearTimeout(timer);
+        abortRef.current = null;
         setState(next);
         persist(next);
         setBusy(false);
@@ -186,6 +220,7 @@ export function AssistantButton({ leadId }: { leadId?: string }) {
     function onAsk(e: Event) {
       const t = (e as CustomEvent<{ text: string }>).detail?.text;
       if (!t) return;
+      abortRef.current?.abort("stopped");
       setOpen(true);
       setView("chat");
       void send(t, fresh());
@@ -289,6 +324,43 @@ export function AssistantButton({ leadId }: { leadId?: string }) {
     await fetch(`/api/assistant/chats/${id}`, { method: "DELETE" }).catch(() => {});
     setChats((cs) => cs?.filter((c) => c.id !== id) ?? null);
     if (state.id === id) setState(fresh());
+  }
+
+  // Grow the input with its content, up to ~40% of the screen, then scroll.
+  useLayoutEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, Math.round(window.innerHeight * 0.4))}px`;
+  }, [text, open, view]);
+
+  // Escape closes the chat (unless a reply is on its way).
+  useEffect(() => {
+    if (!open) return;
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape" && !busy) setOpen(false);
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, busy]);
+
+  function stop() {
+    abortRef.current?.abort("stopped");
+  }
+
+  // Resend the last message after an error (the failed turn never reached
+  // the saved conversation, so it's safe to send again).
+  function retry() {
+    const s = stateRef.current;
+    let u = -1;
+    for (let k = s.bubbles.length - 1; k >= 0; k--) {
+      if (s.bubbles[k].role === "user") {
+        u = k;
+        break;
+      }
+    }
+    if (u < 0 || busy) return;
+    void send(s.bubbles[u].text, { ...s, bubbles: s.bubbles.slice(0, u) });
   }
 
   function newChat() {
@@ -448,10 +520,19 @@ export function AssistantButton({ leadId }: { leadId?: string }) {
                               <Copy className="h-3 w-3" /> Copy
                             </button>
                           ) : null}
+                          {b.retry && i === state.bubbles.length - 1 && !busy ? (
+                            <button
+                              type="button"
+                              onClick={retry}
+                              className="mt-2 flex items-center gap-1 rounded-md border border-gray-200 px-2 py-1 text-xs font-medium text-gray-700 hover:border-[#2E7D45]"
+                            >
+                              <RotateCcw className="h-3 w-3" /> Retry
+                            </button>
+                          ) : null}
                         </div>
                       </li>
                     ))}
-                    {busy ? <li className="text-sm text-gray-500">Working on it…</li> : null}
+                    {busy ? <li className="animate-pulse text-sm text-gray-500">Working on it… (searching the web can take up to a minute)</li> : null}
                   </ul>
                 )}
                 <div ref={endRef} />
@@ -464,29 +545,50 @@ export function AssistantButton({ leadId }: { leadId?: string }) {
                 }}
                 className="mx-auto flex w-full max-w-screen-sm items-end gap-2 border-t border-gray-200 bg-white px-3 py-3"
               >
-                <textarea
-                  ref={inputRef}
-                  value={text}
-                  onChange={(e) => setText(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.shiftKey) {
-                      e.preventDefault();
-                      if (!busy) void send(text);
-                    }
-                  }}
-                  rows={Math.min(5, Math.max(1, text.split("\n").length))}
-                  maxLength={8000}
-                  placeholder="Ask or tell me what to do…"
-                  className="min-h-[44px] flex-1 resize-none rounded-xl border border-gray-300 px-3 py-2.5 text-base"
-                />
-                <button
-                  type="submit"
-                  disabled={busy || !text.trim()}
-                  aria-label="Send"
-                  className="grid h-11 w-11 place-items-center rounded-full bg-[#2E7D45] text-white disabled:opacity-40"
-                >
-                  <Send className="h-5 w-5" />
-                </button>
+                <div className="relative flex-1">
+                  <textarea
+                    ref={inputRef}
+                    value={text}
+                    onChange={(e) => setText(e.target.value.slice(0, MAX_INPUT))}
+                    onKeyDown={(e) => {
+                      // Enter sends on a keyboard; on phones Enter adds a new line and the button sends.
+                      const touch = typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches;
+                      if (e.key === "Enter" && !e.shiftKey && !touch && !e.nativeEvent.isComposing) {
+                        e.preventDefault();
+                        if (!busy) void send(text);
+                      }
+                    }}
+                    rows={1}
+                    maxLength={MAX_INPUT}
+                    placeholder="Ask or tell me what to do…"
+                    aria-label="Message the assistant"
+                    className="block max-h-[40vh] min-h-[44px] w-full resize-none overflow-y-auto rounded-xl border border-gray-300 px-3 py-2.5 text-base leading-6"
+                  />
+                  {text.length > MAX_INPUT - 1000 ? (
+                    <span className={`absolute bottom-1 right-2 text-[10px] ${text.length >= MAX_INPUT ? "text-red-600" : "text-gray-400"}`}>
+                      {text.length}/{MAX_INPUT}
+                    </span>
+                  ) : null}
+                </div>
+                {busy ? (
+                  <button
+                    type="button"
+                    onClick={stop}
+                    aria-label="Stop"
+                    className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-gray-800 text-white"
+                  >
+                    <Square className="h-4 w-4 fill-current" />
+                  </button>
+                ) : (
+                  <button
+                    type="submit"
+                    disabled={!text.trim()}
+                    aria-label="Send"
+                    className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[#2E7D45] text-white disabled:opacity-40"
+                  >
+                    <Send className="h-5 w-5" />
+                  </button>
+                )}
               </form>
             </>
           )}
