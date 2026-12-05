@@ -62,7 +62,7 @@ export const ACTIVITY_LABEL: Record<string, string> = {
   quote_created: "Quote created",
   quote_status_changed: "Quote updated",
   project_started: "Delivery project started",
-  imported: "Imported from spreadsheet",
+  imported: "Added to the CRM",
 };
 
 export const INDUSTRY_SUGGESTIONS = [
