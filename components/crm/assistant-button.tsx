@@ -12,7 +12,7 @@ import { showToast } from "@/components/ui/toast";
 // sessionStorage, so it survives navigating between CRM pages.
 
 type ApiMessage = { role: "user" | "assistant"; content: unknown };
-type Action = { label: string; href: string };
+type Action = { label: string; href: string; undoId?: string; undone?: boolean };
 type Bubble = { role: "user" | "assistant"; text: string; actions?: Action[]; error?: boolean };
 type Saved = { api: ApiMessage[]; bubbles: Bubble[] };
 
@@ -127,6 +127,34 @@ export function AssistantButton({ leadId }: { leadId?: string }) {
     }
   }
 
+  async function undo(bubbleIdx: number, actionIdx: number) {
+    const a = state.bubbles[bubbleIdx]?.actions?.[actionIdx];
+    if (!a?.undoId || a.undone) return;
+    try {
+      const res = await fetch("/api/assistant/undo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: a.undoId }),
+      });
+      const data = (await res.json()) as { ok?: boolean; message?: string; error?: string };
+      if (!res.ok) return showToast({ kind: "error", message: data.error ?? "Couldn't undo that." });
+      showToast({ kind: "success", message: data.message ?? "Undone." });
+      setState((s) => ({
+        api: [
+          ...s.api,
+          { role: "user", content: `[I pressed Undo on: ${a.label}. That change has been reversed.]` },
+          { role: "assistant", content: "Noted, that change is reversed." },
+        ],
+        bubbles: s.bubbles.map((b, i) =>
+          i !== bubbleIdx ? b : { ...b, actions: b.actions?.map((x, j) => (j === actionIdx ? { ...x, undone: true } : x)) },
+        ),
+      }));
+      router.refresh();
+    } catch {
+      showToast({ kind: "error", message: "You seem to be offline. Try again." });
+    }
+  }
+
   function reset() {
     setState({ api: [], bubbles: [] });
     inputRef.current?.focus();
@@ -164,8 +192,9 @@ export function AssistantButton({ leadId }: { leadId?: string }) {
             {state.bubbles.length === 0 ? (
               <div className="text-sm text-gray-600">
                 <p>
-                  I can find and add prospects, update leads, move stages, schedule follow-ups, draft messages and help with sales
-                  strategy. I never send anything for you; you review and send.
+                  I can find and add prospects, research businesses on the web, update leads, move stages, schedule follow-ups,
+                  draft messages, keep Company facts up to date and help with sales strategy. I never send anything for you; you
+                  review and send. Anything I change can be undone.
                 </p>
                 <div className="mt-4 flex flex-col gap-2">
                   {suggestions.map((s) => (
@@ -195,10 +224,23 @@ export function AssistantButton({ leadId }: { leadId?: string }) {
                       {b.actions?.length ? (
                         <ul className="mt-2 space-y-1 border-t border-gray-100 pt-2">
                           {b.actions.map((a, j) => (
-                            <li key={j}>
-                              <Link href={a.href} onClick={() => setOpen(false)} className="text-xs font-medium text-[#2E7D45]">
-                                ✓ {a.label} ›
-                              </Link>
+                            <li key={j} className="flex items-center gap-2">
+                              {a.undone ? (
+                                <span className="min-w-0 flex-1 text-xs text-gray-400 line-through">{a.label}</span>
+                              ) : (
+                                <Link href={a.href} onClick={() => setOpen(false)} className="min-w-0 flex-1 text-xs font-medium text-[#2E7D45]">
+                                  ✓ {a.label} ›
+                                </Link>
+                              )}
+                              {a.undoId ? (
+                                a.undone ? (
+                                  <span className="text-xs text-gray-400">Undone</span>
+                                ) : (
+                                  <button type="button" onClick={() => void undo(i, j)} className="shrink-0 rounded border border-gray-200 px-2 py-0.5 text-xs text-gray-600 hover:border-red-300 hover:text-red-600">
+                                    Undo
+                                  </button>
+                                )
+                              ) : null}
                             </li>
                           ))}
                         </ul>

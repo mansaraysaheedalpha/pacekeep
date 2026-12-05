@@ -38,8 +38,9 @@ model User {
   leadActivity            LeadActivity[]
   createdQuotes           Quote[]                  @relation("QuoteCreatedBy")
 
-  announcements       Announcement[] @relation("AnnouncementAuthor")
-  companyFactsUpdated CompanyFact[]  @relation("CompanyFactUpdater")
+  announcements       Announcement[]    @relation("AnnouncementAuthor")
+  companyFactsUpdated CompanyFact[]     @relation("CompanyFactUpdater")
+  assistantActions    AssistantAction[]
 
   @@map("users")
 }
@@ -54,25 +55,26 @@ model Workspace {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
-  members         WorkspaceMember[]
-  joinCodes       WorkspaceJoinCode[]
-  plans           Plan[]
-  targets         Target[]
-  targetActivity  TargetActivity[]
-  notifications   Notification[]
-  tombstones      Tombstone[]
-  teams           Team[]
-  teamMembers     TeamMember[]
-  tasks           Task[]
-  taskAssignees   TaskAssignee[]
-  taskActivity    TaskActivity[]
-  leads           Lead[]
-  branding        WorkspaceBranding?
-  announcements   Announcement[]
-  companyFacts    CompanyFact[]
-  leadActivity    LeadActivity[]
-  servicePackages ServicePackage[]
-  quotes          Quote[]
+  members          WorkspaceMember[]
+  joinCodes        WorkspaceJoinCode[]
+  plans            Plan[]
+  targets          Target[]
+  targetActivity   TargetActivity[]
+  notifications    Notification[]
+  tombstones       Tombstone[]
+  teams            Team[]
+  teamMembers      TeamMember[]
+  tasks            Task[]
+  taskAssignees    TaskAssignee[]
+  taskActivity     TaskActivity[]
+  leads            Lead[]
+  branding         WorkspaceBranding?
+  announcements    Announcement[]
+  companyFacts     CompanyFact[]
+  assistantActions AssistantAction[]
+  leadActivity     LeadActivity[]
+  servicePackages  ServicePackage[]
+  quotes           Quote[]
 
   @@map("workspaces")
 }
@@ -773,4 +775,26 @@ model CompanyFact {
 
   @@index([workspaceId, category])
   @@map("company_facts")
+}
+
+// One row per change the AI assistant made, with what it replaced, so the
+// user can undo it. kind: lead_created | lead_updated | stage_changed |
+// activity_logged | follow_up_set | fact_created | fact_updated.
+model AssistantAction {
+  id          String    @id @default(cuid())
+  workspaceId String    @map("workspace_id")
+  userId      String?   @map("user_id")
+  kind        String
+  label       String
+  targetId    String    @map("target_id") // lead, activity or fact id
+  before      Json      @default("{}") @db.JsonB
+  after       Json      @default("{}") @db.JsonB
+  undoneAt    DateTime? @map("undone_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, createdAt])
+  @@map("assistant_actions")
 }
