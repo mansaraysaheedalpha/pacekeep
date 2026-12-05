@@ -49,7 +49,9 @@ export function AssistantButton({ leadId }: { leadId?: string }) {
   const endRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
-  useEffect(() => setState(load()), []);
+  useEffect(() => {
+    setState(load());
+  }, []);
   useEffect(() => {
     try {
       sessionStorage.setItem(KEY, JSON.stringify(state));
@@ -57,7 +59,11 @@ export function AssistantButton({ leadId }: { leadId?: string }) {
       /* storage full: keep in memory */
     }
   }, [state]);
-  useEffect(() => endRef.current?.scrollIntoView({ block: "end" }), [state.bubbles.length, busy, open]);
+  // Block body on purpose: newer Chrome returns a Promise from
+  // scrollIntoView, and React would treat a returned value as a cleanup.
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ block: "end" });
+  }, [state.bubbles.length, busy, open]);
 
   async function send(msg: string) {
     const t = msg.trim();
