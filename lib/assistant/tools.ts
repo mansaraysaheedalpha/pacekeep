@@ -7,6 +7,7 @@ import { prisma } from "@/lib/db/prisma";
 import { todayUtc } from "@/lib/date";
 import { isStale, LEAD_STAGES, OPEN_STAGES } from "@/lib/crm/constants";
 import { categoryInfo, FACT_CATEGORY_KEYS, isFactStale } from "@/lib/company-facts";
+import { whatsappChatUrl } from "@/lib/crm/constants";
 
 // The assistant's tools. Each one runs as the signed-in user, scoped to
 // their workspace, with the same rules as the app's own screens.
@@ -17,7 +18,16 @@ import { categoryInfo, FACT_CATEGORY_KEYS, isFactStale } from "@/lib/company-fac
 // Every write is recorded on the lead's timeline with payload.by = "assistant".
 
 export type ToolCtx = { workspaceId: string; userId: string; isAdmin: boolean };
-export type ToolAction = { label: string; href: string; undoId?: string };
+export type ToolAction = {
+  label: string;
+  href: string;
+  undoId?: string;
+  // "whatsapp": href opens WhatsApp with the draft; opening it logs the
+  // message on leadId's timeline.
+  kind?: "whatsapp";
+  leadId?: string;
+  text?: string;
+};
 type ToolOutput = { result: unknown; actions?: ToolAction[] };
 
 const BY = { by: "assistant" } as const;
@@ -160,6 +170,28 @@ export const TOOL_DEFS: Anthropic.Tool[] = [
     name: "list_service_packages",
     description: "The priced service packages set up in the CRM (used on quotes).",
     input_schema: { type: "object", additionalProperties: false, properties: {}, required: [] },
+  },
+  {
+    name: "save_lead_brief",
+    description:
+      "Save a research brief to a lead's timeline so the whole team sees it. Use after researching a lead. Keep it under ~250 words: what they do, likely problems, decision-maker, best-fit Tabempa service, opening angles, sources.",
+    input_schema: {
+      type: "object",
+      additionalProperties: false,
+      properties: { lead_id: { type: "string" }, brief: { type: "string" } },
+      required: ["lead_id", "brief"],
+    },
+  },
+  {
+    name: "prepare_whatsapp",
+    description:
+      "Give the user an 'Open in WhatsApp' button with a drafted message for a lead. This does NOT send it: the user reviews it in WhatsApp and presses Send. Also show the draft text in your reply.",
+    input_schema: {
+      type: "object",
+      additionalProperties: false,
+      properties: { lead_id: { type: "string" }, message: { type: "string" } },
+      required: ["lead_id", "message"],
+    },
   },
   {
     name: "list_company_facts",
@@ -447,6 +479,39 @@ const HANDLERS: Record<string, (ctx: ToolCtx, input: unknown) => Promise<ToolOut
       orderBy: { name: "asc" },
     });
     return { result: p };
+  },
+
+  async save_lead_brief(ctx, raw) {
+    const i = z.object({ lead_id: z.string(), brief: str(4000).min(1) }).parse(raw);
+    const lead = await findLead(ctx, i.lead_id);
+    if (!lead) return { result: { error: "Lead not found." } };
+    const act = await prisma.leadActivity.create({
+      data: {
+        leadId: lead.id, workspaceId: ctx.workspaceId, userId: ctx.userId, kind: "note",
+        body: `Research brief
+
+${i.brief}`, payload: { ...BY, type: "brief" },
+      },
+      select: { id: true },
+    });
+    const label = `Saved research brief on ${lead.company}`;
+    const undoId = await record(ctx, "activity_logged", label, act.id);
+    return { result: { ok: true }, actions: [{ label, href: leadHref(lead.id), undoId }] };
+  },
+
+  async prepare_whatsapp(ctx, raw) {
+    const i = z.object({ lead_id: z.string(), message: str(3000).min(1) }).parse(raw);
+    const lead = await prisma.lead.findFirst({
+      where: { id: i.lead_id, workspaceId: ctx.workspaceId },
+      select: { id: true, company: true, phone: true },
+    });
+    if (!lead) return { result: { error: "Lead not found." } };
+    const base = lead.phone ? whatsappChatUrl(lead.phone) : null;
+    const href = `${base ?? "https://wa.me/"}?text=${encodeURIComponent(i.message)}`;
+    return {
+      result: { ok: true, has_phone: Boolean(base), note: base ? "Button ready." : "No phone on this lead: WhatsApp will ask the user to pick the contact." },
+      actions: [{ label: `Open in WhatsApp · ${lead.company}`, href, kind: "whatsapp", leadId: lead.id, text: i.message }],
+    };
   },
 
   async list_company_facts(ctx) {

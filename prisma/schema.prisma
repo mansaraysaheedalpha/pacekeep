@@ -41,6 +41,7 @@ model User {
   announcements       Announcement[]    @relation("AnnouncementAuthor")
   companyFactsUpdated CompanyFact[]     @relation("CompanyFactUpdater")
   assistantActions    AssistantAction[]
+  assistantChats      AssistantChat[]
 
   @@map("users")
 }
@@ -72,6 +73,7 @@ model Workspace {
   announcements    Announcement[]
   companyFacts     CompanyFact[]
   assistantActions AssistantAction[]
+  assistantChats   AssistantChat[]
   leadActivity     LeadActivity[]
   servicePackages  ServicePackage[]
   quotes           Quote[]
@@ -797,4 +799,24 @@ model AssistantAction {
 
   @@index([workspaceId, createdAt])
   @@map("assistant_actions")
+}
+
+// Saved assistant conversations, private to their user. `messages` is the
+// API conversation (for continuing); `bubbles` is what the chat shows.
+// Chats untouched for 90 days are removed.
+model AssistantChat {
+  id          String   @id @default(cuid())
+  workspaceId String   @map("workspace_id")
+  userId      String   @map("user_id")
+  title       String
+  messages    Json     @db.JsonB
+  bubbles     Json     @db.JsonB
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, userId, updatedAt])
+  @@map("assistant_chats")
 }
