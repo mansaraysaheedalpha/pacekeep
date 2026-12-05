@@ -15,6 +15,8 @@ export const authConfig = {
       const isAuthed = !!auth?.user;
       const path = request.nextUrl.pathname;
       const isAuthPage = path === "/signin" || path === "/signup";
+      // Client share links for proposals are public (the token is the key).
+      if (path.startsWith("/p/")) return true;
 
       if (isAuthPage) {
         if (isAuthed) {

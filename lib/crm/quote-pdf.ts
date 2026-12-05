@@ -42,14 +42,14 @@ const SLATE = rgb(0.118, 0.161, 0.231);
 const GREY = rgb(0.353, 0.396, 0.467);
 const RULE = rgb(0.796, 0.835, 0.882);
 
-function hexToRgb(hex: string | null | undefined) {
+export function hexToRgb(hex: string | null | undefined) {
   const m = hex && /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex);
   if (!m) return rgb(0.18, 0.49, 0.27); // Pacekeep green
   return rgb(parseInt(m[1], 16) / 255, parseInt(m[2], 16) / 255, parseInt(m[3], 16) / 255);
 }
 
 // Standard PDF fonts only cover WinAnsi; replace what they can't draw.
-function clean(s: string): string {
+export function clean(s: string): string {
   return s
     .replace(/[‘’]/g, "'")
     .replace(/[“”]/g, '"')
@@ -59,7 +59,7 @@ function clean(s: string): string {
     .replace(/[^\x20-\x7E\xA0-\xFF\n]/g, "");
 }
 
-function wrap(text: string, font: PDFFont, size: number, width: number): string[] {
+export function wrap(text: string, font: PDFFont, size: number, width: number): string[] {
   const out: string[] = [];
   for (const para of clean(text).split("\n")) {
     let line = "";
@@ -76,7 +76,7 @@ function wrap(text: string, font: PDFFont, size: number, width: number): string[
   return out;
 }
 
-const fmtDate = (d: Date) =>
+export const fmtDate = (d: Date) =>
   d.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 
 export async function renderQuotePdf(q: QuotePdfInput): Promise<Uint8Array> {

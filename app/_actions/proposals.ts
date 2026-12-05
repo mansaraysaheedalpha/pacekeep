@@ -44,3 +44,6 @@ export async function setProposalStatusAction(id: string, to: "sent" | "accepted
 export async function newProposalVersionAction(id: string) {
   return safe(async () => svc.newVersion(await ctx(), id));
 }
+export async function setProposalSharingAction(id: string, mode: "on" | "off" | "reset") {
+  return safe(async () => svc.setSharing(await ctx(), id, mode));
+}

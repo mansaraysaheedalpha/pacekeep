@@ -179,3 +179,27 @@ describe("limited-offer slots", () => {
     expect(offerUsage(packages, items, "p0").find((g) => g.group === "Essentials")).toMatchObject({ used: 6 });
   });
 });
+
+import { offerNote, shareState } from "@/lib/proposals/logic";
+
+describe("shareState", () => {
+  const base = { status: "sent", shareEnabled: true, shareToken: "abcdefghijklmnopqrstuvwx", validUntil: new Date("2026-12-10") };
+  it("is ok while sent and valid", () => expect(shareState(base, new Date("2026-12-10T20:00:00Z"))).toBe("ok"));
+  it("expires after the valid-until day", () => expect(shareState(base, new Date("2026-12-11T00:00:01Z"))).toBe("expired"));
+  it("is off when disabled or no token", () => {
+    expect(shareState({ ...base, shareEnabled: false })).toBe("off");
+    expect(shareState({ ...base, shareToken: null })).toBe("off");
+  });
+  it("accepted stays visible; declined and drafts don't", () => {
+    expect(shareState({ ...base, status: "accepted" }, new Date("2027-06-01"))).toBe("ok");
+    expect(shareState({ ...base, status: "declined" })).toBe("unavailable");
+    expect(shareState({ ...base, status: "draft" })).toBe("unavailable");
+  });
+});
+
+describe("offerNote", () => {
+  it("describes the regular price after the offer", () => {
+    expect(offerNote({ offerGroup: "Founding", regularPrice: 120, regularAfterMonths: 12, billing: "monthly", rate: 1 }, "USD")).toBe("Founding rate; USD 120/month after 12 months");
+    expect(offerNote({ offerGroup: null, regularPrice: 120, regularAfterMonths: 12, billing: "monthly", rate: 1 }, "USD")).toBeNull();
+  });
+});
