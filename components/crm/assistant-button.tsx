@@ -30,6 +30,35 @@ const LEAD_SUGGESTIONS = [
   "Prepare me for a discovery meeting with them",
 ];
 
+// Light formatting for replies: **bold** and "# heading" lines become
+// bold text; everything else stays plain (whitespace is preserved by
+// the bubble). Built from React elements, so nothing is injected as HTML.
+function RichText({ text }: { text: string }) {
+  const lines = text.split("\n");
+  return (
+    <>
+      {lines.map((line, i) => {
+        const heading = /^#{1,6}\s+/.test(line);
+        const body = heading ? line.replace(/^#{1,6}\s+/, "") : line;
+        const parts = body.split(/(\*\*[^*]+\*\*)/g).map((p, j) =>
+          p.startsWith("**") && p.endsWith("**") && p.length > 4 ? <strong key={j}>{p.slice(2, -2)}</strong> : p,
+        );
+        return (
+          <span key={i}>
+            {heading ? <strong>{parts}</strong> : parts}
+            {i < lines.length - 1 ? "\n" : null}
+          </span>
+        );
+      })}
+    </>
+  );
+}
+
+// Plain text for Copy (WhatsApp uses *single* asterisks for bold).
+function plain(text: string): string {
+  return text.replace(/^#{1,6}\s+/gm, "").replace(/\*\*([^*]+)\*\*/g, "$1");
+}
+
 function load(): Saved {
   try {
     const s = sessionStorage.getItem(KEY);
@@ -162,7 +191,7 @@ export function AssistantButton({ leadId }: { leadId?: string }) {
                           : `whitespace-pre-wrap rounded-2xl border bg-white px-3 py-2 text-sm text-gray-900 ${b.error ? "border-red-200 text-red-700" : "border-gray-200"}`
                       }
                     >
-                      {b.text}
+                      {b.role === "assistant" ? <RichText text={b.text} /> : b.text}
                       {b.actions?.length ? (
                         <ul className="mt-2 space-y-1 border-t border-gray-100 pt-2">
                           {b.actions.map((a, j) => (
@@ -177,7 +206,7 @@ export function AssistantButton({ leadId }: { leadId?: string }) {
                       {b.role === "assistant" && !b.error ? (
                         <button
                           type="button"
-                          onClick={() => navigator.clipboard.writeText(b.text).then(() => showToast({ kind: "success", message: "Copied." }))}
+                          onClick={() => navigator.clipboard.writeText(plain(b.text)).then(() => showToast({ kind: "success", message: "Copied." }))}
                           className="mt-1 flex items-center gap-1 text-xs text-gray-400 hover:text-gray-700"
                         >
                           <Copy className="h-3 w-3" /> Copy
