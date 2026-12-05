@@ -38,7 +38,9 @@ model User {
   leadActivity            LeadActivity[]
   createdQuotes           Quote[]                  @relation("QuoteCreatedBy")
 
-  announcements Announcement[] @relation("AnnouncementAuthor")
+  announcements       Announcement[] @relation("AnnouncementAuthor")
+  companyFactsUpdated CompanyFact[]  @relation("CompanyFactUpdater")
+
   @@map("users")
 }
 
@@ -52,22 +54,23 @@ model Workspace {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
-  members        WorkspaceMember[]
-  joinCodes      WorkspaceJoinCode[]
-  plans          Plan[]
-  targets        Target[]
-  targetActivity TargetActivity[]
-  notifications  Notification[]
-  tombstones     Tombstone[]
-  teams          Team[]
-  teamMembers    TeamMember[]
-  tasks          Task[]
-  taskAssignees  TaskAssignee[]
-  taskActivity   TaskActivity[]
-  leads          Lead[]
-  branding       WorkspaceBranding?
-  announcements  Announcement[]
-  leadActivity   LeadActivity[]
+  members         WorkspaceMember[]
+  joinCodes       WorkspaceJoinCode[]
+  plans           Plan[]
+  targets         Target[]
+  targetActivity  TargetActivity[]
+  notifications   Notification[]
+  tombstones      Tombstone[]
+  teams           Team[]
+  teamMembers     TeamMember[]
+  tasks           Task[]
+  taskAssignees   TaskAssignee[]
+  taskActivity    TaskActivity[]
+  leads           Lead[]
+  branding        WorkspaceBranding?
+  announcements   Announcement[]
+  companyFacts    CompanyFact[]
+  leadActivity    LeadActivity[]
   servicePackages ServicePackage[]
   quotes          Quote[]
 
@@ -251,10 +254,10 @@ enum NotificationKind {
   workspace_digest_rollup
   lead_follow_up_due
   lead_stale
-
-  @@map("notification_kind")
   // Today screen: a message from management to everyone or one team.
   announcement
+
+  @@map("notification_kind")
 }
 
 model Notification {
@@ -422,6 +425,7 @@ model Team {
   targets   Target[]
 
   announcements Announcement[]
+
   @@unique([workspaceId, slug])
   @@index([workspaceId])
   @@map("teams")
@@ -510,10 +514,10 @@ model TaskAssignee {
   assignedBy  String?  @map("assigned_by")
   assignedAt  DateTime @default(now()) @map("assigned_at")
 
-  task       Task      @relation(fields: [taskId], references: [id], onDelete: Cascade)
-  workspace  Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  user       User      @relation("TaskAssigneeUser", fields: [userId], references: [id], onDelete: Cascade)
-  assigner   User?     @relation("TaskAssigneeAssignedBy", fields: [assignedBy], references: [id], onDelete: SetNull)
+  task      Task      @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User      @relation("TaskAssigneeUser", fields: [userId], references: [id], onDelete: Cascade)
+  assigner  User?     @relation("TaskAssigneeAssignedBy", fields: [assignedBy], references: [id], onDelete: SetNull)
 
   @@id([taskId, userId])
   @@index([userId])
@@ -585,26 +589,26 @@ enum LeadActivityKind {
 }
 
 model Lead {
-  id             String    @id @default(cuid())
-  workspaceId    String    @map("workspace_id")
-  company        String
-  contactName    String?   @map("contact_name")
-  phone          String?
-  email          String?
-  industry       String?
-  source         String?
-  stage          LeadStage @default(prospect)
-  value          Int?
-  ownerId        String?   @map("owner_id")
-  nextFollowUpOn DateTime? @map("next_follow_up_on") @db.Date
-  nextAction     String?   @map("next_action")
-  projectTargetId String?  @map("project_target_id")
-  notes          String?
-  lostReason     String?   @map("lost_reason")
-  closedAt       DateTime? @map("closed_at")
-  createdBy      String?   @map("created_by")
-  createdAt      DateTime  @default(now()) @map("created_at")
-  updatedAt      DateTime  @updatedAt @map("updated_at")
+  id              String    @id @default(cuid())
+  workspaceId     String    @map("workspace_id")
+  company         String
+  contactName     String?   @map("contact_name")
+  phone           String?
+  email           String?
+  industry        String?
+  source          String?
+  stage           LeadStage @default(prospect)
+  value           Int?
+  ownerId         String?   @map("owner_id")
+  nextFollowUpOn  DateTime? @map("next_follow_up_on") @db.Date
+  nextAction      String?   @map("next_action")
+  projectTargetId String?   @map("project_target_id")
+  notes           String?
+  lostReason      String?   @map("lost_reason")
+  closedAt        DateTime? @map("closed_at")
+  createdBy       String?   @map("created_by")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
 
   workspace Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   owner     User?          @relation("LeadOwner", fields: [ownerId], references: [id], onDelete: SetNull)
@@ -711,7 +715,7 @@ model QuoteItem {
 // data URL) isn't loaded by every workspace query.
 model WorkspaceBranding {
   workspaceId String   @id @map("workspace_id")
-  logo        String?  // data:image/png;base64,… (resized client-side, ≤ ~300 KB)
+  logo        String? // data:image/png;base64,… (resized client-side, ≤ ~300 KB)
   legalName   String?  @map("legal_name")
   tagline     String?
   address     String?
@@ -719,9 +723,9 @@ model WorkspaceBranding {
   phone       String?
   website     String?
   regNo       String?  @map("reg_no")
-  color       String?  // accent hex, e.g. #0440A0
-  footer      String?  // e.g. bank details / payment terms
-  signatory   String?  // e.g. "Alpha Saheed Mansaray, Founder & CEO"
+  color       String? // accent hex, e.g. #0440A0
+  footer      String? // e.g. bank details / payment terms
+  signatory   String? // e.g. "Alpha Saheed Mansaray, Founder & CEO"
   updatedAt   DateTime @updatedAt @map("updated_at")
 
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
@@ -747,4 +751,26 @@ model Announcement {
 
   @@index([workspaceId, createdAt])
   @@map("announcements")
+}
+
+// Company facts: what the workspace's AI agents know about the business
+// (services, prices, customers, tone, goals...). Filled in by admins over
+// time. reviewBy marks facts that go stale (goals, prices): once past, the
+// fact is flagged for review and agents treat it as possibly out of date.
+model CompanyFact {
+  id          String    @id @default(cuid())
+  workspaceId String    @map("workspace_id")
+  category    String // see lib/company-facts.ts
+  title       String
+  body        String
+  reviewBy    DateTime? @map("review_by")
+  updatedById String?   @map("updated_by_id")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  updatedBy User?     @relation("CompanyFactUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, category])
+  @@map("company_facts")
 }

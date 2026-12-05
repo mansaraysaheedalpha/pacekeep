@@ -437,6 +437,17 @@ export function SettingsScreen({
         </ul>
       </SettingsSection>
 
+      {/* Company facts */}
+      <SettingsSection title="Company facts" subtitle="What your team and the AI assistant know about the business.">
+        <Link
+          href="/settings/company-facts"
+          className="flex items-center justify-between rounded-2xl border border-gray-200 bg-white px-4 py-3 text-sm font-medium text-gray-900 hover:border-[#2E7D45]"
+        >
+          {isAdmin ? "Edit company facts" : "View company facts"}
+          <span aria-hidden className="text-gray-400">›</span>
+        </Link>
+      </SettingsSection>
+
       {/* Quote branding */}
       <SettingsSection title="Quote branding" subtitle="Your logo and letterhead on quotations.">
         <Link
