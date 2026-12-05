@@ -379,7 +379,10 @@ export function AssistantButton({ leadId }: { leadId?: string }) {
     const el = inputRef.current;
     if (!el) return;
     el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, Math.round(window.innerHeight * 0.4))}px`;
+    const max = Math.round(window.innerHeight * 0.4);
+    el.style.height = `${Math.min(el.scrollHeight, max)}px`;
+    // Only show a scrollbar once the box has reached its maximum height.
+    el.style.overflowY = el.scrollHeight > max ? "auto" : "hidden";
   }, [text, open, view]);
 
   // Escape closes the chat (unless a reply is on its way).
@@ -610,7 +613,7 @@ export function AssistantButton({ leadId }: { leadId?: string }) {
                     maxLength={MAX_INPUT}
                     placeholder="Ask or tell me what to do…"
                     aria-label="Message the assistant"
-                    className="block max-h-[40vh] min-h-[44px] w-full resize-none overflow-y-auto rounded-xl border border-gray-300 px-3 py-2.5 text-base leading-6"
+                    className="block max-h-[40vh] min-h-[44px] w-full resize-none overflow-hidden rounded-xl border border-gray-300 px-3 py-2.5 text-base leading-6"
                   />
                   {text.length > MAX_INPUT - 1000 ? (
                     <span className={`absolute bottom-1 right-2 text-[10px] ${text.length >= MAX_INPUT ? "text-red-600" : "text-gray-400"}`}>
