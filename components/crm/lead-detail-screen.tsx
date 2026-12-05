@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, FileText, FolderKanban, Mail, MessageCircle, Pencil, Phone, Plus, Search, Sparkles, Trash2 } from "lucide-react";
 import { AssistantButton, askAssistant } from "./assistant-button";
+import { ProposalsSection, type ProposalSummary } from "./proposals-section";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -93,6 +94,7 @@ export function LeadDetailScreen({
   members,
   canDelete,
   quotes,
+  proposals,
   teams,
   templateContext,
 }: {
@@ -101,6 +103,7 @@ export function LeadDetailScreen({
   members: ClientMember[];
   canDelete: boolean;
   quotes: ClientQuoteSummary[];
+  proposals: ProposalSummary[];
   teams: { id: string; name: string }[];
   templateContext: TemplateContext;
 }) {
@@ -283,6 +286,8 @@ export function LeadDetailScreen({
           )}
         </section>
       ) : null}
+
+      <ProposalsSection leadId={lead.id} proposals={proposals} />
 
       <section className="mt-5 px-5">
         <div className="mb-2 flex items-center justify-between">

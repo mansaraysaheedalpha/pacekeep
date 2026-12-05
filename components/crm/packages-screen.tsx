@@ -20,10 +20,29 @@ export type ClientPackage = {
   description: string | null;
   price: number;
   unit: string | null;
+  currency: string;
+  billing: string;
+  priceIsFrom: boolean;
+  offerGroup: string | null;
+  offerLimit: number | null;
+  regularPrice: number | null;
+  regularAfterMonths: number | null;
   archived: boolean;
 };
 
-const EMPTY = { id: "", name: "", description: "", price: "", unit: "" };
+const EMPTY = {
+  id: "", name: "", description: "", price: "", unit: "",
+  currency: "USD" as "USD" | "SLE" | "EUR" | "GBP", billing: "one_off" as "one_off" | "monthly", priceIsFrom: false,
+  offerGroup: "", offerLimit: "", regularPrice: "", regularAfterMonths: "",
+};
+
+const toForm = (p: ClientPackage): typeof EMPTY => ({
+  id: p.id, name: p.name, description: p.description ?? "", price: String(p.price), unit: p.unit ?? "",
+  currency: (["USD", "SLE", "EUR", "GBP"].includes(p.currency) ? p.currency : "USD") as typeof EMPTY.currency,
+  billing: p.billing === "monthly" ? "monthly" : "one_off", priceIsFrom: p.priceIsFrom,
+  offerGroup: p.offerGroup ?? "", offerLimit: p.offerLimit != null ? String(p.offerLimit) : "",
+  regularPrice: p.regularPrice != null ? String(p.regularPrice) : "", regularAfterMonths: p.regularAfterMonths != null ? String(p.regularAfterMonths) : "",
+});
 
 export function PackagesScreen({ packages }: { packages: ClientPackage[] }) {
   const router = useRouter();
@@ -67,18 +86,23 @@ export function PackagesScreen({ packages }: { packages: ClientPackage[] }) {
         <p className={p.archived ? "font-medium text-gray-500" : "font-medium text-gray-900"}>{p.name}</p>
         {p.description ? <p className="text-xs text-gray-500">{p.description}</p> : null}
         <p className="mt-0.5 text-sm tabular-nums text-gray-800">
-          {formatMoney(p.price)}
-          {p.unit ? <span className="text-gray-500"> / {p.unit}</span> : null}
+          {p.priceIsFrom ? "from " : ""}
+          {p.currency} {formatMoney(p.price)}
+          {p.billing === "monthly" ? <span className="text-gray-500"> / month</span> : p.unit ? <span className="text-gray-500"> / {p.unit}</span> : null}
         </p>
+        {p.offerGroup ? (
+          <p className="text-xs text-amber-700">
+            Limited offer: {p.offerGroup} ({p.offerLimit} slots)
+            {p.regularPrice ? `, then ${p.currency} ${formatMoney(p.regularPrice)}${p.regularAfterMonths ? ` after ${p.regularAfterMonths} months` : ""}` : ""}
+          </p>
+        ) : null}
       </div>
       <div className="flex shrink-0 gap-1">
         {!p.archived ? (
           <Button
             size="sm"
             variant="ghost"
-            onClick={() =>
-              setForm({ id: p.id, name: p.name, description: p.description ?? "", price: String(p.price), unit: p.unit ?? "" })
-            }
+            onClick={() => setForm(toForm(p))}
           >
             Edit
           </Button>
@@ -142,6 +166,53 @@ export function PackagesScreen({ packages }: { packages: ClientPackage[] }) {
                 <Input id="pkg-unit" className="mt-1" placeholder="month, page, hour…" value={form.unit} onChange={(e) => setForm({ ...form, unit: e.target.value })} />
               </div>
             </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <Label htmlFor="pkg-cur">Currency</Label>
+                <select id="pkg-cur" value={form.currency} onChange={(e) => setForm({ ...form, currency: e.target.value as typeof EMPTY.currency })} className="mt-1 h-11 w-full rounded-md border border-gray-300 bg-white px-3 text-base">
+                  {["USD", "SLE", "EUR", "GBP"].map((c) => (
+                    <option key={c}>{c}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <Label htmlFor="pkg-billing">Billing</Label>
+                <select id="pkg-billing" value={form.billing} onChange={(e) => setForm({ ...form, billing: e.target.value as typeof EMPTY.billing })} className="mt-1 h-11 w-full rounded-md border border-gray-300 bg-white px-3 text-base">
+                  <option value="one_off">One-off</option>
+                  <option value="monthly">Monthly</option>
+                </select>
+              </div>
+            </div>
+            <label className="flex items-start gap-2 text-sm text-gray-700">
+              <input type="checkbox" checked={form.priceIsFrom} onChange={(e) => setForm({ ...form, priceIsFrom: e.target.checked })} className="mt-0.5 h-5 w-5 accent-[#2E7D45]" />
+              <span>&ldquo;From&rdquo; price: proposals may raise it (with a reason). Lowering any price always needs an admin.</span>
+            </label>
+            <details className="rounded-md border border-gray-200 px-3 py-2" open={Boolean(form.offerGroup)}>
+              <summary className="cursor-pointer text-sm font-medium text-gray-700">Limited offer (e.g. founding rate)</summary>
+              <div className="mt-2 space-y-3">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <Label htmlFor="pkg-og">Offer group</Label>
+                    <Input id="pkg-og" className="mt-1" placeholder="e.g. Founding – Full" value={form.offerGroup} onChange={(e) => setForm({ ...form, offerGroup: e.target.value })} />
+                  </div>
+                  <div>
+                    <Label htmlFor="pkg-ol">Slots</Label>
+                    <Input id="pkg-ol" className="mt-1" inputMode="numeric" placeholder="e.g. 5" value={form.offerLimit} onChange={(e) => setForm({ ...form, offerLimit: e.target.value })} />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <Label htmlFor="pkg-rp">Price after offer</Label>
+                    <Input id="pkg-rp" className="mt-1" inputMode="numeric" placeholder="e.g. 120" value={form.regularPrice} onChange={(e) => setForm({ ...form, regularPrice: e.target.value })} />
+                  </div>
+                  <div>
+                    <Label htmlFor="pkg-ra">After (months)</Label>
+                    <Input id="pkg-ra" className="mt-1" inputMode="numeric" placeholder="e.g. 12" value={form.regularAfterMonths} onChange={(e) => setForm({ ...form, regularAfterMonths: e.target.value })} />
+                  </div>
+                </div>
+                <p className="text-xs text-gray-500">Packages sharing an offer group share its slots. A slot is used when a proposal with the package is accepted.</p>
+              </div>
+            </details>
             {error ? <p className="text-sm text-red-600">{error}</p> : null}
             <div className="flex gap-2">
               <Button type="button" variant="ghost" className="flex-1" onClick={() => setForm(null)}>Cancel</Button>

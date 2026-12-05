@@ -156,6 +156,89 @@ export async function POST(req: Request) {
       message = "Package restored.";
       break;
     }
+    case "proposal_created": {
+      const pr = await prisma.proposal.findFirst({ where: { id: a.targetId, workspaceId: ws }, select: { status: true } });
+      if (pr && pr.status !== "draft") {
+        return NextResponse.json({ error: "That proposal has been sent since, so it wasn't removed." }, { status: 409 });
+      }
+      await prisma.proposal.deleteMany({ where: { id: a.targetId, workspaceId: ws, status: "draft" } });
+      message = "Proposal removed.";
+      break;
+    }
+    case "proposal_updated": {
+      const pr = await prisma.proposal.findFirst({ where: { id: a.targetId, workspaceId: ws } });
+      if (!pr) return NextResponse.json({ error: "That proposal no longer exists." }, { status: 404 });
+      if (pr.status !== "draft") return NextResponse.json({ error: "That proposal has been sent since." }, { status: 409 });
+      const data: Prisma.ProposalUpdateInput = {};
+      if ("sections" in before) data.sections = before.sections as Prisma.InputJsonValue;
+      if ("currency" in before) data.currency = String(before.currency);
+      if ("validUntil" in before) data.validUntil = asDate(before.validUntil) ?? null;
+      await prisma.proposal.update({ where: { id: pr.id }, data });
+      message = "Proposal restored.";
+      break;
+    }
+    case "proposal_item_added": {
+      const it = await prisma.proposalItem.findFirst({ where: { id: a.targetId, proposal: { workspaceId: ws } }, include: { proposal: { select: { status: true } } } });
+      if (it && it.proposal.status !== "draft") return NextResponse.json({ error: "That proposal has been sent since." }, { status: 409 });
+      await prisma.proposalItem.deleteMany({ where: { id: a.targetId, proposal: { workspaceId: ws, status: "draft" } } });
+      message = "Line removed.";
+      break;
+    }
+    case "proposal_item_updated": {
+      const it = await prisma.proposalItem.findFirst({ where: { id: a.targetId, proposal: { workspaceId: ws } }, include: { proposal: { select: { status: true } } } });
+      if (!it) return NextResponse.json({ error: "That line no longer exists." }, { status: 404 });
+      if (it.proposal.status !== "draft") return NextResponse.json({ error: "That proposal has been sent since." }, { status: 409 });
+      if (it.unitPrice !== after.unitPrice || it.quantity !== after.quantity) {
+        return NextResponse.json({ error: "That line has been changed since, so this wasn't undone." }, { status: 409 });
+      }
+      await prisma.proposalItem.update({
+        where: { id: it.id },
+        data: {
+          unitPrice: Number(before.unitPrice),
+          quantity: Number(before.quantity),
+          adjustReason: (before.adjustReason as string | null) ?? null,
+          approval: String(before.approval ?? "none"),
+          approvedById: (before.approvedById as string | null) ?? null,
+          approvedAt: asDate(before.approvedAt) ?? null,
+        },
+      });
+      message = "Line restored.";
+      break;
+    }
+    case "proposal_status": {
+      const pr = await prisma.proposal.findFirst({ where: { id: a.targetId, workspaceId: ws }, include: { lead: { select: { id: true, stage: true } } } });
+      if (!pr) return NextResponse.json({ error: "That proposal no longer exists." }, { status: 404 });
+      if (pr.status !== after.status) {
+        return NextResponse.json({ error: "The proposal's status has changed since, so this wasn't undone." }, { status: 409 });
+      }
+      const ops: Prisma.PrismaPromise<unknown>[] = [
+        prisma.proposal.update({
+          where: { id: pr.id },
+          data: {
+            status: String(before.status),
+            sentAt: asDate(before.sentAt) ?? null,
+            decidedAt: asDate(before.decidedAt) ?? null,
+            declineReason: (before.declineReason as string | null) ?? null,
+          },
+        }),
+        prisma.leadActivity.deleteMany({ where: { id: { in: (after.activityIds as string[]) ?? [] }, workspaceId: ws } }),
+      ];
+      // Put the lead back only if nobody has moved it since.
+      if (before.leadStage && after.leadStage !== before.leadStage && pr.lead.stage === after.leadStage) {
+        const back = String(before.leadStage);
+        ops.push(
+          prisma.lead.update({
+            where: { id: pr.lead.id },
+            data: { stage: back as Prisma.LeadUpdateInput["stage"], closedAt: back === "won" || back === "lost" ? undefined : null },
+          }),
+        );
+      } else if (after.leadStage !== before.leadStage && pr.lead.stage !== after.leadStage) {
+        skipped.push("lead stage");
+      }
+      await prisma.$transaction(ops);
+      message = "Status change undone.";
+      break;
+    }
     default:
       return NextResponse.json({ error: "This change can't be undone." }, { status: 400 });
   }
@@ -164,6 +247,7 @@ export async function POST(req: Request) {
   revalidatePath("/crm", "layout");
   revalidatePath("/settings/company-facts");
   revalidatePath("/crm/packages");
+  revalidatePath("/crm/proposals", "layout");
   if (skipped.length) message = `Undone, except ${skipped.join(", ")}, which changed since.`;
   return NextResponse.json({ ok: true, message });
 }

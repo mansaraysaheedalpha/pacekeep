@@ -4,6 +4,7 @@ import { notFound, redirect } from "next/navigation";
 import { getOptionalSession } from "@/lib/auth/session";
 import { prisma } from "@/lib/db/prisma";
 import { quoteTotals } from "@/lib/crm/quotes";
+import { proposalTotals, type ProposalStatus } from "@/lib/proposals/logic";
 import { getLeadById } from "@/lib/db/queries/leads";
 import { getWorkspaceMembers } from "@/lib/db/queries/targets";
 import { LeadDetailScreen } from "@/components/crm/lead-detail-screen";
@@ -15,7 +16,7 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
   if (!session) redirect("/signin");
   const { id } = await params;
 
-  const [lead, members, quotes, teams, me, workspace] = await Promise.all([
+  const [lead, members, quotes, teams, me, workspace, proposals] = await Promise.all([
     getLeadById(session.workspaceId, id),
     getWorkspaceMembers(session.workspaceId),
     prisma.quote.findMany({
@@ -30,6 +31,11 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
     }),
     prisma.user.findUnique({ where: { id: session.userId }, select: { name: true } }),
     prisma.workspace.findUnique({ where: { id: session.workspaceId }, select: { name: true } }),
+    prisma.proposal.findMany({
+      where: { leadId: id, workspaceId: session.workspaceId },
+      orderBy: [{ number: "desc" }, { version: "desc" }],
+      include: { items: { select: { billing: true, quantity: true, unitPrice: true } } },
+    }),
   ]);
   if (!lead) notFound();
   const project = lead.projectTargetId
@@ -84,6 +90,14 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
         currency: q.currency,
         total: quoteTotals(q.items, q.discount, q.taxPercent).total,
         createdAt: q.createdAt.toISOString(),
+      }))}
+      proposals={proposals.map((p) => ({
+        id: p.id,
+        number: p.number,
+        version: p.version,
+        status: p.status as ProposalStatus,
+        currency: p.currency,
+        ...proposalTotals(p.items),
       }))}
       teams={teams}
       templateContext={{

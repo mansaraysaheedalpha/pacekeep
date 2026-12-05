@@ -33,7 +33,15 @@ export async function saveServicePackageAction(raw: ServicePackageInput): Promis
     description: d.description || null,
     price: Number(d.price),
     unit: d.unit || null,
+    currency: d.currency ?? "USD",
+    billing: d.billing ?? "one_off",
+    priceIsFrom: d.priceIsFrom ?? false,
+    offerGroup: d.offerGroup || null,
+    offerLimit: d.offerGroup && d.offerLimit ? Number(d.offerLimit) : null,
+    regularPrice: d.regularPrice ? Number(d.regularPrice) : null,
+    regularAfterMonths: d.regularAfterMonths ? Number(d.regularAfterMonths) : null,
   };
+  if (data.offerGroup && !data.offerLimit) return { ok: false, error: "Set how many slots the offer has." };
   let id: string;
   if (d.id) {
     const found = await prisma.servicePackage.findFirst({
