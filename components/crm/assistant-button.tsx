@@ -34,8 +34,7 @@ const LEAD_SUGGESTIONS = [
 // bold text; everything else stays plain (whitespace is preserved by
 // the bubble). Built from React elements, so nothing is injected as HTML.
 function RichText({ text }: { text: string }) {
-  const lines = text.split("
-");
+  const lines = text.split("\n");
   return (
     <>
       {lines.map((line, i) => {
@@ -47,8 +46,7 @@ function RichText({ text }: { text: string }) {
         return (
           <span key={i}>
             {heading ? <strong>{parts}</strong> : parts}
-            {i < lines.length - 1 ? "
-" : null}
+            {i < lines.length - 1 ? "\n" : null}
           </span>
         );
       })}
