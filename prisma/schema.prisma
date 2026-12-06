@@ -40,6 +40,7 @@ model User {
   createdProposals        Proposal[]               @relation("ProposalCreatedBy")
   createdAgreements       Agreement[]              @relation("AgreementCreatedBy")
   recordedPayments        Payment[]                @relation("PaymentRecordedBy")
+  aiJobs                  AiJob[]
 
   announcements       Announcement[]        @relation("AnnouncementAuthor")
   companyFactsUpdated CompanyFact[]         @relation("CompanyFactUpdater")
@@ -86,6 +87,7 @@ model Workspace {
   assistantActions     AssistantAction[]
   assistantChats       AssistantChat[]
   prospectSearches     ProspectSearch[]
+  aiJobs               AiJob[]
   leadActivity         LeadActivity[]
   servicePackages      ServicePackage[]
   quotes               Quote[]
@@ -291,6 +293,8 @@ enum NotificationKind {
   announcement
   // A website enquiry arrived through the inbound lead feed.
   website_enquiry
+  // A background AI job (research, prospects, deep assistant turn) finished.
+  ai_job_done
 
   @@map("notification_kind")
 }
@@ -1401,4 +1405,32 @@ model InboundSettings {
   defaultOwner User?     @relation("InboundDefaultOwner", fields: [defaultOwnerId], references: [id], onDelete: SetNull)
 
   @@map("inbound_settings")
+}
+
+// A background AI job (deep research). Runs in slices across function
+// invocations: each slice saves the conversation in `state` and schedules
+// the next one (lib/ai/jobs). Results are also written where each feature
+// keeps them (prospect_searches, opportunity_research, the lead brief...).
+model AiJob {
+  id          String    @id @default(cuid())
+  workspaceId String    @map("workspace_id")
+  userId      String    @map("user_id")
+  kind        String // prospector | opportunity_research | assistant_turn
+  status      String    @default("queued") // queued | running | done | failed | cancelled
+  input       Json      @db.JsonB
+  state       Json      @db.JsonB
+  result      Json?     @db.JsonB
+  error       String?
+  steps       Int       @default(0)
+  lockedUntil DateTime? @map("locked_until")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+  finishedAt  DateTime? @map("finished_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, userId, createdAt])
+  @@index([status, updatedAt])
+  @@map("ai_jobs")
 }

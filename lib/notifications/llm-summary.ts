@@ -1,5 +1,6 @@
 import "server-only";
 
+import { MODELS } from "@/lib/ai/models";
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
@@ -19,10 +20,7 @@ import type { TeamDigestData } from "@/lib/db/queries/team-digest";
 // swallowed and the function returns null. The cron route falls back
 // to the structured-only digest the inbox card already renders.
 //
-// Cost-sensitive switch: this model ID is the only knob — flip to
-// "claude-haiku-4-5" (~5× cheaper) if the per-week-per-team cost on
-// Opus 4.7 turns out to be uneconomic for your workload.
-const MODEL_ID = "claude-opus-4-7";
+// Model: the ACTION tier (Sonnet 5.5, effort low) from lib/ai/models.ts.
 
 // Hard ceiling. The output is short JSON; this is purely to bound
 // the worst-case run. Cron retries are off (max_retries: 0) so the
@@ -127,11 +125,11 @@ export async function summariseTeamDigest(
 
   try {
     const response = await client.messages.parse({
-      model: MODEL_ID,
-      max_tokens: 1024,
+      model: MODELS.action.model,
+      max_tokens: 2048,
       thinking: { type: "adaptive" },
       output_config: {
-        effort: "medium",
+        effort: MODELS.action.effort,
         format: zodOutputFormat(summarySchema),
       },
       system: [

@@ -246,6 +246,11 @@ export function describeNotification(row: NotificationLikeRow): {
           : "";
       return { title: "New website enquiry", body: `${company}${topic}` };
     }
+    case "ai_job_done": {
+      const title = typeof row.payload?.title === "string" ? row.payload.title : "Your AI research is ready";
+      const body = typeof row.payload?.body === "string" ? row.payload.body : "";
+      return { title, body };
+    }
     default:
       return {
         title: "Notification",
@@ -279,4 +284,5 @@ export const NOTIFICATION_TONE: Record<
   lead_stale: "danger",
   announcement: "info",
   website_enquiry: "info",
+  ai_job_done: "success",
 };

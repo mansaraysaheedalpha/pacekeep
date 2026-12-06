@@ -6,7 +6,8 @@ import { scoreLead } from "@/lib/coach/service";
 
 // Scores one lead (fit 0-100). Optional quick web research. Vercel stops
 // at 60s; the scorer has a 52s budget, like the assistant.
-export const maxDuration = 60;
+// DEEP tier (Opus 5.5, medium) is slower than the old low effort: allow longer.
+export const maxDuration = 300;
 
 export async function POST(req: Request) {
   const origin = req.headers.get("origin");
@@ -23,7 +24,7 @@ export async function POST(req: Request) {
   const res = await scoreLead(
     { workspaceId: session.workspaceId, userId: session.userId },
     body.leadId,
-    { research: body.research !== false, budgetMs: 52_000 },
+    { research: body.research !== false, budgetMs: 150_000 },
   );
   if (!res.ok) return NextResponse.json({ error: res.error }, { status: res.error === "Lead not found." ? 404 : 502 });
   revalidatePath("/crm");

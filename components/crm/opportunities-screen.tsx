@@ -1,5 +1,6 @@
 "use client";
 
+import { JobProgress } from "@/components/ai/job-progress";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -46,6 +47,11 @@ export function OpportunitiesScreen({ initial, saved, enabled }: { initial: Rese
   const [savedTitles, setSavedTitles] = useState<Set<string>>(new Set(saved.map((s) => s.title.toLowerCase())));
   const [filter, setFilter] = useState<OppStatus | "all">("all");
   const stepping = useRef<string | null>(null);
+  const [jobIds, setJobIds] = useState<Record<string, string>>({});
+  // Stop polling when the screen closes; the job carries on in the background.
+  useEffect(() => () => {
+    stepping.current = null;
+  }, []);
 
   const active = runs.find((r) => r.id === activeId) ?? null;
   const patch = (id: string, p: Partial<ResearchRow>) => setRuns((rs) => rs.map((r) => (r.id === id ? { ...r, ...p } : r)));
@@ -54,7 +60,9 @@ export function OpportunitiesScreen({ initial, saved, enabled }: { initial: Rese
     if (stepping.current === id) return;
     stepping.current = id;
     try {
-      for (let i = 0; i < 40; i++) {
+      // The work runs in a background job; poll its status.
+      for (let i = 0; i < 2000 && stepping.current === id; i++) {
+        if (i > 0) await new Promise((r) => setTimeout(r, 4000));
         let res: Response;
         try {
           res = await fetch(`/api/opportunities/research/${id}/step`, { method: "POST" });
@@ -66,7 +74,8 @@ export function OpportunitiesScreen({ initial, saved, enabled }: { initial: Rese
           await new Promise((r) => setTimeout(r, 3000));
           continue;
         }
-        const d = (await res.json()) as Pick<ResearchRow, "status" | "results" | "error">;
+        const d = (await res.json()) as Pick<ResearchRow, "status" | "results" | "error"> & { jobId?: string | null };
+        if (d.jobId) setJobIds((m) => ({ ...m, [id]: d.jobId! }));
         patch(id, d);
         if (d.status !== "running") return;
       }
@@ -85,8 +94,9 @@ export function OpportunitiesScreen({ initial, saved, enabled }: { initial: Rese
     try {
       const q = { market: form.market.trim(), focus: form.focus.trim() };
       const res = await fetch("/api/opportunities/research", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(q) });
-      const d = (await res.json()) as { id?: string; error?: string };
+      const d = (await res.json()) as { id?: string; jobId?: string; error?: string };
       if (!res.ok || !d.id) return showToast({ kind: "error", message: d.error ?? "Couldn't start the research." });
+      if (d.jobId) setJobIds((m) => ({ ...m, [d.id!]: d.jobId! }));
       setRuns((rs) => [{ id: d.id!, status: "running", query: q, results: null, error: null, createdAt: new Date().toISOString() }, ...rs]);
       setActiveId(d.id);
     } catch {
@@ -205,9 +215,10 @@ export function OpportunitiesScreen({ initial, saved, enabled }: { initial: Rese
               </button>
             </div>
             {active.status === "running" ? (
-              <p className="flex items-center gap-2 rounded-xl border border-gray-200 bg-white p-3 text-sm text-gray-600">
-                <Loader2 className="h-4 w-4 animate-spin" /> Researching… this takes a few minutes. Keep this screen open.
-              </p>
+              <JobProgress
+                jobId={jobIds[active.id] ?? null}
+                onCancelled={() => patch(active.id, { status: "failed", error: "Cancelled." })}
+              />
             ) : null}
             {active.status === "failed" ? (
               <p className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">{active.error ?? "The research failed."}</p>

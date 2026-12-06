@@ -4,17 +4,12 @@ import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 
 import { prisma } from "@/lib/db/prisma";
-import { companyFactsBlock } from "@/lib/assistant/facts";
-import { runTool, TOOL_DEFS, type ToolCtx } from "@/lib/assistant/tools";
 
 // The Prospector: finds businesses matching a brief and returns them as a
-// structured list. Vercel stops a request after 60s, so a search runs in
-// steps: each step does model calls for ~25s, saves the conversation to
-// prospect_searches, and the screen calls the next step until it's done.
+// structured list. It runs as a background AI job (lib/ai/jobs, kind
+// "prospector") on the DEEP tier, with no time limit; the result is saved
+// to prospect_searches.
 
-const MODEL = "claude-opus-5-5";
-const STEP_BUDGET_MS = 25_000;
-const MAX_MESSAGES = 80;
 export const MAX_COUNT = 20;
 export const KEEP_DAYS = 30;
 
@@ -51,7 +46,7 @@ const prospectSchema = z.object({
   sources: z.array(z.string().max(500)).max(5).default([]),
 });
 
-const SUBMIT: Anthropic.Tool = {
+export const SUBMIT: Anthropic.Tool = {
   name: "submit_prospects",
   description: "Submit the final list of businesses. Call exactly once, when you're done. This ends the search.",
   input_schema: {
@@ -82,7 +77,7 @@ const SUBMIT: Anthropic.Tool = {
   },
 };
 
-const PROMPT = `You are the Prospector for the company's sales team. Find real businesses that match the brief and could need our services.
+export const PROMPT = `You are the Prospector for the company's sales team. Find real businesses that match the brief and could need our services.
 
 How to work:
 - Use web search and read pages (maps listings, directories, business websites, Facebook/Instagram pages) to find businesses and their public contact details. Search efficiently. If you call web_search from code it returns a JSON string: always "import json" and json.loads(...) it.
@@ -100,9 +95,9 @@ export function initialMessages(q: ProspectQuery): Anthropic.MessageParam[] {
   return [{ role: "user", content: briefText(q) }];
 }
 
-const ALLOWED = new Set(["search_leads", "read_our_website"]);
+export const ALLOWED = new Set(["search_leads", "read_our_website"]);
 
-async function finish(id: string, workspaceId: string, raw: unknown) {
+export async function finish(id: string, workspaceId: string, raw: unknown) {
   const parsed = z.object({ prospects: z.array(z.unknown()).max(50), note: z.string().nullable().optional() }).parse(raw);
   const prospects: Prospect[] = [];
   for (const p of parsed.prospects) {
@@ -120,94 +115,4 @@ async function finish(id: string, workspaceId: string, raw: unknown) {
     where: { id },
     data: { status: "done", results: { prospects, note: parsed.note ?? null }, lockedUntil: null },
   });
-}
-
-// Runs one step. Returns quickly if another step holds the lock.
-export async function runStep(id: string, ctx: ToolCtx): Promise<void> {
-  const now = new Date();
-  const claimed = await prisma.prospectSearch.updateMany({
-    where: {
-      id, workspaceId: ctx.workspaceId, userId: ctx.userId, status: "running",
-      OR: [{ lockedUntil: null }, { lockedUntil: { lt: now } }],
-    },
-    data: { lockedUntil: new Date(now.getTime() + 58_000) },
-  });
-  if (claimed.count === 0) return;
-
-  const s = await prisma.prospectSearch.findUniqueOrThrow({ where: { id } });
-  const convo = s.messages as unknown as Anthropic.MessageParam[];
-  const [facts, ws] = await Promise.all([
-    companyFactsBlock(ctx.workspaceId),
-    prisma.workspace.findUnique({ where: { id: ctx.workspaceId }, select: { name: true } }),
-  ]);
-  const system: Anthropic.TextBlockParam[] = [
-    { type: "text", text: PROMPT },
-    { type: "text", text: `Company: ${ws?.name ?? ""}\n\n${facts}`, cache_control: { type: "ephemeral" } },
-  ];
-  const tools: Anthropic.ToolUnion[] = [
-    ...TOOL_DEFS.filter((t) => ALLOWED.has(t.name)),
-    SUBMIT,
-    { type: "web_search_20260209", name: "web_search" },
-    { type: "web_fetch_20260209", name: "web_fetch", max_content_tokens: 20000 },
-  ];
-  const client = new Anthropic({ maxRetries: 0, timeout: 32_000 });
-  const save = (data: { status?: string; error?: string }) =>
-    prisma.prospectSearch.update({ where: { id }, data: { messages: convo as object, lockedUntil: null, ...data } });
-
-  try {
-    while (Date.now() - now.getTime() < STEP_BUDGET_MS) {
-      if (convo.length > MAX_MESSAGES) {
-        await save({ status: "failed", error: "The search took too many steps. Try a narrower search." });
-        return;
-      }
-      const res = await client.messages.create({
-        model: MODEL,
-        max_tokens: 8000,
-        output_config: { effort: "low" },
-        system,
-        tools,
-        messages: convo,
-      });
-      convo.push({ role: "assistant", content: res.content });
-      if (res.stop_reason === "pause_turn") continue;
-      if (res.stop_reason === "refusal") {
-        await save({ status: "failed", error: "The assistant couldn't run this search. Try different words." });
-        return;
-      }
-      const submit = res.content.find((b): b is Anthropic.ToolUseBlock => b.type === "tool_use" && b.name === "submit_prospects");
-      if (submit) {
-        await save({});
-        await finish(id, ctx.workspaceId, submit.input);
-        return;
-      }
-      if (res.stop_reason !== "tool_use") {
-        convo.push({ role: "user", content: "Please call submit_prospects now with what you've found." });
-        continue;
-      }
-      const results: Anthropic.ToolResultBlockParam[] = [];
-      for (const b of res.content) {
-        if (b.type !== "tool_use") continue;
-        const out = ALLOWED.has(b.name)
-          ? await runTool(b.name, b.input, ctx)
-          : { result: { error: "Not available here." }, isError: true };
-        results.push({ type: "tool_result", tool_use_id: b.id, content: JSON.stringify(out.result), is_error: out.isError });
-      }
-      convo.push({ role: "user", content: results });
-    }
-    await save({});
-  } catch (e) {
-    console.error("[prospector]", e);
-    // Timeouts and busy errors: keep the progress; the next step retries.
-    if (e instanceof Anthropic.APIError && (e.status === 400 || e.status === 401 || e.status === 403)) {
-      await save({ status: "failed", error: "The search failed. Try again." });
-    } else {
-      // Drop a half-finished assistant turn so the retry is valid.
-      while (convo.length && convo[convo.length - 1].role === "assistant" && convo.length > 1) {
-        const last = convo[convo.length - 1];
-        if (Array.isArray(last.content) && last.content.some((b) => b.type === "tool_use")) convo.pop();
-        else break;
-      }
-      await save({});
-    }
-  }
 }

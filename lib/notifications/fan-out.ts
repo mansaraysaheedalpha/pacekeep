@@ -79,6 +79,9 @@ function prefEnabled(
     // New website enquiries share the assignment toggle.
     case "website_enquiry":
       return Boolean(prefs.notifyTargetAssigned);
+    // The user's own AI job finished: they asked for it, always deliver.
+    case "ai_job_done":
+      return true;
   }
 }
 

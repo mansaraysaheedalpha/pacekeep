@@ -84,6 +84,7 @@ export function InsightsScreen({ data, mine }: { data: Insights; mine: boolean }
           onClick={() =>
             askAssistant(
               `Look at our sales numbers (${PERIOD_LABEL[data.period].toLowerCase()}, ${mine ? "my leads" : "whole team"}) and tell me the 3 most important things and what I should do this week.`,
+              "analyst",
             )
           }
           className="flex h-11 w-full items-center justify-center gap-2 rounded-md bg-[#2E7D45] text-sm font-medium text-white"

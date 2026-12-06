@@ -4,22 +4,17 @@ import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 
 import { prisma } from "@/lib/db/prisma";
-import { companyFactsBlock } from "@/lib/assistant/facts";
-import { runTool, TOOL_DEFS, type ToolCtx } from "@/lib/assistant/tools";
 import { collectSeenUrls, crmSummary, crmSummaryText, OPP_KINDS, parseReport } from "@/lib/opportunities/logic";
 
 // Opportunity research: "What else could we sell to this market?". Built
-// like the Prospector (lib/assistant/prospector.ts): each step runs model
-// calls for ~25s, saves the conversation to opportunity_research, and the
-// screen calls the next step until it's done (Vercel stops at 60s).
+// like the Prospector: it runs as a background AI job (lib/ai/jobs, kind
+// "opportunity_research") on the DEEP tier, with no time limit, and the
+// result is saved to opportunity_research.
 //
 // Privacy: the model only gets Company facts, service packages and CRM
 // aggregates (counts by industry and lost reason). No lead names, contacts
 // or notes, and no CRM tools.
 
-const MODEL = "claude-opus-5-5";
-const STEP_BUDGET_MS = 25_000;
-const MAX_MESSAGES = 80;
 export const KEEP_DAYS = 60;
 
 export const querySchema = z.object({
@@ -28,7 +23,7 @@ export const querySchema = z.object({
 });
 export type ResearchQuery = z.infer<typeof querySchema>;
 
-const SUBMIT: Anthropic.Tool = {
+export const SUBMIT: Anthropic.Tool = {
   name: "submit_report",
   description: "Submit the final opportunity report. Call exactly once, when you're done. This ends the research.",
   input_schema: {
@@ -63,7 +58,7 @@ const SUBMIT: Anthropic.Tool = {
   },
 };
 
-const PROMPT = `You research revenue opportunities for the company: what else it could sell to a given market.
+export const PROMPT = `You research revenue opportunities for the company: what else it could sell to a given market.
 
 How to work:
 - Use web search and read pages (news, directories, business sites, social pages, reviews, government or industry reports) to find real problems businesses in the market have. Search efficiently. If you call web_search from code it returns a JSON string: always "import json" and json.loads(...) it.
@@ -107,104 +102,17 @@ export async function initialMessages(workspaceId: string, q: ResearchQuery): Pr
   return [{ role: "user", content: text }];
 }
 
-const ALLOWED = new Set(["read_our_website"]);
+export const ALLOWED = new Set(["read_our_website"]);
 
-async function finish(id: string, convo: Anthropic.MessageParam[], raw: unknown) {
+export async function finish(id: string, convo: Anthropic.MessageParam[], raw: unknown): Promise<string | null> {
   const report = parseReport(raw, collectSeenUrls(convo));
   if (report.opportunities.length === 0) {
     await prisma.opportunityResearch.update({
       where: { id },
       data: { status: "failed", error: "No opportunities with real sources were found. Try a different market or focus.", lockedUntil: null },
     });
-    return;
+    return "No opportunities with real sources were found.";
   }
   await prisma.opportunityResearch.update({ where: { id }, data: { status: "done", results: report, lockedUntil: null } });
-}
-
-// Runs one step. Returns quickly if another step holds the lock.
-export async function runStep(id: string, ctx: ToolCtx): Promise<void> {
-  const now = new Date();
-  const claimed = await prisma.opportunityResearch.updateMany({
-    where: {
-      id, workspaceId: ctx.workspaceId, userId: ctx.userId, status: "running",
-      OR: [{ lockedUntil: null }, { lockedUntil: { lt: now } }],
-    },
-    data: { lockedUntil: new Date(now.getTime() + 58_000) },
-  });
-  if (claimed.count === 0) return;
-
-  const r = await prisma.opportunityResearch.findUniqueOrThrow({ where: { id } });
-  const convo = r.messages as unknown as Anthropic.MessageParam[];
-  const [facts, ws] = await Promise.all([
-    companyFactsBlock(ctx.workspaceId),
-    prisma.workspace.findUnique({ where: { id: ctx.workspaceId }, select: { name: true } }),
-  ]);
-  const system: Anthropic.TextBlockParam[] = [
-    { type: "text", text: PROMPT },
-    { type: "text", text: `Company: ${ws?.name ?? ""}\n\n${facts}`, cache_control: { type: "ephemeral" } },
-  ];
-  const tools: Anthropic.ToolUnion[] = [
-    ...TOOL_DEFS.filter((t) => ALLOWED.has(t.name)),
-    SUBMIT,
-    { type: "web_search_20260209", name: "web_search" },
-    { type: "web_fetch_20260209", name: "web_fetch", max_content_tokens: 20000 },
-  ];
-  const client = new Anthropic({ maxRetries: 0, timeout: 32_000 });
-  const save = (data: { status?: string; error?: string }) =>
-    prisma.opportunityResearch.update({ where: { id }, data: { messages: convo as object, lockedUntil: null, ...data } });
-
-  try {
-    while (Date.now() - now.getTime() < STEP_BUDGET_MS) {
-      if (convo.length > MAX_MESSAGES) {
-        await save({ status: "failed", error: "The research took too many steps. Try a narrower market." });
-        return;
-      }
-      const res = await client.messages.create({
-        model: MODEL,
-        max_tokens: 10000,
-        output_config: { effort: "low" },
-        system,
-        tools,
-        messages: convo,
-      });
-      convo.push({ role: "assistant", content: res.content });
-      if (res.stop_reason === "pause_turn") continue;
-      if (res.stop_reason === "refusal") {
-        await save({ status: "failed", error: "The assistant couldn't run this research. Try different words." });
-        return;
-      }
-      const submit = res.content.find((b): b is Anthropic.ToolUseBlock => b.type === "tool_use" && b.name === "submit_report");
-      if (submit) {
-        await save({});
-        await finish(id, convo, submit.input);
-        return;
-      }
-      if (res.stop_reason !== "tool_use") {
-        convo.push({ role: "user", content: "Please call submit_report now with what you've found." });
-        continue;
-      }
-      const results: Anthropic.ToolResultBlockParam[] = [];
-      for (const b of res.content) {
-        if (b.type !== "tool_use") continue;
-        const out = ALLOWED.has(b.name)
-          ? await runTool(b.name, b.input, ctx)
-          : { result: { error: "Not available here." }, isError: true };
-        results.push({ type: "tool_result", tool_use_id: b.id, content: JSON.stringify(out.result), is_error: out.isError });
-      }
-      convo.push({ role: "user", content: results });
-    }
-    await save({});
-  } catch (e) {
-    console.error("[opportunity-research]", e);
-    if (e instanceof Anthropic.APIError && (e.status === 400 || e.status === 401 || e.status === 403)) {
-      await save({ status: "failed", error: "The research failed. Try again." });
-    } else {
-      while (convo.length && convo[convo.length - 1].role === "assistant" && convo.length > 1) {
-        const last = convo[convo.length - 1];
-        if (Array.isArray(last.content) && last.content.some((b) => b.type === "tool_use")) convo.pop();
-        else break;
-      }
-      await save({});
-    }
-  }
+  return null;
 }

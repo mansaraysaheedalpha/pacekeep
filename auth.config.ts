@@ -20,6 +20,9 @@ export const authConfig = {
       // Inbound lead feed (website-lead, cal-booking): authenticated by its own
       // inbound key (bearer header, or ?key= for Cal.com webhooks).
       if (path.startsWith("/api/inbound/")) return true;
+      // Background AI job steps: server-to-server, authenticated by an HMAC
+      // of the job id (lib/ai/jobs/logic.ts). No session.
+      if (/^\/api\/ai\/jobs\/[^/]+\/step$/.test(path)) return true;
 
       if (isAuthPage) {
         if (isAuthed) {

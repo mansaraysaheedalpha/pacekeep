@@ -1,9 +1,10 @@
 "use client";
 
+import { JobProgress } from "@/components/ai/job-progress";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, ExternalLink, Loader2, Search, Trash2 } from "lucide-react";
+import { ArrowLeft, ExternalLink, Search, Trash2 } from "lucide-react";
 
 import { showToast } from "@/components/ui/toast";
 
@@ -52,6 +53,11 @@ export function ProspectorScreen({ services, initial, enabled }: { services: str
   const [adding, setAdding] = useState(false);
   const [research, setResearch] = useState<{ done: number; total: number } | null>(null);
   const stepping = useRef<string | null>(null);
+  const [jobIds, setJobIds] = useState<Record<string, string>>({});
+  // Stop polling when the screen closes; the job carries on in the background.
+  useEffect(() => () => {
+    stepping.current = null;
+  }, []);
 
   const active = searches.find((s) => s.id === activeId) ?? null;
   const patch = (id: string, p: Partial<SearchRow>) => setSearches((ss) => ss.map((s) => (s.id === id ? { ...s, ...p } : s)));
@@ -61,7 +67,9 @@ export function ProspectorScreen({ services, initial, enabled }: { services: str
     if (stepping.current === id) return;
     stepping.current = id;
     try {
-      for (let i = 0; i < 40; i++) {
+      // The work runs in a background job; poll its status.
+      for (let i = 0; i < 2000 && stepping.current === id; i++) {
+        if (i > 0) await new Promise((r) => setTimeout(r, 4000));
         let res: Response;
         try {
           res = await fetch(`/api/prospector/${id}/step`, { method: "POST" });
@@ -73,7 +81,8 @@ export function ProspectorScreen({ services, initial, enabled }: { services: str
           await new Promise((r) => setTimeout(r, 3000));
           continue;
         }
-        const d = (await res.json()) as Pick<SearchRow, "status" | "results" | "error">;
+        const d = (await res.json()) as Pick<SearchRow, "status" | "results" | "error"> & { jobId?: string | null };
+        if (d.jobId) setJobIds((m) => ({ ...m, [id]: d.jobId! }));
         patch(id, d);
         if (d.status !== "running") return;
       }
@@ -92,8 +101,9 @@ export function ProspectorScreen({ services, initial, enabled }: { services: str
     try {
       const q = { type: form.type.trim(), area: form.area.trim(), count: form.count, service: form.service };
       const res = await fetch("/api/prospector", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(q) });
-      const d = (await res.json()) as { id?: string; error?: string };
+      const d = (await res.json()) as { id?: string; jobId?: string; error?: string };
       if (!res.ok || !d.id) return showToast({ kind: "error", message: d.error ?? "Couldn't start the search." });
+      if (d.jobId) setJobIds((m) => ({ ...m, [d.id!]: d.jobId! }));
       const row: SearchRow = { id: d.id, status: "running", query: q, results: null, error: null, createdAt: new Date().toISOString() };
       setSearches((ss) => [row, ...ss]);
       setActiveId(d.id);
@@ -279,9 +289,11 @@ export function ProspectorScreen({ services, initial, enabled }: { services: str
           </div>
 
           {active.status === "running" ? (
-            <p className="flex items-center gap-2 rounded-xl border border-gray-200 bg-white px-3 py-3 text-sm text-gray-600">
-              <Loader2 className="h-4 w-4 animate-spin" /> Searching the web and checking each business…
-            </p>
+            <JobProgress
+              jobId={jobIds[active.id] ?? null}
+              label={"Searching the web and checking each business… this can take a few minutes. You can leave this page; we'll notify you when it's ready."}
+              onCancelled={() => patch(active.id, { status: "failed", error: "Cancelled." })}
+            />
           ) : active.status === "failed" ? (
             <p className="rounded-xl border border-red-200 bg-white px-3 py-3 text-sm text-red-700">{active.error ?? "The search failed."}</p>
           ) : (

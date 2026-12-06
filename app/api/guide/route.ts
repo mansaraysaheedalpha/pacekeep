@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { modelParams } from "@/lib/ai/models";
 import Anthropic from "@anthropic-ai/sdk";
 
 import { getOptionalSession } from "@/lib/auth/session";
@@ -15,7 +16,6 @@ import { TOPICS, TOOL_LABEL } from "@/lib/guide/topics";
 
 export const maxDuration = 60;
 
-const MODEL = "claude-opus-5-5";
 const MAX_STEPS = 6;
 const MAX_MESSAGES = 60;
 const KEEP_MESSAGES = 40;
@@ -178,7 +178,7 @@ export async function POST(req: Request) {
       let res: Anthropic.Message;
       try {
         res = await client.messages.create(
-          { model: MODEL, max_tokens: 4000, output_config: { effort: "low" }, system, tools: TOOLS, messages: convo },
+          { ...modelParams("action"), max_tokens: 4000, system, tools: TOOLS, messages: convo },
           { timeout: Math.max(10_000, left) },
         );
       } catch (e) {
