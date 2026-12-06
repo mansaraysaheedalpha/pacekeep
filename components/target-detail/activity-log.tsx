@@ -65,7 +65,7 @@ export function ActivityLog({ rows }: { rows: LocalActivity[] }) {
                 </span>
               </span>
             </p>
-            <p className="ml-4 mt-0.5 text-xs text-gray-500">
+            <p suppressHydrationWarning className="ml-4 mt-0.5 text-xs text-gray-500">
               {formatActivityTime(new Date(row.createdAt))}
             </p>
           </div>

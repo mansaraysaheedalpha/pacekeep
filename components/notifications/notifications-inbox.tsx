@@ -215,7 +215,7 @@ export function NotificationsInbox({
                     >
                       {desc.body}
                     </p>
-                    <p className="mt-0.5 text-xs text-gray-500">
+                    <p suppressHydrationWarning className="mt-0.5 text-xs text-gray-500">
                       {formatActivityTime(new Date(row.createdAt))}
                     </p>
                   </div>

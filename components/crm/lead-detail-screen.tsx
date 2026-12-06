@@ -405,7 +405,7 @@ export function LeadDetailScreen({
               <li key={a.id} className="rounded-xl border border-gray-200 bg-white px-4 py-3">
                 <div className="flex items-baseline justify-between gap-2 text-xs text-gray-500">
                   <span className="font-medium text-gray-800">{activityText(a)}</span>
-                  <span>{formatActivityTime(new Date(a.createdAt))}</span>
+                  <span suppressHydrationWarning>{formatActivityTime(new Date(a.createdAt))}</span>
                 </div>
                 {a.body ? <p className="mt-1 whitespace-pre-wrap text-sm text-gray-800">{a.body}</p> : null}
                 <p className="mt-1 text-xs text-gray-500">{a.userName ?? "Someone"}</p>

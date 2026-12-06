@@ -218,7 +218,7 @@ export function TeamDigestCard({
           <p className="mt-0.5 text-xs text-gray-500">
             Last 7 days: {headerBits.join(" · ")}
           </p>
-          <p className="mt-0.5 text-xs text-gray-400">
+          <p suppressHydrationWarning className="mt-0.5 text-xs text-gray-400">
             {formatActivityTime(new Date(row.createdAt))}
           </p>
         </div>
