@@ -37,7 +37,7 @@ export default async function HomePage() {
   const today = todayUtc();
   const monthStart = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1));
 
-  const [approvals, today_, workspace, user, unreadCount, taskGroups, myOpenTasks, overdue, openLeads, followUpsDue, wonThisMonth] =
+  const [approvals, today_, workspace, user, unreadCount, taskGroups, myOpenTasks, overdue, openLeads, followUpsDue, wonThisMonth, guideStarted] =
     await Promise.all([
       session.role === "admin" ? pendingApprovals(ws) : Promise.resolve([]),
       getTodayData({ workspaceId: ws, userId: session.userId, isAdmin: session.role === "admin" }),
@@ -54,6 +54,11 @@ export default async function HomePage() {
         where: { workspaceId: ws, stage: { notIn: ["won", "lost"] }, nextFollowUpOn: { lte: today } },
       }),
       prisma.lead.count({ where: { workspaceId: ws, stage: "won", closedAt: { gte: monthStart } } }),
+      // New here? Anyone who hasn't opened the Guide or finished a topic.
+      Promise.all([
+        prisma.guideProgress.count({ where: { workspaceId: ws, userId: session.userId } }),
+        prisma.guideChat.count({ where: { workspaceId: ws, userId: session.userId } }),
+      ]).then(([a, b]) => a + b > 0),
     ]);
   if (!workspace || !user) redirect("/signin");
   const [alerts, open] = await Promise.all([careAlerts(ws), openInvoices(ws)]);
@@ -76,6 +81,7 @@ export default async function HomePage() {
       workspaceName={workspace.name}
       userName={user.name}
       unreadCount={unreadCount}
+      newcomer={!guideStarted}
       data={today_}
       approvals={groupApprovals(approvals)}
       moneyRows={moneyRows}

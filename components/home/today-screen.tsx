@@ -8,6 +8,7 @@ import {
   ChevronRight,
   FileText,
   FolderKanban,
+  HelpCircle,
   ListChecks,
   Plus,
   Receipt,
@@ -21,6 +22,7 @@ import { formatMoney } from "@/lib/crm/constants";
 import { formatDueDate } from "@/lib/date";
 import type { TodayData, TodayLead, TodayTask } from "@/lib/db/queries/today";
 import { Announcements } from "./announcements";
+import { GuideTourCard } from "./guide-tour-card";
 import type { ToolStats } from "./tool-picker";
 
 // The first screen everyone sees. Built to fit about one phone screen on
@@ -164,8 +166,10 @@ export function TodayScreen({
   approvals = [],
   moneyRows = [],
   tools,
+  newcomer = false,
   now = new Date(),
 }: {
+  newcomer?: boolean;
   approvals?: { id: string; label: string; company: string; lines: number }[];
   /** Overdue invoices, founding-rate ends, renewals, clients at their update limit. */
   moneyRows?: { key: string; href: string; kind: "overdue" | "founding" | "renewal" | "limit"; title: string; detail: string }[];
@@ -210,6 +214,9 @@ export function TodayScreen({
       <header className="flex items-center justify-between py-3">
         <Wordmark />
         <div className="flex items-center gap-1">
+          <Link href="/guide" aria-label="Guide: how to use Pacekeep" className="grid h-10 w-10 place-items-center rounded-full text-gray-600 hover:bg-gray-100">
+            <HelpCircle className="h-5 w-5" />
+          </Link>
           <Link href="/notifications" aria-label="Notifications" className="grid h-10 w-10 place-items-center rounded-full hover:bg-gray-100">
             <NotificationBellPresentation unread={unreadCount} />
           </Link>
@@ -225,6 +232,8 @@ export function TodayScreen({
       <h1 className="text-xl font-semibold text-gray-900">
         {greeting}, {userName.split(" ")[0]}
       </h1>
+
+      {newcomer ? <GuideTourCard /> : null}
 
       {/* Tools first: one tap into either, with a red badge when something waits there. */}
       <nav aria-label="Tools" className="mt-3 grid grid-cols-2 gap-2">

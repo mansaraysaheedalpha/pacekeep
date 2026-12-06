@@ -9,6 +9,7 @@ import {
   Home,
   Sun,
   ListChecks,
+  HelpCircle,
   Settings,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -55,6 +56,14 @@ const SETTINGS_TAB: Tab = {
     !p.startsWith("/settings/teams/"),
 };
 
+// The onboarding Guide: in both tab sets so help is one tap away.
+const GUIDE_TAB: Tab = {
+  href: "/guide",
+  label: "Guide",
+  icon: HelpCircle,
+  match: (p) => p === "/guide",
+};
+
 const PROJECT_TABS: Tab[] = [
   TOOLS_TAB,
   {
@@ -77,6 +86,7 @@ const PROJECT_TABS: Tab[] = [
     icon: BarChart3,
     match: (p) => p === "/progress" || p.startsWith("/progress/"),
   },
+  GUIDE_TAB,
   SETTINGS_TAB,
 ];
 
@@ -88,6 +98,7 @@ const SALES_TABS: Tab[] = [
     icon: Briefcase,
     match: (p) => p === "/crm",
   },
+  GUIDE_TAB,
   SETTINGS_TAB,
 ];
 
@@ -107,6 +118,8 @@ function shouldHide(pathname: string): boolean {
   if (pathname.startsWith("/signup")) return true;
   if (pathname.startsWith("/reset-password")) return true;
   if (pathname.startsWith("/offline")) return true;
+  // The Guide is a full-screen chat with its own back button.
+  if (pathname === "/guide") return true;
   if (pathname.startsWith("/p/")) return true;
   // Detail pages have their own back-arrow + kebab chrome and benefit
   // from extra vertical space; the bottom nav competes with their
