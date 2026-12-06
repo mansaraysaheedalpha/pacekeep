@@ -17,6 +17,8 @@ export const authConfig = {
       const isAuthPage = path === "/signin" || path === "/signup";
       // Client share links for proposals are public (the token is the key).
       if (path.startsWith("/p/")) return true;
+      // Inbound lead feed: authenticated by its own bearer key.
+      if (path.startsWith("/api/inbound/")) return true;
 
       if (isAuthPage) {
         if (isAuthed) {

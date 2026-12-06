@@ -237,6 +237,15 @@ export function describeNotification(row: NotificationLikeRow): {
         body: raw.length > 140 ? `${raw.slice(0, 137)}...` : raw,
       };
     }
+    case "website_enquiry": {
+      const company =
+        typeof row.payload?.company === "string" ? row.payload.company : "someone";
+      const topic =
+        typeof row.payload?.topic === "string" && row.payload.topic
+          ? ` — ${row.payload.topic}`
+          : "";
+      return { title: "New website enquiry", body: `${company}${topic}` };
+    }
     default:
       return {
         title: "Notification",
@@ -269,4 +278,5 @@ export const NOTIFICATION_TONE: Record<
   lead_follow_up_due: "warn",
   lead_stale: "danger",
   announcement: "info",
+  website_enquiry: "info",
 };

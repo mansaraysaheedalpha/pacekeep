@@ -49,6 +49,8 @@ model User {
   opportunityResearch OpportunityResearch[]
   ownedOpportunities  Opportunity[]         @relation("OpportunityOwner")
   salesExperiments    SalesExperiment[]     @relation("SalesExperimentCreatedBy")
+  createdInboundKeys  InboundKey[]          @relation("InboundKeyCreatedBy")
+  inboundDefaultOwner InboundSettings[]     @relation("InboundDefaultOwner")
 
   @@map("users")
 }
@@ -95,6 +97,9 @@ model Workspace {
   opportunities        Opportunity[]
   salesExperiments     SalesExperiment[]
   salesExperimentLeads SalesExperimentLead[]
+  inboundKeys          InboundKey[]
+  inboundLeads         InboundLead[]
+  inboundSettings      InboundSettings?
 
   @@map("workspaces")
 }
@@ -278,6 +283,8 @@ enum NotificationKind {
   lead_stale
   // Today screen: a message from management to everyone or one team.
   announcement
+  // A website enquiry arrived through the inbound lead feed.
+  website_enquiry
 
   @@map("notification_kind")
 }
@@ -644,6 +651,7 @@ model Lead {
   payments   Payment[]
   qualification LeadQualification?
   experimentLinks SalesExperimentLead[]
+  inboundLinks    InboundLead[]
 
   @@index([workspaceId, stage])
   @@index([workspaceId, ownerId])
@@ -1180,4 +1188,55 @@ model SalesExperimentLead {
   @@id([experimentId, leadId])
   @@index([leadId])
   @@map("sales_experiment_leads")
+}
+
+// ---- Inbound lead feed (website enquiries) -----------------------------
+// A workspace key the website uses to post enquiries. Only the sha256 of
+// the key is stored; the raw key is shown once when generated.
+model InboundKey {
+  id          String    @id @default(cuid())
+  workspaceId String    @map("workspace_id")
+  name        String    @default("Website")
+  keyHash     String    @unique @map("key_hash")
+  keyPrefix   String    @map("key_prefix")
+  createdBy   String?   @map("created_by")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  lastUsedAt  DateTime? @map("last_used_at")
+  revokedAt   DateTime? @map("revoked_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  creator   User?     @relation("InboundKeyCreatedBy", fields: [createdBy], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, revokedAt])
+  @@map("inbound_keys")
+}
+
+// One row per received enquiry, so retries from the website are no-ops.
+model InboundLead {
+  id          String   @id @default(cuid())
+  workspaceId String   @map("workspace_id")
+  source      String   @default("website")
+  externalId  String   @map("external_id")
+  leadId      String?  @map("lead_id")
+  duplicate   Boolean  @default(false)
+  receivedAt  DateTime @default(now()) @map("received_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  lead      Lead?     @relation(fields: [leadId], references: [id], onDelete: SetNull)
+
+  @@unique([workspaceId, source, externalId])
+  @@index([workspaceId, receivedAt])
+  @@map("inbound_leads")
+}
+
+// Per-workspace inbound settings (who new website leads go to).
+model InboundSettings {
+  workspaceId    String   @id @map("workspace_id")
+  defaultOwnerId String?  @map("default_owner_id")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  workspace    Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  defaultOwner User?     @relation("InboundDefaultOwner", fields: [defaultOwnerId], references: [id], onDelete: SetNull)
+
+  @@map("inbound_settings")
 }
