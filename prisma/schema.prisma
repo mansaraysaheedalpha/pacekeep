@@ -45,6 +45,9 @@ model User {
   assistantActions    AssistantAction[]
   assistantChats      AssistantChat[]
   prospectSearches    ProspectSearch[]
+  opportunityResearch OpportunityResearch[]
+  ownedOpportunities  Opportunity[]         @relation("OpportunityOwner")
+  salesExperiments    SalesExperiment[]     @relation("SalesExperimentCreatedBy")
 
   @@map("users")
 }
@@ -84,6 +87,10 @@ model Workspace {
   proposals          Proposal[]
   agreementTemplates AgreementTemplate[]
   agreements         Agreement[]
+  opportunityResearch  OpportunityResearch[]
+  opportunities        Opportunity[]
+  salesExperiments     SalesExperiment[]
+  salesExperimentLeads SalesExperimentLead[]
 
   @@map("workspaces")
 }
@@ -629,6 +636,7 @@ model Lead {
   quotes     Quote[]
   proposals  Proposal[]
   agreements Agreement[]
+  experimentLinks SalesExperimentLead[]
 
   @@index([workspaceId, stage])
   @@index([workspaceId, ownerId])
@@ -678,6 +686,7 @@ model ServicePackage {
   updatedAt          DateTime  @updatedAt @map("updated_at")
 
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  opportunities Opportunity[]
 
   @@index([workspaceId, archivedAt])
   @@map("service_packages")
@@ -999,4 +1008,94 @@ model AgreementSignedCopy {
   agreement Agreement @relation(fields: [agreementId], references: [id], onDelete: Cascade)
 
   @@map("agreement_signed_copies")
+}
+
+// AI research runs: "What else could we sell?". Runs in steps like
+// ProspectSearch (see lib/opportunities/research.ts).
+model OpportunityResearch {
+  id          String    @id @default(cuid())
+  workspaceId String    @map("workspace_id")
+  userId      String    @map("user_id")
+  query       Json      @db.JsonB
+  status      String    @default("running") // running | done | failed
+  messages    Json      @db.JsonB
+  results     Json?     @db.JsonB
+  error       String?
+  lockedUntil DateTime? @map("locked_until")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, userId, createdAt])
+  @@map("opportunity_research")
+}
+
+// A revenue opportunity: a hypothesis to investigate, not confirmed demand.
+model Opportunity {
+  id           String   @id @default(cuid())
+  workspaceId  String   @map("workspace_id")
+  title        String
+  kind         String   @default("new_product") // existing_service | existing_capability | new_product | recurring
+  status       String   @default("idea") // idea | investigating | validated | offering | dropped
+  ownerId      String?  @map("owner_id")
+  market       String?
+  problem      String?
+  whoHasIt     String?  @map("who_has_it")
+  howToServe   String?  @map("how_to_serve")
+  pricingModel String?  @map("pricing_model")
+  evidence     Json     @default("[]") @db.JsonB // source URLs
+  answers      Json     @default("{}") @db.JsonB // validation question key -> answer
+  packageId    String?  @map("package_id")
+  createdBy    String?  @map("created_by")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  workspace Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  owner     User?           @relation("OpportunityOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  package   ServicePackage? @relation(fields: [packageId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, status])
+  @@map("opportunities")
+}
+
+model SalesExperiment {
+  id          String    @id @default(cuid())
+  workspaceId String    @map("workspace_id")
+  name        String
+  hypothesis  String?
+  segment     String?
+  channel     String    @default("other") // whatsapp | visit | email | call | social | other
+  method      String?
+  startedOn   DateTime? @map("started_on") @db.Date
+  endsOn      DateTime? @map("ends_on") @db.Date
+  status      String    @default("planned") // planned | running | done
+  resultNotes String?   @map("result_notes")
+  outcome     String? // worked | didnt | unclear
+  createdBy   String?   @map("created_by")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  workspace Workspace             @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  creator   User?                 @relation("SalesExperimentCreatedBy", fields: [createdBy], references: [id], onDelete: SetNull)
+  leads     SalesExperimentLead[]
+
+  @@index([workspaceId, status])
+  @@map("sales_experiments")
+}
+
+model SalesExperimentLead {
+  experimentId String   @map("experiment_id")
+  leadId       String   @map("lead_id")
+  workspaceId  String   @map("workspace_id")
+  addedAt      DateTime @default(now()) @map("added_at")
+
+  experiment SalesExperiment @relation(fields: [experimentId], references: [id], onDelete: Cascade)
+  lead       Lead            @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  workspace  Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@id([experimentId, leadId])
+  @@index([leadId])
+  @@map("sales_experiment_leads")
 }
