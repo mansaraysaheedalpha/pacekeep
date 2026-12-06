@@ -5,7 +5,9 @@ import { revalidatePath } from "next/cache";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 
+import { proposalAcceptedValue } from "@/lib/crm/deal-value";
 import { prisma } from "@/lib/db/prisma";
+import { workspaceCurrency } from "@/lib/workspace-currency-service";
 import type { LeadStageValue } from "@/lib/crm/constants";
 import {
   canApproveDiscount,
@@ -17,6 +19,7 @@ import {
   nextVersion,
   offerUsage,
   proposalLabel,
+  proposalTotals,
   sendBlocker,
   SECTION_KEYS,
   stageAfter,
@@ -86,7 +89,7 @@ export async function listProposals(workspaceId: string, leadId?: string) {
 export async function createProposal(ctx: Ctx, leadId: string, opts: { currency?: string; validDays?: number } = {}): Promise<Result<{ id: string; label: string; undoId: string }>> {
   const lead = await prisma.lead.findFirst({ where: { id: leadId, workspaceId: ctx.workspaceId }, select: { id: true, company: true } });
   if (!lead) return fail("Lead not found.");
-  const currency = (CURRENCIES as readonly string[]).includes(opts.currency ?? "") ? opts.currency! : "USD";
+  const currency = (CURRENCIES as readonly string[]).includes(opts.currency ?? "") ? opts.currency! : await workspaceCurrency(ctx.workspaceId);
   const validUntil = new Date(Date.now() + (opts.validDays ?? 30) * 86_400_000);
   for (let attempt = 0; attempt < 3; attempt++) {
     const last = await prisma.proposal.aggregate({ where: { workspaceId: ctx.workspaceId }, _max: { number: true } });
@@ -294,6 +297,12 @@ export async function setStatus(
   if (to === "accepted" || to === "declined") data.decidedAt = now;
   if (to === "declined") data.declineReason = opts.reason!.trim().slice(0, 500);
   await prisma.proposal.update({ where: { id }, data });
+  if (to === "accepted") {
+    await prisma.lead.update({
+      where: { id: p.leadId },
+      data: { acceptedValue: proposalAcceptedValue(proposalTotals(p.items)), acceptedCurrency: p.currency, acceptedFrom: `Proposal ${label}` },
+    });
+  }
 
   const activityIds: string[] = [];
   const body =

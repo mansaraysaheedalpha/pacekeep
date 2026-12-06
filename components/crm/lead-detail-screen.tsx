@@ -66,6 +66,9 @@ export type ClientLead = {
   source: string | null;
   stage: LeadStageValue;
   value: number | null;
+  acceptedValue?: number | null;
+  acceptedCurrency?: string | null;
+  acceptedFrom?: string | null;
   owner: { id: string; name: string } | null;
   nextFollowUpOn: string | null; // ISO
   nextAction: string | null;
@@ -205,7 +208,7 @@ export function LeadDetailScreen({
   };
 
   return (
-    <main className="mx-auto w-full min-h-screen max-w-screen-sm bg-gray-50 pb-10">
+    <main className="mx-auto w-full min-h-screen max-w-screen-sm bg-gray-50 pb-10 lg:max-w-6xl">
       <header className="flex items-center gap-2 border-b border-gray-200 bg-white px-3 py-3">
         <Link href="/crm" aria-label="Back to sales" className="grid h-9 w-9 place-items-center rounded-full hover:bg-gray-100">
           <ArrowLeft className="h-5 w-5" />
@@ -221,6 +224,8 @@ export function LeadDetailScreen({
         ) : null}
       </header>
 
+      <div className="lg:grid lg:grid-cols-2 lg:items-start lg:gap-2">
+      <div>
       <section className="px-5 pt-4">
         <span className={cn("rounded-full px-2.5 py-1 text-xs font-medium", STAGE_STYLE[lead.stage])}>
           {STAGE_LABEL[lead.stage]}
@@ -234,7 +239,13 @@ export function LeadDetailScreen({
           <Info label="Owner" value={lead.owner?.name ?? "Unassigned"} />
           <Info label="Industry" value={lead.industry} />
           <Info label="Source" value={lead.source} />
-          <Info label="Deal value" value={lead.value !== null ? formatMoney(lead.value) : null} />
+          <Info label="Estimated value" value={lead.value !== null ? formatMoney(lead.value) : null} />
+          {lead.acceptedValue != null ? (
+            <Info
+              label={`Accepted value${lead.acceptedFrom ? ` (${lead.acceptedFrom})` : ""}`}
+              value={`${lead.acceptedCurrency ? `${lead.acceptedCurrency} ` : ""}${formatMoney(lead.acceptedValue)}`}
+            />
+          ) : null}
           <div>
             <dt className="text-xs text-gray-500">Next follow-up</dt>
             <dd className={cn("text-gray-900", due?.tone === "danger" && "text-red-600", due?.tone === "warn" && "text-amber-700")}>
@@ -304,6 +315,8 @@ export function LeadDetailScreen({
         </section>
       ) : null}
 
+      </div>
+      <div>
       <ProposalsSection leadId={lead.id} proposals={proposals} />
 
       <AgreementsSection agreements={agreements} hasAccepted={proposals.some((p) => p.status === "accepted")} />
@@ -335,6 +348,9 @@ export function LeadDetailScreen({
           </ul>
         )}
       </section>
+
+      </div>
+      </div>
 
       <section className="mt-5 px-5">
         <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500">Move to stage</h2>

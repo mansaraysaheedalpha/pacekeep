@@ -40,6 +40,7 @@ export default async function SettingsPage() {
         id: workspace.id,
         name: workspace.name,
         locale: workspace.locale,
+        defaultCurrency: workspace.defaultCurrency,
       }}
       currentUserId={session.userId}
       myRole={session.role}

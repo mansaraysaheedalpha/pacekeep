@@ -45,9 +45,15 @@ export function summarize<T extends { status: string; dueOn: Date; lines: { quan
   return { ...inv, total, paid, balance: invoiceBalance(total, paid), state: payState(inv, total, paid, today) };
 }
 
-export async function listInvoices(workspaceId: string, opts: { leadId?: string; clientId?: string; take?: number } = {}) {
+export async function listInvoices(workspaceId: string, opts: { leadId?: string; clientId?: string; clientOrLead?: { clientId: string; leadId: string }; take?: number } = {}) {
   const rows = await prisma.invoice.findMany({
-    where: { workspaceId, ...(opts.leadId ? { leadId: opts.leadId } : {}), ...(opts.clientId ? { clientId: opts.clientId } : {}) },
+    where: {
+      workspaceId,
+      ...(opts.leadId ? { leadId: opts.leadId } : {}),
+      ...(opts.clientId ? { clientId: opts.clientId } : {}),
+      // A client's invoices include the deal's (deposit/balance) ones raised on its lead.
+      ...(opts.clientOrLead ? { OR: [{ clientId: opts.clientOrLead.clientId }, { leadId: opts.clientOrLead.leadId }] } : {}),
+    },
     orderBy: { number: "desc" },
     take: opts.take ?? 200,
     include: { lines: { select: { quantity: true, unitPrice: true } }, payments: { select: { amount: true } }, lead: { select: { id: true, company: true } } },

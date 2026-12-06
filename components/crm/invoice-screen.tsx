@@ -94,7 +94,7 @@ export function InvoiceScreen({ invoice: inv, canIssue }: { invoice: Invoice; ca
         <div className="rounded-xl border border-gray-200 bg-white px-3 py-2"><div className="text-xs text-gray-500">Balance due</div><div className={cn("font-semibold tabular-nums", inv.state === "overdue" && "text-rose-700")}>{formatMoney(inv.balance)}</div></div>
       </section>
       <p className="mx-5 mt-2 text-xs text-gray-500">
-        Issued {inv.issuedOn} · Due {inv.dueOn}
+        {inv.state === "draft" ? "Not issued yet" : `Issued ${inv.issuedOn}`} · Due {inv.dueOn}
         {inv.periodStart ? ` · Period ${inv.periodStart} to ${inv.periodEnd}` : ""}
       </p>
 

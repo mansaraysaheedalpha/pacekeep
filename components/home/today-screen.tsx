@@ -19,6 +19,7 @@ import { Avatar } from "@/components/ui/avatar";
 import { NotificationBellPresentation } from "@/components/notifications/notification-bell-presentation";
 import { Wordmark } from "@/components/wordmark";
 import { formatMoney } from "@/lib/crm/constants";
+import { cn } from "@/lib/utils";
 import { formatDueDate } from "@/lib/date";
 import type { TodayData, TodayLead, TodayTask } from "@/lib/db/queries/today";
 import { Announcements } from "./announcements";
@@ -47,7 +48,7 @@ const taskRow = (t: TodayTask, kind: "overdue" | "blocked" | "due"): Row => ({
   title: t.title,
   detail: `${
     kind === "blocked"
-      ? "Blocked"
+      ? t.blockedReason ? `Blocked: ${t.blockedReason}` : "Blocked"
       : kind === "overdue" && t.dueDate
         ? `Overdue · ${formatDueDate(new Date(t.dueDate)).text}`
         : "Task due today"
@@ -257,9 +258,18 @@ export function TodayScreen({
       <section className="mt-5" aria-labelledby="day-h">
         <H2
           right={
-            <div className="flex gap-3 text-xs font-medium text-[#2E7D45]">
+            <div className="flex flex-wrap justify-end gap-3 text-xs font-medium text-[#2E7D45]">
+              <Link
+                href="/crm?due=1"
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-full border px-2 py-0.5",
+                  tools.sales.followUpsDue > 0 ? "border-red-200 bg-red-50 text-red-700" : "border-[#2E7D45]/30",
+                )}
+              >
+                Follow-ups due{tools.sales.followUpsDue > 0 ? ` · ${tools.sales.followUpsDue}` : ""}
+              </Link>
               <Link href="/crm/quick-add" className="inline-flex items-center gap-0.5">
-                <Plus className="h-3.5 w-3.5" /> Leads
+                <Plus className="h-3.5 w-3.5" /> Quick add leads
               </Link>
               <Link href="/my-tasks">My tasks</Link>
             </div>
@@ -332,7 +342,7 @@ export function TodayScreen({
                   href: `/tasks/${b.id}`,
                   icon: <Ban className="h-4 w-4" />,
                   title: b.title,
-                  detail: `Blocked · ${b.assignees.join(", ") || "Unassigned"}`,
+                  detail: `Blocked${b.blockedReason ? `: ${b.blockedReason}` : ""} · ${b.assignees.join(", ") || "Unassigned"}`,
                   tone: "danger" as const,
                 }))}
               />

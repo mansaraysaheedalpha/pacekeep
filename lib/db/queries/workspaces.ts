@@ -27,7 +27,7 @@ export async function getMembershipsForUser(userId: string) {
 export async function getWorkspaceById(workspaceId: string) {
   return prisma.workspace.findUnique({
     where: { id: workspaceId },
-    select: { id: true, name: true, slug: true, locale: true },
+    select: { id: true, name: true, slug: true, locale: true, defaultCurrency: true },
   });
 }
 

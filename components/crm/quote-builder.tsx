@@ -26,14 +26,18 @@ export function QuoteBuilder({
   leadId,
   company,
   packages,
+  defaultCurrency,
 }: {
   leadId: string;
   company: string;
   packages: ClientPackage[];
+  defaultCurrency?: string;
 }) {
   const router = useRouter();
   const [lines, setLines] = useState<Line[]>([]);
-  const [currency, setCurrency] = useState<(typeof CURRENCIES)[number]>("SLE");
+  const [currency, setCurrency] = useState<(typeof CURRENCIES)[number]>(
+    (CURRENCIES as readonly string[]).includes(defaultCurrency ?? "") ? (defaultCurrency as (typeof CURRENCIES)[number]) : "USD",
+  );
   const [discount, setDiscount] = useState("");
   const [taxPercent, setTaxPercent] = useState("");
   const [validUntil, setValidUntil] = useState(() => {

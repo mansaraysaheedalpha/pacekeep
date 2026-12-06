@@ -35,12 +35,14 @@ export function ClientScreen({
   invoices,
   canPrice,
   today,
+  defaultCurrency = "USD",
 }: {
   client: { id: string; status: string; startedOn: string; notes: string | null; lead: { id: string; company: string } };
   plans: PlanView[];
   invoices: InvoiceSummary[];
   canPrice: boolean;
   today: string;
+  defaultCurrency?: string;
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
@@ -91,7 +93,7 @@ export function ClientScreen({
         <div className="mb-2 flex items-center justify-between">
           <h2 className="text-xs font-semibold uppercase tracking-wide text-gray-500">Care plans</h2>
           {canPrice ? (
-            <button type="button" onClick={() => setEditPlan(blankPlan(today))} className="flex items-center gap-1 text-sm font-medium text-[#2E7D45]">
+            <button type="button" onClick={() => setEditPlan(blankPlan(today, defaultCurrency))} className="flex items-center gap-1 text-sm font-medium text-[#2E7D45]">
               <Plus className="h-4 w-4" /> Add plan
             </button>
           ) : null}

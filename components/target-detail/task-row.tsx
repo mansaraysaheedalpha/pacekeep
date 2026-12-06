@@ -1,5 +1,6 @@
 "use client";
 
+import { BlockedReasonSheet } from "@/components/tasks/blocked-reason-sheet";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { CheckCircle2, Circle, Clock, MoreVertical } from "lucide-react";
@@ -76,6 +77,7 @@ export function TaskRow({
   const task = useLocalTask(seed.id, seed);
   const [menuOpen, setMenuOpen] = useState(false);
   const [statusOpen, setStatusOpen] = useState(false);
+  const [blockedOpen, setBlockedOpen] = useState(false);
   const [reassignOpen, setReassignOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
@@ -133,8 +135,17 @@ export function TaskRow({
 
   function onPickStatus(next: TaskStatusValue) {
     setStatusOpen(false);
+    if (next === "blocked") {
+      setBlockedOpen(true);
+      return;
+    }
     if (next === task.status) return;
     void runMutation("updateTaskStatus", { id: task.id, status: next });
+  }
+
+  function onSaveBlocked(reason: string) {
+    setBlockedOpen(false);
+    void runMutation("updateTaskStatus", { id: task.id, status: "blocked", blockedReason: reason });
   }
 
   // Save the multi-assignee selection. The picker tracks the desired
@@ -226,6 +237,9 @@ export function TaskRow({
               </span>
             ) : null}
           </div>
+          {task.status === "blocked" && task.blockedReason ? (
+            <p className="mt-1 text-xs text-amber-800">Blocked: {task.blockedReason}</p>
+          ) : null}
         </div>
 
         {readOnly ? null : (
@@ -292,6 +306,13 @@ export function TaskRow({
           </li>
         </ul>
       </Sheet>
+
+      <BlockedReasonSheet
+        open={blockedOpen}
+        initial={task.blockedReason}
+        onCancel={() => setBlockedOpen(false)}
+        onSave={onSaveBlocked}
+      />
 
       {/* Status picker */}
       <Sheet

@@ -23,6 +23,7 @@ export type ProgressTask = {
   id: string;
   title: string;
   status: TaskStatus;
+  blockedReason: string | null;
   dueDate: Date | null;
   overdue: boolean;
   assignees: { userId: string; name: string }[];
@@ -96,6 +97,7 @@ export async function getWorkspaceProgress(
           id: true,
           title: true,
           status: true,
+          blockedReason: true,
           dueDate: true,
           assignees: {
             orderBy: { assignedAt: "asc" },
@@ -134,6 +136,7 @@ export async function getWorkspaceProgress(
         id: task.id,
         title: task.title,
         status: task.status,
+        blockedReason: task.blockedReason,
         dueDate: task.dueDate,
         overdue,
         assignees,
