@@ -142,6 +142,11 @@ These items from the build order below are now built:
 | Service packages with currency, monthly billing, "from" prices and founding offers (slots) | Sales → Service packages |
 | Proposals: versions, discount approval, PDF, client link, assistant drafting | Lead → Proposals; approvals on Today |
 | Agreements: admin templates with locked clauses and merge fields, PDF, signed-copy upload | Lead → Agreements; Settings → Agreement templates |
+| People (several contacts / decision-makers per lead) | Lead → People |
+| Payments collected + "Cash collected" in Insights | Lead → Payments; Sales → Insights |
+| Fit score (qualification) + Deal Coach | Lead → Fit score / Coach me; Sales → Sort by fit |
+| Revenue opportunity research + opportunity tracker | Sales → Opportunities |
+| Sales experiments | Sales → Experiments |
 
 ---
 
@@ -159,10 +164,10 @@ not six separate agents with an orchestrator: the roles below are workflows and 
 | Prospecting agent | Built (Find prospects) |
 | Outreach agent | Built (Draft message → WhatsApp) |
 | Sales strategist | Built (Insights strategist); methodology-led coaching on real leads is next |
-| Qualification | **P1** — a consistent fit score (0–100) with reasons, to sort prospects |
-| Deal coach | **P1** — "Coach me" on a lead: objections, next step, chosen method (consultative, SPIN, Challenger, solution, value-based, account-based, cross/upsell, partnership) applied to that lead |
+| Qualification | Built — a consistent fit score (0–100) with reasons, to sort prospects |
+| Deal coach | Built — "Coach me" on a lead: objections, next step, chosen method (consultative, SPIN, Challenger, solution, value-based, account-based, cross/upsell, partnership) applied to that lead |
 | Revenue analyst (performance) | Built (Insights) |
-| Growth / revenue opportunity research | **P1** — research a market, write an opportunity report, track each opportunity through validation questions (real problem? how many? paying for alternatives? cost to deliver? pricing? reusable? how to validate?) |
+| Growth / revenue opportunity research | Built — research a market, write an opportunity report, track each opportunity through validation questions (real problem? how many? paying for alternatives? cost to deliver? pricing? reusable? how to validate?) |
 
 ### Data foundations (P1 — agents are only as good as the data)
 
@@ -172,7 +177,12 @@ not six separate agents with an orchestrator: the roles below are workflows and 
 - Sales experiments: what was tried (channel, segment, message, method), for how long, and the result.
 - Lost reasons already recorded; keep them consistent.
 
-### Suggested order after Agreements
+### Still open
+
+- Several deals per company over time (repeat business as separate deals).
+- Morning prep (needs Vercel Pro + CRON_SECRET).
+
+### Suggested order after Agreements (done, December 2026)
 
 1. Contacts and decision-makers; payments collected; repeat deals per company
 2. Qualification score + Deal coach
