@@ -4,7 +4,7 @@ import { notFound, redirect } from "next/navigation";
 import { getOptionalSession } from "@/lib/auth/session";
 import { prisma } from "@/lib/db/prisma";
 import { getProposal } from "@/lib/proposals/service";
-import { canApproveDiscount, canManageProposal, offerUsage, type ProposalStatus, type Sections } from "@/lib/proposals/logic";
+import { canApproveDiscount, canManageProposal, offerUsage, shareState, type ProposalStatus, type Sections } from "@/lib/proposals/logic";
 import { ProposalScreen } from "@/components/crm/proposal-screen";
 
 export const metadata: Metadata = { title: "Proposal" };
@@ -51,6 +51,9 @@ export default async function ProposalPage({ params }: { params: Promise<{ id: s
         sentAt: p.sentAt?.toISOString() ?? null,
         declineReason: p.declineReason,
         creatorName: p.creator?.name ?? null,
+        shareToken: p.shareToken,
+        shareEnabled: p.shareEnabled,
+        shareState: shareState(p),
         lead: { id: p.lead.id, company: p.lead.company, stage: p.lead.stage },
         items: p.items.map((i) => ({
           id: i.id, name: i.name, description: i.description, billing: i.billing, unit: i.unit, quantity: i.quantity,

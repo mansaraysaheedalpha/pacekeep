@@ -219,3 +219,33 @@ export function canApproveDiscount(actor: Actor, p: { createdBy: string | null }
 export function proposalLabel(number: number, version: number): string {
   return `P-${String(number).padStart(4, "0")}${version > 1 ? ` v${version}` : ""}`;
 }
+
+/**
+ * Whether a client share link can be opened. Only sent or accepted
+ * proposals are shared; a sent one stops at the end of its valid-until day.
+ */
+export function shareState(
+  p: { status: string; shareEnabled: boolean; shareToken: string | null; validUntil: Date | null },
+  now: Date = new Date(),
+): "ok" | "off" | "expired" | "unavailable" {
+  if (!p.shareToken || !p.shareEnabled) return "off";
+  if (p.status !== "sent" && p.status !== "accepted") return "unavailable";
+  if (p.status === "sent" && p.validUntil) {
+    const end = new Date(p.validUntil);
+    end.setUTCHours(23, 59, 59, 999);
+    if (now > end) return "expired";
+  }
+  return "ok";
+}
+
+/** Plain-language note for a founding / limited-offer line. */
+export function offerNote(i: { offerGroup: string | null; regularPrice: number | null; regularAfterMonths: number | null; billing: string; rate: number }, currency: string): string | null {
+  if (!i.offerGroup) return null;
+  const parts = [`${i.offerGroup} rate`];
+  if (i.regularPrice != null) {
+    const per = i.billing === "monthly" ? "/month" : "";
+    const after = i.regularAfterMonths ? ` after ${i.regularAfterMonths} month${i.regularAfterMonths === 1 ? "" : "s"}` : " afterwards";
+    parts.push(`${currency} ${convertedListPrice(i.regularPrice, i.rate).toLocaleString("en-US")}${per}${after}`);
+  }
+  return parts.join("; ");
+}

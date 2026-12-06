@@ -289,7 +289,7 @@ export async function setStatus(
   const data: Prisma.ProposalUpdateInput = { status: to };
   if (to === "sent") {
     data.sentAt = now;
-    if (!p.shareToken) data.shareToken = randomBytes(18).toString("base64url");
+    if (!p.shareToken) data.shareToken = newShareToken();
   }
   if (to === "accepted" || to === "declined") data.decidedAt = now;
   if (to === "declined") data.declineReason = opts.reason!.trim().slice(0, 500);
@@ -357,5 +357,35 @@ export async function pendingApprovals(workspaceId: string) {
     where: { approval: "pending", proposal: { workspaceId, status: "draft" } },
     select: { id: true, name: true, proposal: { select: { id: true, number: true, version: true, lead: { select: { company: true } } } } },
     take: 50,
+  });
+}
+
+
+function newShareToken() {
+  return randomBytes(18).toString("base64url");
+}
+
+/** Turn the client link on or off. "reset" issues a new link (the old one stops working). */
+export async function setSharing(ctx: Ctx, id: string, mode: "on" | "off" | "reset"): Promise<Result<{ token: string | null; enabled: boolean }>> {
+  const loaded = await loadForWrite(ctx, id);
+  if ("error" in loaded) return fail(loaded.error as string);
+  const p = loaded.p;
+  if (p.status === "draft") return fail("Mark the proposal as sent before sharing it.");
+  const data: Prisma.ProposalUpdateInput = { shareEnabled: mode !== "off" };
+  if (mode === "reset" || !p.shareToken) data.shareToken = newShareToken();
+  const u = await prisma.proposal.update({ where: { id }, data, select: { shareToken: true, shareEnabled: true } });
+  revalidate(p.leadId, id);
+  return { ok: true, data: { token: u.shareToken, enabled: u.shareEnabled } };
+}
+
+export async function getSharedProposal(token: string) {
+  if (!/^[A-Za-z0-9_-]{20,40}$/.test(token)) return null;
+  return prisma.proposal.findUnique({
+    where: { shareToken: token },
+    include: {
+      items: { orderBy: { position: "asc" } },
+      lead: { select: { company: true, contactName: true, phone: true, email: true } },
+      workspace: { select: { name: true, branding: true } },
+    },
   });
 }

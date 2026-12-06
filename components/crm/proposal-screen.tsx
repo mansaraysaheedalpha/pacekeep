@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, ArrowLeft, Check, Lock, Pencil, Plus, Trash2, X } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Check, Copy, FileDown, Link2, Lock, Pencil, Plus, Trash2, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Sheet } from "@/components/ui/sheet";
@@ -13,6 +13,7 @@ import {
   decideDiscountAction,
   newProposalVersionAction,
   removeProposalItemAction,
+  setProposalSharingAction,
   setProposalStatusAction,
   updateProposalAction,
   updateProposalItemAction,
@@ -72,6 +73,9 @@ type Proposal = {
   sentAt: string | null;
   declineReason: string | null;
   creatorName: string | null;
+  shareToken: string | null;
+  shareEnabled: boolean;
+  shareState: "ok" | "off" | "expired" | "unavailable";
   lead: { id: string; company: string; stage: string };
   items: Item[];
 };
@@ -357,6 +361,62 @@ export function ProposalScreen({
             Offer slots: {offers.map((o) => `${o.group} ${o.used}/${o.limit} used`).join(" · ")}
           </p>
         ) : null}
+      </section>
+
+      <section className="mx-5 mt-4 rounded-xl border border-gray-200 bg-white p-3 text-sm">
+        <div className="flex flex-wrap gap-2">
+          <a href={`/api/crm/proposals/${p.id}/pdf`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 px-3 py-2 font-medium text-gray-800">
+            <FileDown className="h-4 w-4" aria-hidden /> View PDF
+          </a>
+          <a href={`/api/crm/proposals/${p.id}/pdf?download=1`} className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 px-3 py-2 font-medium text-gray-800">
+            Download
+          </a>
+        </div>
+        {p.status === "draft" ? (
+          <p className="mt-2 text-xs text-gray-500">A client link becomes available once the proposal is marked as sent.</p>
+        ) : (
+          <div className="mt-3 border-t border-gray-100 pt-3">
+            <p className="flex items-center gap-1.5 font-medium text-gray-900">
+              <Link2 className="h-4 w-4" aria-hidden /> Client link
+              <span className="text-xs font-normal text-gray-500">
+                {p.shareState === "ok" ? "· on" : p.shareState === "expired" ? "· expired (past valid-until)" : p.shareState === "unavailable" ? "· closed" : "· off"}
+              </span>
+            </p>
+            <p className="mt-1 text-xs text-gray-500">Anyone with the link can read the proposal and download the PDF, until it expires or you turn it off.</p>
+            {canManage ? (
+              <div className="mt-2 flex flex-wrap gap-2">
+                {p.shareEnabled && p.shareToken ? (
+                  <>
+                    <Button
+                      disabled={busy}
+                      onClick={async () => {
+                        const url = `${window.location.origin}/p/${p.shareToken}`;
+                        try {
+                          await navigator.clipboard.writeText(url);
+                          showToast({ kind: "success", message: "Link copied." });
+                        } catch {
+                          window.prompt("Copy this link", url);
+                        }
+                      }}
+                    >
+                      <Copy className="mr-1.5 h-4 w-4" aria-hidden /> Copy link
+                    </Button>
+                    <Button variant="ghost" disabled={busy} onClick={() => void run(() => setProposalSharingAction(p.id, "off"), "Link turned off.")}>
+                      Turn off
+                    </Button>
+                    <Button variant="ghost" disabled={busy} onClick={() => void run(() => setProposalSharingAction(p.id, "reset"), "New link made. The old one no longer works.")}>
+                      New link
+                    </Button>
+                  </>
+                ) : (
+                  <Button disabled={busy} onClick={() => void run(() => setProposalSharingAction(p.id, "on"), "Client link is on.")}>
+                    Turn on link
+                  </Button>
+                )}
+              </div>
+            ) : null}
+          </div>
+        )}
       </section>
 
       <section className="mx-5 mt-5 space-y-3">

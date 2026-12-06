@@ -107,6 +107,7 @@ function shouldHide(pathname: string): boolean {
   if (pathname.startsWith("/signup")) return true;
   if (pathname.startsWith("/reset-password")) return true;
   if (pathname.startsWith("/offline")) return true;
+  if (pathname.startsWith("/p/")) return true;
   // Detail pages have their own back-arrow + kebab chrome and benefit
   // from extra vertical space; the bottom nav competes with their
   // sticky action bars on small screens.
