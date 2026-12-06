@@ -103,6 +103,19 @@ export function usableContent(res: Pick<Anthropic.Message, "content" | "stop_rea
   return (content.length ? content : [{ type: "text", text: "(no reply)" }]) as Anthropic.ContentBlockParam[];
 }
 
+/**
+ * Remove thinking blocks from earlier assistant turns. A thinking block is
+ * bound to the exact request prefix (system + tools) it was made under; if
+ * the tools change between calls, the API rejects the old blocks.
+ */
+export function stripThinking(messages: Anthropic.MessageParam[]): void {
+  for (const m of messages) {
+    if (m.role !== "assistant" || !Array.isArray(m.content)) continue;
+    const kept = m.content.filter((b) => b.type !== "thinking" && b.type !== "redacted_thinking");
+    m.content = kept.length ? kept : [{ type: "text", text: "(no reply)" }];
+  }
+}
+
 /** After a transient failure, drop a trailing assistant turn with unanswered tool calls. */
 export function dropDanglingToolTurn(messages: Anthropic.MessageParam[]): void {
   while (messages.length > 1) {

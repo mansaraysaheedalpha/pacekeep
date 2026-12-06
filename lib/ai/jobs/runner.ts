@@ -14,10 +14,12 @@ import {
   isStalled,
   jobSecret,
   LOCK_MS,
+  MAX_WEB_SEARCHES,
   nextAction,
   searchesLeft,
   SLICE_BUDGET_MS,
   stepToken,
+  stripThinking,
   usableContent,
   type JobState,
 } from "@/lib/ai/jobs/logic";
@@ -42,7 +44,7 @@ const MAX_ERRORS = 4;
 // Leave ~15s of the 300s invocation for saving and scheduling the next step.
 const SLICE_HARD_MS = 285_000;
 
-type State = JobState & { errors?: number; wrapUpSent?: boolean; plainRetried?: boolean };
+type State = JobState & { errors?: number; wrapUpSent?: boolean; plainRetried?: boolean; toolsKey?: string; thinkingStripped?: boolean };
 
 export async function createJob(opts: {
   workspaceId: string;
@@ -223,11 +225,19 @@ export async function runSlice(jobId: string): Promise<"more" | "busy" | "stoppe
         ...setup.tools,
         ...(useWeb
           ? ([
-              { type: "web_search_20260209", name: "web_search", max_uses: left },
+              // Fixed max_uses: the tool list must stay identical between calls
+              // (thinking blocks are bound to it). The job total is enforced by
+              // dropping web tools once the budget is spent.
+              { type: "web_search_20260209", name: "web_search", max_uses: MAX_WEB_SEARCHES },
               { type: "web_fetch_20260209", name: "web_fetch", max_content_tokens: 20000 },
             ] as Anthropic.ToolUnion[])
           : []),
       ];
+      // If the tool list changed (e.g. web tools dropped for the wrap-up),
+      // earlier thinking blocks are no longer valid: remove them.
+      const toolsKey = tools.map((t) => t.name).join(",");
+      if (state.toolsKey && state.toolsKey !== toolsKey) stripThinking(state.messages);
+      state.toolsKey = toolsKey;
       const res = await client.messages.create(
         { ...modelParams(setup.tier), max_tokens: setup.maxTokens, system: setup.system, tools, messages: state.messages },
         { timeout: Math.min(CALL_TIMEOUT_MS, Math.max(20_000, SLICE_HARD_MS - (Date.now() - started))) },
@@ -286,9 +296,16 @@ export async function runSlice(jobId: string): Promise<"more" | "busy" | "stoppe
       await save();
       return "more";
     }
+    // Thinking made under an earlier prefix (e.g. another slice's setup): drop it and go on.
+    if (e instanceof Anthropic.BadRequestError && /thinking/i.test(e.message) && !state.thinkingStripped) {
+      state.thinkingStripped = true;
+      stripThinking(state.messages);
+      await save();
+      return "more";
+    }
     if (e instanceof Anthropic.APIError && (e.status === 400 || e.status === 401 || e.status === 403 || e.status === 404)) {
       // Keep the service's own message (no secrets in it) so failures can be diagnosed.
-      const detail = e.message.replace(/s+/g, " ").slice(0, 300);
+      const detail = e.message.replace(/\s+/g, " ").slice(0, 300);
       await failJob(job, state, `The AI request failed. Try again. (${e.status}: ${detail})`);
       return "stopped";
     }

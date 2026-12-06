@@ -117,3 +117,23 @@ describe("stall detection", () => {
     expect(isStalled({ status: "queued", updatedAt: new Date(now.getTime() - 5_000), lockedUntil: null }, now)).toBe(false);
   });
 });
+
+describe("stripThinking", () => {
+  it("removes thinking blocks and keeps the rest", async () => {
+    const { stripThinking } = await import("@/lib/ai/jobs/logic");
+    const msgs = [
+      { role: "user" as const, content: "hi" },
+      {
+        role: "assistant" as const,
+        content: [
+          { type: "thinking" as const, thinking: "x", signature: "s" },
+          { type: "text" as const, text: "hello" },
+        ],
+      },
+      { role: "assistant" as const, content: [{ type: "redacted_thinking" as const, data: "d" }] },
+    ];
+    stripThinking(msgs);
+    expect(msgs[1].content).toEqual([{ type: "text", text: "hello" }]);
+    expect(msgs[2].content).toEqual([{ type: "text", text: "(no reply)" }]);
+  });
+});
