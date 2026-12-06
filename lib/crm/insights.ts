@@ -2,6 +2,7 @@ import "server-only";
 
 import { prisma } from "@/lib/db/prisma";
 import { isStale, OPEN_STAGES, type LeadStageValue } from "@/lib/crm/constants";
+import { collectedSince } from "@/lib/payments/logic";
 
 // Sales numbers calculated from the CRM, used by the Insights screen and
 // the assistant's revenue_report tool. Everything is computed here so the
@@ -47,6 +48,14 @@ export async function computeInsights(workspaceId: string, period: Period, owner
     orderBy: { createdAt: "asc" },
     take: 50000,
   });
+
+  // Cash actually received in the period (payments on these leads).
+  const paid = await prisma.payment.findMany({
+    where: { workspaceId, ...(from ? { receivedOn: { gte: from } } : {}), ...(ownerId ? { lead: { ownerId } } : {}) },
+    select: { amount: true, currency: true, receivedOn: true },
+    take: 50000,
+  });
+  const cashCollected = collectedSince(paid, from);
 
   // Open pipeline right now (not period-bound).
   const open = leads.filter((l) => (OPEN_STAGES as readonly string[]).includes(l.stage));
@@ -135,6 +144,7 @@ export async function computeInsights(workspaceId: string, period: Period, owner
       avgDeal: won.length ? Math.round(wonValue / won.length) : null,
       avgDaysToWin: avg(won.map((l) => (l.closedAt!.getTime() - l.createdAt.getTime()) / DAY)),
     },
+    cashCollected,
     pipeline,
     timeInStage,
     sources,
@@ -142,6 +152,7 @@ export async function computeInsights(workspaceId: string, period: Period, owner
     wonByMonth: months,
     notes: [
       "Weighted forecast counts open deals at: prospect 5%, contacted 10%, meeting 25%, proposal 50%, negotiation 70%.",
+      "Cash collected is money recorded as received (Payments on each lead), by the date it was received, per currency.",
       "Time in stage uses stage changes from the last 12 months.",
       ...(leads.length < 10 ? ["There are fewer than 10 leads, so these numbers aren't meaningful yet."] : []),
     ],

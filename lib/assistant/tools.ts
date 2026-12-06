@@ -11,6 +11,10 @@ import { whatsappChatUrl } from "@/lib/crm/constants";
 import { computeInsights } from "@/lib/crm/insights";
 import * as proposals from "@/lib/proposals/service";
 import * as agreements from "@/lib/agreements/service";
+import * as contactsSvc from "@/lib/contacts/service";
+import * as paymentsSvc from "@/lib/payments/service";
+import { INFLUENCE } from "@/lib/contacts/logic";
+import { PAYMENT_CURRENCIES, PAYMENT_METHODS, totalsByCurrency } from "@/lib/payments/logic";
 import { agreementLabel, parseClauses, resolveText, unresolvedFields, type MergeValues } from "@/lib/agreements/logic";
 import { PROPOSAL_SECTIONS, proposalLabel, proposalTotals, shareState, SECTION_KEYS, type Sections } from "@/lib/proposals/logic";
 
@@ -403,6 +407,50 @@ export const TOOL_DEFS: Anthropic.Tool[] = [
       required: ["fact_id", "category", "title", "body", "confirmed"],
     },
   },
+  {
+    name: "save_contact",
+    description:
+      "Add a person at a lead's business (contact_id null) or update one (contact_id from get_lead's contacts). Record their role, whether they're a decision-maker and their influence (decides, influences, uses). make_primary=true makes them the lead's main contact (their name/phone/email become the lead's). Only save details the user gave or that came from the lead's own records.",
+    input_schema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        lead_id: { type: "string" },
+        contact_id: { type: ["string", "null"] },
+        name: { type: "string" },
+        role: { type: ["string", "null"] },
+        phone: { type: ["string", "null"] },
+        email: { type: ["string", "null"] },
+        is_decision_maker: { type: "boolean" },
+        influence: { type: ["string", "null"], enum: [...INFLUENCE, null] },
+        notes: { type: ["string", "null"] },
+        make_primary: { type: "boolean" },
+      },
+      required: ["lead_id", "contact_id", "name", "role", "phone", "email", "is_decision_maker", "influence", "notes", "make_primary"],
+    },
+  },
+  {
+    name: "record_payment",
+    description:
+      "Record money received from a client on a lead (shows on the lead's Payments and in cash collected). First tell the user the amount, currency, date received and method and get their yes, then call with confirmed=true. Never record a payment the user hasn't told you about.",
+    input_schema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        lead_id: { type: "string" },
+        amount: { type: "integer", description: "Whole currency units." },
+        currency: { type: "string", enum: [...PAYMENT_CURRENCIES] },
+        received_on: { type: "string", description: "YYYY-MM-DD" },
+        method: { type: "string", enum: [...PAYMENT_METHODS] },
+        reference: { type: ["string", "null"] },
+        note: { type: ["string", "null"] },
+        proposal_id: { type: ["string", "null"] },
+        agreement_id: { type: ["string", "null"] },
+        confirmed: { type: "boolean", description: "true only after the user approved the amount, date and method." },
+      },
+      required: ["lead_id", "amount", "currency", "received_on", "method", "reference", "note", "proposal_id", "agreement_id", "confirmed"],
+    },
+  },
 ];
 
 async function findLead(ctx: ToolCtx, id: string) {
@@ -561,6 +609,7 @@ const HANDLERS: Record<string, (ctx: ToolCtx, input: unknown) => Promise<ToolOut
       },
     });
     if (!l) return { result: { error: "Lead not found." } };
+    const [people, paid] = await Promise.all([contactsSvc.listContacts(ctx.workspaceId, l.id), paymentsSvc.listPayments(ctx.workspaceId, l.id)]);
     return {
       result: {
         id: l.id, company: l.company, stage: l.stage, contact: l.contactName, phone: l.phone, email: l.email,
@@ -568,6 +617,15 @@ const HANDLERS: Record<string, (ctx: ToolCtx, input: unknown) => Promise<ToolOut
         next_follow_up: l.nextFollowUpOn?.toISOString().slice(0, 10) ?? null, next_action: l.nextAction,
         lost_reason: l.lostReason, last_updated: l.updatedAt.toISOString().slice(0, 10),
         quotes: l.quotes.map((q) => ({ number: q.number, status: q.status, date: q.createdAt.toISOString().slice(0, 10) })),
+        contacts: people.map((c) => ({
+          contact_id: c.id, name: c.name, role: c.role, phone: c.phone, email: c.email, primary: c.isPrimary,
+          decision_maker: c.isDecisionMaker, influence: c.influence, notes: c.notes,
+        })),
+        payments: paid.slice(0, 20).map((p) => ({
+          date: p.receivedOn.toISOString().slice(0, 10), amount: p.amount, currency: p.currency, method: p.method,
+          reference: p.reference, note: p.note, recorded_by: p.recorder?.name ?? null,
+        })),
+        total_received: totalsByCurrency(paid),
         timeline: l.activity.map((a) => ({
           date: a.createdAt.toISOString().slice(0, 10), kind: a.kind, body: a.body, by: a.user?.name ?? null, details: a.payload,
         })),
@@ -1109,6 +1167,34 @@ ${i.brief}`, payload: { ...BY, type: "brief" },
     const undoId = await record(ctx, "fact_created", label, f.id);
     return { result: { ok: true, id: f.id }, actions: [{ label, href: "/settings/company-facts", undoId }] };
   },
+  async save_contact(ctx, raw) {
+    const i = z.object({
+      lead_id: z.string(), contact_id: nul(z.string()), name: str(200).min(1), role: nul(str(120)), phone: nul(str(50)),
+      email: nul(str(200)), is_decision_maker: z.boolean(), influence: nul(z.enum(INFLUENCE)), notes: nul(str(2000)), make_primary: z.boolean(),
+    }).parse(raw);
+    const r = await contactsSvc.saveContact(svcCtx(ctx), i.lead_id, i.contact_id, {
+      name: i.name, role: i.role, phone: i.phone, email: i.email, isDecisionMaker: i.is_decision_maker, influence: i.influence, notes: i.notes,
+    }, { makePrimary: i.make_primary });
+    if (!r.ok) return { result: { error: r.error } };
+    const label = `${i.contact_id ? "Updated" : "Added"} ${i.name}`;
+    return { result: { ok: true, contact_id: r.data.id }, actions: [{ label, href: leadHref(i.lead_id), undoId: r.data.undoId }] };
+  },
+
+  async record_payment(ctx, raw) {
+    const i = z.object({
+      lead_id: z.string(), amount: z.number().int().positive(), currency: z.enum(PAYMENT_CURRENCIES), received_on: z.string(),
+      method: z.enum(PAYMENT_METHODS), reference: nul(str(120)), note: nul(str(1000)), proposal_id: nul(z.string()), agreement_id: nul(z.string()),
+      confirmed: z.boolean(),
+    }).parse(raw);
+    if (!i.confirmed) return { result: { error: "Tell the user the amount, currency, date received and method, get their yes, then call again with confirmed=true." } };
+    const r = await paymentsSvc.recordPayment(svcCtx(ctx), i.lead_id, {
+      amount: i.amount, currency: i.currency, receivedOn: i.received_on, method: i.method, reference: i.reference, note: i.note,
+      proposalId: i.proposal_id, agreementId: i.agreement_id,
+    });
+    if (!r.ok) return { result: { error: r.error } };
+    return { result: { ok: true, recorded: r.data.text }, actions: [{ label: r.data.text.replace(/\.$/, ""), href: leadHref(i.lead_id), undoId: r.data.undoId }] };
+  },
+
   async revenue_report(ctx, raw) {
     const i = z.object({ period: z.enum(["month", "quarter", "all"]), mine_only: z.boolean().default(false) }).parse(raw);
     return { result: await computeInsights(ctx.workspaceId, i.period, i.mine_only ? ctx.userId : undefined) };
