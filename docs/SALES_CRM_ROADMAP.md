@@ -131,7 +131,57 @@ These items from the build order below are now built:
 | Service packages + quotation builder | Sales → Service packages; Lead → New quote → printable quote (Print / Save as PDF, share on WhatsApp, status tracking) |
 | Won → start project | Marking a lead Won offers to create a delivery target with starter tasks under a team, linked back to the lead |
 
-## Suggested build order
+## Delivered in v1.2 (AI sales assistant, proposals, agreements)
+
+| Feature | Where to find it |
+|---|---|
+| Sales assistant (chat) with tools: search/add/update leads, stages, follow-ups, activities, revenue report, Company facts, read our website, web research | Sales → "Ask the sales assistant"; chat history; Stop/Retry; Undo on every change |
+| Research brief and Draft message → Open in WhatsApp | Lead page buttons |
+| Find prospects (Prospecting agent) | Sales → Find prospects |
+| Insights + Strategist | Sales → Insights |
+| Service packages with currency, monthly billing, "from" prices and founding offers (slots) | Sales → Service packages |
+| Proposals: versions, discount approval, PDF, client link, assistant drafting | Lead → Proposals; approvals on Today |
+| Agreements: admin templates with locked clauses and merge fields, PDF, signed-copy upload | Lead → Agreements; Settings → Agreement templates |
+
+---
+
+## Direction: from CRM to revenue intelligence (agreed December 2026)
+
+The Sales Officers own relationships, conversations, negotiations and closing. The AI
+researches, reasons, recommends and prepares work. Anything that goes to a client,
+any price, proposal or contractual promise needs a person's approval.
+
+We build this as **one assistant with shared tools and one source of truth (the CRM)**,
+not six separate agents with an orchestrator: the roles below are workflows and tools.
+
+| Role | Status |
+|---|---|
+| Prospecting agent | Built (Find prospects) |
+| Outreach agent | Built (Draft message → WhatsApp) |
+| Sales strategist | Built (Insights strategist); methodology-led coaching on real leads is next |
+| Qualification | **P1** — a consistent fit score (0–100) with reasons, to sort prospects |
+| Deal coach | **P1** — "Coach me" on a lead: objections, next step, chosen method (consultative, SPIN, Challenger, solution, value-based, account-based, cross/upsell, partnership) applied to that lead |
+| Revenue analyst (performance) | Built (Insights) |
+| Growth / revenue opportunity research | **P1** — research a market, write an opportunity report, track each opportunity through validation questions (real problem? how many? paying for alternatives? cost to deliver? pricing? reusable? how to validate?) |
+
+### Data foundations (P1 — agents are only as good as the data)
+
+- Several contacts / decision-makers per company (role, influence).
+- Payments collected against won deals (revenue = cash received, not just Won).
+- Several deals per company over time (cross-sell and upsell).
+- Sales experiments: what was tried (channel, segment, message, method), for how long, and the result.
+- Lost reasons already recorded; keep them consistent.
+
+### Suggested order after Agreements
+
+1. Contacts and decision-makers; payments collected; repeat deals per company
+2. Qualification score + Deal coach
+3. Revenue opportunity research and report
+4. Sales experiments
+5. Morning prep (needs Vercel Pro + CRON_SECRET)
+
+
+## Suggested build order (v1, done)
 
 1. Follow-up reminders and stale-lead alerts
 2. CSV import / export
