@@ -161,8 +161,9 @@ async function callForTool(opts: {
         max_tokens: 3000,
         output_config: { effort: "low" },
         system: opts.system,
+        // Only offer the submit tool when it's time to answer. tool_choice
+        // forcing is not used: this model rejects it with its default settings.
         tools: force ? [opts.tool] : tools,
-        ...(force ? { tool_choice: { type: "tool" as const, name: opts.tool.name } } : {}),
         messages: convo,
       },
       { timeout: Math.max(8_000, left - 2_000) },
