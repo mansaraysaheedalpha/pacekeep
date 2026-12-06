@@ -19,6 +19,8 @@ import { InvoicesSection } from "@/components/crm/invoices-section";
 import { canDeletePayment, type PaymentMethod } from "@/lib/payments/logic";
 import type { Influence } from "@/lib/contacts/logic";
 import { getQualification } from "@/lib/coach/service";
+import { LeadSource } from "@/components/marketing/lead-source";
+import { getLeadSource, listCampaigns } from "@/lib/marketing/service";
 
 export const metadata: Metadata = { title: "Lead" };
 
@@ -57,10 +59,13 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
     getQualification(session.workspaceId, id),
   ]);
   if (!lead) notFound();
-  const [client, prefills, invoices] = await Promise.all([
+  const canChangeAttribution = session.role === "admin" || lead.ownerId === session.userId;
+  const [client, prefills, invoices, source, campaigns] = await Promise.all([
     getClientForLead(session.workspaceId, id),
     planPrefills(session.workspaceId, id),
     listInvoices(session.workspaceId, { leadId: id }),
+    getLeadSource(session.workspaceId, id),
+    canChangeAttribution ? listCampaigns(session.workspaceId) : null,
   ]);
   const isoDay = (d: Date) => d.toISOString().slice(0, 10);
   const todayIso = isoDay(new Date());
@@ -116,6 +121,7 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
       }))}
       members={members.map((m) => ({ userId: m.user.id, name: m.user.name, email: m.user.email }))}
       canDelete={canDelete}
+      sourcePanel={source && <LeadSource leadId={id} campaigns={campaigns} {...source} />}
       quotes={quotes.map((q) => ({
         id: q.id,
         number: q.number,
