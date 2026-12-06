@@ -4,7 +4,8 @@ import { getOptionalSession } from "@/lib/auth/session";
 import { coachDeal } from "@/lib/coach/service";
 
 // Deal Coach for one lead. Returns advice only; nothing is saved or sent.
-export const maxDuration = 60;
+// DEEP tier (Opus 5.5, medium) is slower than the old low effort: allow longer.
+export const maxDuration = 300;
 
 export async function POST(req: Request) {
   const origin = req.headers.get("origin");
@@ -19,7 +20,7 @@ export async function POST(req: Request) {
   }
   if (typeof body.leadId !== "string" || !body.leadId) return NextResponse.json({ error: "Bad request." }, { status: 400 });
   const situation = typeof body.situation === "string" ? body.situation.slice(0, 2000) : "";
-  const res = await coachDeal({ workspaceId: session.workspaceId, userId: session.userId }, body.leadId, situation, 52_000);
+  const res = await coachDeal({ workspaceId: session.workspaceId, userId: session.userId }, body.leadId, situation, 150_000);
   if (!res.ok) return NextResponse.json({ error: res.error }, { status: res.error === "Lead not found." ? 404 : 502 });
   return NextResponse.json(res.data);
 }

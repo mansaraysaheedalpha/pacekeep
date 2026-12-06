@@ -2,6 +2,7 @@ import "server-only";
 
 import type Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
+import { failedToolResult, withVerifyHint } from "@/lib/assistant/accuracy";
 
 import { prisma } from "@/lib/db/prisma";
 import { todayUtc } from "@/lib/date";
@@ -60,7 +61,7 @@ function blank(v: string | null | undefined): string | null {
 
 const STAGE_LIST = [...LEAD_STAGES] as string[];
 
-export const TOOL_DEFS: Anthropic.Tool[] = [
+const RAW_TOOL_DEFS: Anthropic.Tool[] = [
   {
     name: "search_leads",
     description:
@@ -1634,13 +1635,16 @@ ${i.brief}`, payload: { ...BY, type: "brief" },
   },
 };
 
+// Read tools carry a "check before you answer" hint (lib/assistant/accuracy.ts).
+export const TOOL_DEFS: Anthropic.Tool[] = RAW_TOOL_DEFS.map(withVerifyHint);
+
 export async function runTool(name: string, input: unknown, ctx: ToolCtx): Promise<ToolOutput & { isError?: boolean }> {
   const h = HANDLERS[name];
-  if (!h) return { result: { error: `Unknown tool ${name}` }, isError: true };
+  if (!h) return { result: failedToolResult(`Unknown tool ${name}`), isError: true };
   try {
     return await h(ctx, input);
   } catch (e) {
     const msg = e instanceof z.ZodError ? `Invalid input: ${e.issues[0]?.message ?? "check the fields"}` : "The action failed. Try again.";
-    return { result: { error: msg }, isError: true };
+    return { result: failedToolResult(msg), isError: true };
   }
 }

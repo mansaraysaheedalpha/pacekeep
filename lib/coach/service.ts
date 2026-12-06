@@ -3,6 +3,7 @@ import "server-only";
 import Anthropic from "@anthropic-ai/sdk";
 
 import { prisma } from "@/lib/db/prisma";
+import { MODELS, modelParams, type Tier } from "@/lib/ai/models";
 import { companyFactsBlock } from "@/lib/assistant/facts";
 import {
   parseCoach,
@@ -15,10 +16,10 @@ import {
 } from "@/lib/coach/logic";
 
 // Lead qualification (fit score) and Deal Coach. Same client, model and
-// web-search tool as the assistant. Everything must finish well inside
-// Vercel's 60s limit, so each call has a hard time budget.
+// web-search tool as the assistant. Deal Coach and fit score with research
+// use the DEEP tier (Opus 5.5, medium); fit score without research the
+// ACTION tier (Sonnet 5.5, low). Each call has a hard time budget.
 
-const MODEL = "claude-opus-5-5";
 
 export type CoachCtx = { workspaceId: string; userId: string };
 export type StoredQualification = Qualification & { scoredAt: string; model: string };
@@ -143,6 +144,7 @@ async function callForTool(opts: {
   tool: Anthropic.Tool;
   research: boolean;
   budgetMs: number;
+  tier: Tier;
 }): Promise<unknown> {
   const started = Date.now();
   const client = new Anthropic({ maxRetries: 1 });
@@ -157,9 +159,8 @@ async function callForTool(opts: {
     if (left < 8_000) throw new Anthropic.APIConnectionError({ message: "out of time" });
     const res = await client.messages.create(
       {
-        model: MODEL,
-        max_tokens: 3000,
-        output_config: { effort: "low" },
+        ...modelParams(opts.tier),
+        max_tokens: 6000,
         system: opts.system,
         // Only offer the submit tool when it's time to answer. tool_choice
         // forcing is not used: this model rejects it with its default settings.
@@ -207,6 +208,7 @@ export async function scoreLead(
       tool: SCORE_TOOL,
       research: opts.research,
       budgetMs: opts.budgetMs,
+      tier: opts.research ? "deep" : "action",
     });
   } catch (e) {
     console.error("[coach.score]", e);
@@ -214,13 +216,13 @@ export async function scoreLead(
   }
   const q = parseQualification(raw);
   if (!q) return { ok: false, error: "The AI's answer didn't make sense. Try again." };
-  const data = { score: q.score, recommendation: q.recommendation, reasons: q.reasons, scoredBy: ctx.userId, model: MODEL, scoredAt: new Date() };
+  const data = { score: q.score, recommendation: q.recommendation, reasons: q.reasons, scoredBy: ctx.userId, model: MODELS[opts.research ? "deep" : "action"].model, scoredAt: new Date() };
   const saved = await prisma.leadQualification.upsert({
     where: { leadId },
     create: { ...data, leadId, workspaceId: ctx.workspaceId },
     update: data,
   });
-  return { ok: true, data: { ...q, scoredAt: saved.scoredAt.toISOString(), model: MODEL } };
+  return { ok: true, data: { ...q, scoredAt: saved.scoredAt.toISOString(), model: MODELS[opts.research ? "deep" : "action"].model } };
 }
 
 export async function coachDeal(
@@ -245,6 +247,7 @@ export async function coachDeal(
       tool: COACH_TOOL,
       research: false,
       budgetMs,
+      tier: "deep",
     });
   } catch (e) {
     console.error("[coach.deal]", e);

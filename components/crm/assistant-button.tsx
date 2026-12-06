@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { ArrowLeft, Copy, History, MessageCircle, Plus, RotateCcw, Send, Sparkles, Square, Trash2, X } from "lucide-react";
 
 import { showToast } from "@/components/ui/toast";
+import { fetchJob, JobProgress, POLL_MS } from "@/components/ai/job-progress";
 
 // Floating "Ask" button + full-height chat for the CRM assistant.
 // The open chat lives in sessionStorage (survives moving between CRM
@@ -27,7 +28,8 @@ type Action = {
 type Bubble = { role: "user" | "assistant"; text: string; actions?: Action[]; error?: boolean; retry?: boolean };
 
 const MAX_INPUT = 8000;
-type Saved = { id: string; title: string; api: ApiMessage[]; bubbles: Bubble[] };
+// pendingJob: a deep turn running as a background job (lib/ai/jobs).
+type Saved = { id: string; title: string; api: ApiMessage[]; bubbles: Bubble[]; pendingJob?: string };
 type ChatSummary = { id: string; title: string; updatedAt: string };
 
 const KEY = "pacekeep.assistant.v2";
@@ -35,8 +37,11 @@ const ASK_EVENT = "pacekeep:assistant-ask";
 const DRAFT_KEY = "pacekeep.assistant.draft";
 const OPEN_KEY = "pacekeep.assistant.open";
 
-export function askAssistant(text: string) {
-  window.dispatchEvent(new CustomEvent(ASK_EVENT, { detail: { text } }));
+// purpose: a button with a known job (lib/ai/models.ts PURPOSES) picks the
+// model tier directly instead of going through the router.
+export type AskPurpose = "research_brief" | "draft_message" | "analyst" | "strategy";
+export function askAssistant(text: string, purpose?: AskPurpose) {
+  window.dispatchEvent(new CustomEvent(ASK_EVENT, { detail: { text, purpose } }));
 }
 
 const SUGGESTIONS = [
@@ -185,9 +190,13 @@ export function AssistantButton({ leadId }: { leadId?: string }) {
   }, []);
 
   const send = useCallback(
-    async (msg: string, from?: Saved) => {
+    async (msg: string, from?: Saved, purpose?: AskPurpose) => {
       const t = msg.trim();
       if (!t) return;
+      if (!from && stateRef.current.pendingJob) {
+        showToast({ kind: "error", message: "Wait for the research to finish, or cancel it." });
+        return;
+      }
       const base = from ?? stateRef.current;
       const api: ApiMessage[] = [...base.api, { role: "user", content: t }];
       const title = base.title || t.slice(0, 80);
@@ -219,16 +228,19 @@ export function AssistantButton({ leadId }: { leadId?: string }) {
         const res = await fetch("/api/assistant", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ messages: api, context: leadId ? { leadId } : undefined }),
+          body: JSON.stringify({ messages: api, context: leadId ? { leadId } : undefined, purpose }),
           signal: ctrl.signal,
         });
-        let data: { messages?: ApiMessage[]; reply?: string; actions?: Action[]; error?: string } = {};
+        let data: { messages?: ApiMessage[]; reply?: string; actions?: Action[]; error?: string; job?: { id: string } } = {};
         try {
           data = await res.json();
         } catch {
           /* non-JSON (e.g. a gateway timeout page) */
         }
-        if (res.status === 401) {
+        if (res.ok && data.job?.id) {
+          // Deep work: runs in the background; the effect below polls it.
+          next = { ...withUser, pendingJob: data.job.id };
+        } else if (res.status === 401) {
           next = fail("You've been signed out. Refresh the page and sign in again; this chat is saved.");
         } else if (!res.ok || !data.messages) {
           next = fail(
@@ -263,15 +275,54 @@ export function AssistantButton({ leadId }: { leadId?: string }) {
     [leadId, persist, router],
   );
 
+  // A deep turn running as a background job: poll until it's done.
+  const pendingJob = state.pendingJob;
+  useEffect(() => {
+    if (!pendingJob) return;
+    let alive = true;
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const tick = async () => {
+      const j = await fetchJob(pendingJob);
+      if (!alive) return;
+      if (j && (j.status === "done" || j.status === "failed" || j.status === "cancelled")) {
+        const cur = stateRef.current;
+        if (cur.pendingJob !== pendingJob) return;
+        const r = (j.result ?? {}) as { messages?: ApiMessage[]; reply?: string; actions?: Action[] };
+        const next: Saved =
+          j.status === "done" && r.messages
+            ? { ...cur, pendingJob: undefined, api: r.messages, bubbles: [...cur.bubbles, { role: "assistant", text: r.reply ?? "", actions: r.actions }] }
+            : {
+                ...cur,
+                pendingJob: undefined,
+                bubbles: [
+                  ...cur.bubbles,
+                  { role: "assistant", text: j.status === "cancelled" ? "Cancelled." : (j.error ?? "The research failed."), error: j.status === "failed", retry: true },
+                ],
+              };
+        setState(next);
+        persist(next);
+        if (r.actions?.some((a) => a.kind !== "whatsapp")) router.refresh();
+        return;
+      }
+      t = setTimeout(tick, POLL_MS);
+    };
+    void tick();
+    return () => {
+      alive = false;
+      if (t) clearTimeout(t);
+    };
+  }, [pendingJob, persist, router]);
+
   // askAssistant(text) from elsewhere: open a new chat and send it.
   useEffect(() => {
     function onAsk(e: Event) {
-      const t = (e as CustomEvent<{ text: string }>).detail?.text;
+      const d = (e as CustomEvent<{ text: string; purpose?: AskPurpose }>).detail;
+      const t = d?.text;
       if (!t) return;
       abortRef.current?.abort("stopped");
       setOpen(true);
       setView("chat");
-      void send(t, fresh());
+      void send(t, fresh(), d.purpose);
     }
     window.addEventListener(ASK_EVENT, onAsk);
     return () => window.removeEventListener(ASK_EVENT, onAsk);
@@ -583,7 +634,20 @@ export function AssistantButton({ leadId }: { leadId?: string }) {
                         </div>
                       </li>
                     ))}
-                    {busy ? <li className="animate-pulse px-1 text-[15px] text-gray-500">Working on it… (searching the web can take up to a minute)</li> : null}
+                    {busy ? <li className="animate-pulse px-1 text-[15px] text-gray-500">Working on it…</li> : null}
+                    {state.pendingJob ? (
+                      <li>
+                        <JobProgress
+                          jobId={state.pendingJob}
+                          onCancelled={() => {
+                            const cur = stateRef.current;
+                            const next: Saved = { ...cur, pendingJob: undefined, bubbles: [...cur.bubbles, { role: "assistant", text: "Cancelled.", retry: true }] };
+                            setState(next);
+                            persist(next);
+                          }}
+                        />
+                      </li>
+                    ) : null}
                   </ul>
                 )}
                 <div ref={endRef} />
