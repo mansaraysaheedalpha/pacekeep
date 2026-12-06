@@ -5,7 +5,7 @@ import {
   payState, periodBounds, periodKey, plansNeedingCareInvoice,
 } from "@/lib/invoices/logic";
 import {
-  addMonthsUtc, defaultUpdatesPerMonth, foundingEndDate, monthlyUsage, mrrByCurrency, prefillFromItems, priceOn, renewalDate, withinDays,
+  addMonthsUtc, defaultUpdatesPerMonth, foundingEndDate, monthlyUsage, mrrByCurrency, prefillFromItems, priceOn, renewalDate, setupPriceBlocker, withinDays,
 } from "@/lib/clients/logic";
 
 const d = (s: string) => new Date(`${s}T00:00:00Z`);
@@ -105,5 +105,20 @@ describe("clients", () => {
       { packageId: "q", name: "Site", description: null, billing: "one_off", unitPrice: 900, quantity: 1, offerGroup: null, regularPrice: null, regularAfterMonths: null, rate: 1 },
     ], "USD");
     expect(r).toEqual([{ packageId: "p", name: "Monthly Care", currency: "USD", monthlyPrice: 40, foundingRate: true, regularAfterMonths: 12, regularPrice: 60, updatesPerMonth: 4 }]);
+  });
+});
+
+describe("client setup prices", () => {
+  const pre = [{ currency: "USD", monthlyPrice: 40, foundingRate: true, regularPrice: 60 }];
+  it("allows the deal's prices", () => {
+    expect(setupPriceBlocker(pre, pre)).toBeNull();
+    expect(setupPriceBlocker([], pre)).toBeNull();
+  });
+  it("rejects changed prices or extra plans", () => {
+    expect(setupPriceBlocker([{ ...pre[0], monthlyPrice: 30 }], pre)).toMatch(/admin/);
+    expect(setupPriceBlocker([{ ...pre[0], regularPrice: 50 }], pre)).toMatch(/admin/);
+    expect(setupPriceBlocker([{ ...pre[0], currency: "SLE" }], pre)).toMatch(/admin/);
+    expect(setupPriceBlocker([pre[0], pre[0]], pre)).toMatch(/admin/);
+    expect(setupPriceBlocker(pre, [])).toMatch(/admin/);
   });
 });

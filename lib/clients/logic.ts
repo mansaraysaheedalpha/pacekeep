@@ -103,3 +103,22 @@ export function prefillFromItems(
 export function canEditPlanPrice(actor: { userId: string; role: string }, lead: { ownerId: string | null }): boolean {
   return actor.role === "admin" || lead.ownerId === actor.userId;
 }
+
+/**
+ * Members (not admin/owner) may only use the deal's prices when setting up a client.
+ * Each plan must match an unused prefill on currency, monthly price, founding flag and regular price.
+ */
+export function setupPriceBlocker(
+  plans: { currency: string; monthlyPrice: number; foundingRate: boolean; regularPrice: number | null }[],
+  prefills: { currency: string; monthlyPrice: number; foundingRate: boolean; regularPrice: number | null }[],
+): string | null {
+  const left = [...prefills];
+  for (const p of plans) {
+    const i = left.findIndex(
+      (f) => f.currency === p.currency && f.monthlyPrice === p.monthlyPrice && f.foundingRate === p.foundingRate && (p.foundingRate ? f.regularPrice === p.regularPrice : true),
+    );
+    if (i < 0) return "Only an admin or the lead's owner can set care-plan prices. Use the prices from the deal.";
+    left.splice(i, 1);
+  }
+  return null;
+}

@@ -7,7 +7,7 @@ import { todayUtc } from "@/lib/date";
 import { proposalTotals } from "@/lib/proposals/logic";
 import { parseDay } from "@/lib/invoices/logic";
 import {
-  CARE_CURRENCIES, CLIENT_STATUSES, canEditPlanPrice, foundingEndDate, monthlyUsage, prefillFromItems, renewalDate, type PlanPrefill,
+  CARE_CURRENCIES, CLIENT_STATUSES, canEditPlanPrice, setupPriceBlocker, foundingEndDate, monthlyUsage, prefillFromItems, renewalDate, type PlanPrefill,
 } from "@/lib/clients/logic";
 
 // Clients (won leads) and their monthly care plans.
@@ -150,6 +150,11 @@ export async function setUpClient(
     const c = cleanPlan(p);
     if ("error" in c) return fail(c.error as string);
     plans.push(c.value);
+  }
+  if (plans.length && !canEditPlanPrice(ctx, lead)) {
+    const pre = await planPrefills(ctx.workspaceId, leadId);
+    const blocked = setupPriceBlocker(plans, pre.plans);
+    if (blocked) return fail(blocked);
   }
   const startedOn = parseDay(input.startedOn) ?? todayUtc();
   const client = await prisma.client.create({
