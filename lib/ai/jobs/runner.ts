@@ -12,6 +12,7 @@ import {
   dropDanglingToolTurn,
   initialState,
   isStalled,
+  jobSecret,
   LOCK_MS,
   nextAction,
   searchesLeft,
@@ -64,7 +65,8 @@ export async function createJob(opts: {
 
 /** Where step requests go. Prefer a configured URL; else the caller's origin. */
 export function jobOrigin(req: Request): string {
-  const env = process.env.AI_JOBS_ORIGIN || process.env.AUTH_URL;
+  // Only an explicit override: AUTH_URL may point at another host.
+  const env = process.env.AI_JOBS_ORIGIN;
   if (env) {
     try {
       return new URL(env).origin;
@@ -77,7 +79,7 @@ export function jobOrigin(req: Request): string {
 
 /** Starts a fresh invocation of the step endpoint. Returns once it's accepted. */
 export async function scheduleStep(jobId: string, origin: string): Promise<void> {
-  const secret = process.env.AUTH_SECRET;
+  const secret = jobSecret();
   if (!secret) {
     console.error("[ai-jobs] AUTH_SECRET is not set; can't schedule steps");
     return;

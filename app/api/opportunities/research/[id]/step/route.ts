@@ -2,7 +2,10 @@ import { after, NextResponse } from "next/server";
 
 import { getOptionalSession } from "@/lib/auth/session";
 import { prisma } from "@/lib/db/prisma";
-import { jobForRow, jobOrigin, scheduleStep } from "@/lib/ai/jobs/runner";
+import { jobForRow, jobOrigin, runAndChain } from "@/lib/ai/jobs/runner";
+
+// A stalled job's next slice can run inside this request.
+export const maxDuration = 300;
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -22,7 +25,7 @@ export async function POST(req: Request, { params }: Ctx) {
   const job = await jobForRow({ kind: "opportunity_research", key: "researchId", row });
   if (job?.stalled && row.status === "running") {
     const jobsOrigin = jobOrigin(req);
-    after(() => scheduleStep(job.id, jobsOrigin));
+    after(() => runAndChain(job.id, jobsOrigin));
   }
   return NextResponse.json({ id: row.id, status: row.status, results: row.results, error: row.error, jobId: job?.id ?? null });
 }
