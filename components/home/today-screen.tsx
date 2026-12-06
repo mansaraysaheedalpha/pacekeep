@@ -11,6 +11,7 @@ import {
   HelpCircle,
   ListChecks,
   Plus,
+  Receipt,
   Snowflake,
 } from "lucide-react";
 
@@ -163,12 +164,15 @@ export function TodayScreen({
   unreadCount,
   data,
   approvals = [],
+  moneyRows = [],
   tools,
   newcomer = false,
   now = new Date(),
 }: {
   newcomer?: boolean;
   approvals?: { id: string; label: string; company: string; lines: number }[];
+  /** Overdue invoices, founding-rate ends, renewals, clients at their update limit. */
+  moneyRows?: { key: string; href: string; kind: "overdue" | "founding" | "renewal" | "limit"; title: string; detail: string }[];
   workspaceName: string;
   userName: string;
   unreadCount: number;
@@ -192,11 +196,13 @@ export function TodayScreen({
         tone: "warn",
       }),
     ),
+    ...moneyRows.filter((m) => m.kind === "overdue").map((m): Row => ({ ...m, icon: <Receipt className="h-4 w-4" />, tone: "danger" })),
     ...data.overdueTasks.map((t) => taskRow(t, "overdue")),
     ...data.followUpsDue.map((l) => leadRow(l, "due")),
     ...data.blockedTasks.map((t) => taskRow(t, "blocked")),
     ...data.dueTodayTasks.map((t) => taskRow(t, "due")),
     ...data.dueTodayFollowUps.map((l) => leadRow(l, "today")),
+    ...moneyRows.filter((m) => m.kind !== "overdue").map((m): Row => ({ ...m, icon: <CalendarClock className="h-4 w-4" />, tone: m.kind === "limit" ? "normal" : "warn" })),
     ...data.goingCold.map((l) => leadRow(l, "cold")),
   ];
   const urgent = approvals.length + data.overdueTasks.length + data.followUpsDue.length + data.blockedTasks.length;

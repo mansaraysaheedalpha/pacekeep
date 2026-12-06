@@ -28,13 +28,19 @@ export async function listPayments(workspaceId: string, leadId: string) {
     orderBy: [{ receivedOn: "desc" }, { createdAt: "desc" }],
     select: {
       id: true, amount: true, currency: true, receivedOn: true, method: true, reference: true, note: true,
-      proposalId: true, agreementId: true, recordedBy: true, recorder: { select: { name: true } },
+      proposalId: true, agreementId: true, invoiceId: true, recordedBy: true, recorder: { select: { name: true } },
     },
   });
 }
 
 // Linked proposal/agreement must belong to the same lead.
-async function checkLinks(ctx: Ctx, leadId: string, v: { proposalId: string | null; agreementId: string | null }) {
+async function checkLinks(ctx: Ctx, leadId: string, v: { proposalId: string | null; agreementId: string | null; invoiceId?: string | null; currency?: string }) {
+  if (v.invoiceId) {
+    const inv = await prisma.invoice.findFirst({ where: { id: v.invoiceId, leadId, workspaceId: ctx.workspaceId }, select: { status: true, currency: true } });
+    if (!inv) return "That invoice isn't on this lead.";
+    if (inv.status !== "issued") return "Only issued invoices can take payments.";
+    if (v.currency && inv.currency !== v.currency) return `That invoice is in ${inv.currency}.`;
+  }
   if (v.proposalId && !(await prisma.proposal.findFirst({ where: { id: v.proposalId, leadId, workspaceId: ctx.workspaceId }, select: { id: true } }))) {
     return "That proposal isn't on this lead.";
   }
@@ -79,6 +85,7 @@ export async function recordPayment(ctx: Ctx, leadId: string, input: PaymentInpu
     undoId = a.id;
   }
   revalidate(leadId);
+  if (c.value.invoiceId) revalidatePath(`/crm/invoices/${c.value.invoiceId}`);
   return { ok: true, data: { id: payment.id, undoId, text } };
 }
 
@@ -89,7 +96,9 @@ export async function updatePayment(ctx: Ctx, id: string, input: PaymentInput): 
   if (!c.ok) return fail(c.error);
   const bad = await checkLinks(ctx, p.leadId, c.value);
   if (bad) return fail(bad);
-  await prisma.payment.update({ where: { id }, data: c.value });
+  // Keep the invoice link unless the caller says otherwise.
+  const { invoiceId, ...rest } = c.value;
+  await prisma.payment.update({ where: { id }, data: "invoiceId" in input ? { ...rest, invoiceId } : rest });
   revalidate(p.leadId);
   return { ok: true, data: null };
 }

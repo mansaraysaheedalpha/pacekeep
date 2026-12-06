@@ -9,6 +9,9 @@ import { getTodayData } from "@/lib/db/queries/today";
 import { TodayScreen } from "@/components/home/today-screen";
 import { pendingApprovals } from "@/lib/proposals/service";
 import { proposalLabel } from "@/lib/proposals/logic";
+import { careAlerts } from "@/lib/clients/service";
+import { openInvoices } from "@/lib/invoices/service";
+import { invoiceLabel } from "@/lib/invoices/logic";
 
 // Discounts waiting for an admin, one row per proposal.
 function groupApprovals(items: Awaited<ReturnType<typeof pendingApprovals>>) {
@@ -58,6 +61,17 @@ export default async function HomePage() {
       ]).then(([a, b]) => a + b > 0),
     ]);
   if (!workspace || !user) redirect("/signin");
+  const [alerts, open] = await Promise.all([careAlerts(ws), openInvoices(ws)]);
+  const moneyRows = [
+    ...open
+      .filter((i) => i.state === "overdue")
+      .sort((a, b) => a.dueOn.getTime() - b.dueOn.getTime())
+      .map((i) => ({
+        key: `inv-${i.id}`, href: `/crm/invoices/${i.id}`, kind: "overdue" as const, title: `${i.lead.company} · ${invoiceLabel(i.number)}`,
+        detail: `Overdue since ${i.dueOn.toISOString().slice(0, 10)} · ${i.currency} ${i.balance.toLocaleString("en-US")} to collect`,
+      })),
+    ...alerts.map((a) => ({ key: a.key, href: `/crm/clients/${a.clientId}`, kind: a.kind, title: a.company, detail: a.text })),
+  ];
 
   const total = taskGroups.reduce((n, g) => n + g._count._all, 0);
   const done = taskGroups.find((g) => g.status === "done")?._count._all ?? 0;
@@ -70,6 +84,7 @@ export default async function HomePage() {
       newcomer={!guideStarted}
       data={today_}
       approvals={groupApprovals(approvals)}
+      moneyRows={moneyRows}
       tools={{
         projects: {
           percentDone: total === 0 ? 0 : Math.round((done / total) * 100),
