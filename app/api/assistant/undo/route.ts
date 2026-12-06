@@ -108,6 +108,16 @@ export async function POST(req: Request) {
       message = "Entry removed from the timeline.";
       break;
     }
+    case "opportunity_created": {
+      await prisma.opportunity.deleteMany({ where: { id: a.targetId, workspaceId: ws } });
+      message = "Opportunity removed.";
+      break;
+    }
+    case "experiment_created": {
+      await prisma.salesExperiment.deleteMany({ where: { id: a.targetId, workspaceId: ws } });
+      message = "Experiment removed.";
+      break;
+    }
     case "fact_created": {
       await prisma.companyFact.deleteMany({ where: { id: a.targetId, workspaceId: ws } });
       message = "Fact removed.";

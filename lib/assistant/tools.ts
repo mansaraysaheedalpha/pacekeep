@@ -11,6 +11,8 @@ import { whatsappChatUrl } from "@/lib/crm/constants";
 import { computeInsights } from "@/lib/crm/insights";
 import * as proposals from "@/lib/proposals/service";
 import * as agreements from "@/lib/agreements/service";
+import * as opps from "@/lib/opportunities/service";
+import { OPP_KINDS, OPP_STATUSES, EXP_CHANNELS, EXP_OUTCOMES, EXP_STATUSES, VALIDATION_QUESTIONS } from "@/lib/opportunities/logic";
 import * as contactsSvc from "@/lib/contacts/service";
 import * as paymentsSvc from "@/lib/payments/service";
 import { INFLUENCE } from "@/lib/contacts/logic";
@@ -478,6 +480,73 @@ export const TOOL_DEFS: Anthropic.Tool[] = [
       required: ["lead_id", "amount", "currency", "received_on", "method", "reference", "note", "proposal_id", "agreement_id", "confirmed"],
     },
   },
+  {
+    name: "list_opportunities",
+    description: "Saved revenue opportunities (ideas for what else we could sell) with status, type, owner, evidence links and validation answers.",
+    input_schema: {
+      type: "object",
+      additionalProperties: false,
+      properties: { status: { type: ["string", "null"], enum: [...OPP_STATUSES, null], description: "Filter by status; null = all." } },
+      required: ["status"],
+    },
+  },
+  {
+    name: "save_opportunity",
+    description:
+      "Create (opportunity_id null) or update a revenue opportunity in the tracker. It is a hypothesis to investigate, not confirmed demand. Evidence must be real URLs you actually saw; never invent sources or numbers. Status moves one step at a time: idea -> investigating -> validated -> offering, or dropped. Answers are keyed by validation question.",
+    input_schema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        opportunity_id: { type: ["string", "null"] },
+        title: { type: "string" },
+        kind: { type: "string", enum: [...OPP_KINDS] },
+        status: { type: ["string", "null"], enum: [...OPP_STATUSES, null], description: "Only for updates. null keeps it." },
+        market: { type: ["string", "null"] },
+        problem: { type: ["string", "null"] },
+        who_has_it: { type: ["string", "null"] },
+        how_to_serve: { type: ["string", "null"] },
+        pricing_model: { type: ["string", "null"] },
+        evidence: { type: ["array", "null"], items: { type: "string" }, description: "Source URLs. null keeps the current ones." },
+        answers: {
+          type: ["object", "null"],
+          additionalProperties: false,
+          properties: Object.fromEntries(VALIDATION_QUESTIONS.map((q) => [q.key, { type: ["string", "null"], description: q.label }])),
+          description: "Validation answers. null keeps the current ones; given keys replace those answers.",
+        },
+      },
+      required: ["opportunity_id", "title", "kind", "status", "market", "problem", "who_has_it", "how_to_serve", "pricing_model", "evidence", "answers"],
+    },
+  },
+  {
+    name: "list_experiments",
+    description: "Sales experiments with their hypothesis, channel, dates, status, outcome and linked-lead results (won/lost/open, win rate).",
+    input_schema: { type: "object", additionalProperties: false, properties: {}, required: [] },
+  },
+  {
+    name: "save_experiment",
+    description:
+      "Create (experiment_id null) or update a sales experiment. lead_ids replaces the linked leads (null keeps them). Dates are YYYY-MM-DD. Record only results the user reported; never invent outcomes.",
+    input_schema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        experiment_id: { type: ["string", "null"] },
+        name: { type: "string" },
+        hypothesis: { type: ["string", "null"] },
+        segment: { type: ["string", "null"] },
+        channel: { type: "string", enum: [...EXP_CHANNELS] },
+        method: { type: ["string", "null"] },
+        started_on: { type: ["string", "null"] },
+        ends_on: { type: ["string", "null"] },
+        status: { type: "string", enum: [...EXP_STATUSES] },
+        result_notes: { type: ["string", "null"] },
+        outcome: { type: ["string", "null"], enum: [...EXP_OUTCOMES, null] },
+        lead_ids: { type: ["array", "null"], items: { type: "string" } },
+      },
+      required: ["experiment_id", "name", "hypothesis", "segment", "channel", "method", "started_on", "ends_on", "status", "result_notes", "outcome", "lead_ids"],
+    },
+  },
 ];
 
 async function findLead(ctx: ToolCtx, id: string) {
@@ -587,7 +656,92 @@ async function proposalSummary(workspaceId: string, id: string) {
 }
 
 const HANDLERS: Record<string, (ctx: ToolCtx, input: unknown) => Promise<ToolOutput>> = {
-  async search_leads(ctx, raw) {
+  async list_opportunities(ctx, raw) {
+    const i = z.object({ status: z.enum(OPP_STATUSES).nullish() }).parse(raw ?? {});
+    const rows = await opps.listOpportunities(ctx.workspaceId, i.status ?? undefined);
+    return {
+      result: rows.map((o) => ({
+        id: o.id, title: o.title, kind: o.kind, status: o.status, owner: o.owner?.name ?? null, market: o.market,
+        problem: o.problem, who_has_it: o.whoHasIt, how_to_serve: o.howToServe, pricing_model: o.pricingModel,
+        evidence: o.evidence, answers: o.answers, service_package: o.package?.name ?? null, href: `/crm/opportunities/${o.id}`,
+      })),
+    };
+  },
+  async save_opportunity(ctx, raw) {
+    const i = z.object({
+      opportunity_id: z.string().nullish(),
+      title: z.string(),
+      kind: z.enum(OPP_KINDS),
+      status: z.enum(OPP_STATUSES).nullish(),
+      market: z.string().nullish(),
+      problem: z.string().nullish(),
+      who_has_it: z.string().nullish(),
+      how_to_serve: z.string().nullish(),
+      pricing_model: z.string().nullish(),
+      evidence: z.array(z.string()).nullish(),
+      answers: z.record(z.string(), z.string().nullable()).nullish(),
+    }).parse(raw);
+    const sctx = { workspaceId: ctx.workspaceId, userId: ctx.userId, role: ctx.isAdmin ? "admin" : "member" };
+    let answers: Record<string, string> | undefined;
+    if (i.answers) {
+      const cur = i.opportunity_id ? await opps.getOpportunity(ctx.workspaceId, i.opportunity_id) : null;
+      answers = { ...((cur?.answers as Record<string, string> | undefined) ?? {}) };
+      for (const [k, v] of Object.entries(i.answers)) if (v !== null) answers[k] = v;
+    }
+    const r = await opps.saveOpportunity(sctx, i.opportunity_id ?? null, {
+      title: i.title, kind: i.kind, status: i.opportunity_id ? i.status ?? undefined : undefined,
+      market: i.market, problem: i.problem, whoHasIt: i.who_has_it, howToServe: i.how_to_serve, pricingModel: i.pricing_model,
+      evidence: i.evidence ?? undefined, answers,
+    });
+    if (!r.ok) return { result: { error: r.error } };
+    const href = `/crm/opportunities/${r.data.id}`;
+    if (r.data.created) {
+      const label = `Added opportunity: ${i.title}`;
+      const undoId = await record(ctx, "opportunity_created", label, r.data.id);
+      return { result: { ok: true, id: r.data.id }, actions: [{ label, href, undoId }] };
+    }
+    return { result: { ok: true, id: r.data.id }, actions: [{ label: `Updated opportunity: ${i.title}`, href }] };
+  },
+  async list_experiments(ctx) {
+    const rows = await opps.listExperiments(ctx.workspaceId);
+    return {
+      result: rows.map((e) => ({
+        id: e.id, name: e.name, hypothesis: e.hypothesis, segment: e.segment, channel: e.channel, method: e.method,
+        started_on: e.startedOn?.toISOString().slice(0, 10) ?? null, ends_on: e.endsOn?.toISOString().slice(0, 10) ?? null,
+        status: e.status, outcome: e.outcome, result_notes: e.resultNotes, leads: e.tally, href: `/crm/experiments/${e.id}`,
+      })),
+    };
+  },
+  async save_experiment(ctx, raw) {
+    const i = z.object({
+      experiment_id: z.string().nullish(),
+      name: z.string(),
+      hypothesis: z.string().nullish(),
+      segment: z.string().nullish(),
+      channel: z.enum(EXP_CHANNELS),
+      method: z.string().nullish(),
+      started_on: z.string().nullish(),
+      ends_on: z.string().nullish(),
+      status: z.enum(EXP_STATUSES),
+      result_notes: z.string().nullish(),
+      outcome: z.enum(EXP_OUTCOMES).nullish(),
+      lead_ids: z.array(z.string()).nullish(),
+    }).parse(raw);
+    const sctx = { workspaceId: ctx.workspaceId, userId: ctx.userId, role: ctx.isAdmin ? "admin" : "member" };
+    const r = await opps.saveExperiment(sctx, i.experiment_id ?? null, {
+      name: i.name, hypothesis: i.hypothesis, segment: i.segment, channel: i.channel, method: i.method,
+      startedOn: i.started_on, endsOn: i.ends_on, status: i.status, resultNotes: i.result_notes, outcome: i.outcome,
+      leadIds: i.lead_ids ?? undefined,
+    });
+    if (!r.ok) return { result: { error: r.error } };
+    const href = `/crm/experiments/${r.data.id}`;
+    if (r.data.created) {
+      const label = `Added experiment: ${i.name}`;
+      const undoId = await record(ctx, "experiment_created", label, r.data.id);
+      return { result: { ok: true, id: r.data.id }, actions: [{ label, href, undoId }] };
+    }
+    return { result: { ok: true, id: r.data.id }, actions: [{ label: `Updated experiment: ${i.name}`, href }] };
+  },  async search_leads(ctx, raw) {
     const i = z
       .object({ query: nul(str(100)), stage: nul(z.string()), mine_only: nul(z.boolean()), follow_up_due: nul(z.boolean()) })
       .parse(raw);

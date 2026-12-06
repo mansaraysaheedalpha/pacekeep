@@ -99,6 +99,12 @@ export function CrmScreen({
         <Link href="/crm/prospector" className="shrink-0 rounded-md border border-gray-200 bg-white px-3 py-1.5 text-gray-700 hover:border-[#2E7D45]">
           Find prospects
         </Link>
+        <Link href="/crm/opportunities" className="shrink-0 rounded-md border border-gray-200 bg-white px-3 py-1.5 text-gray-700 hover:border-[#2E7D45]">
+          Opportunities
+        </Link>
+        <Link href="/crm/experiments" className="shrink-0 rounded-md border border-gray-200 bg-white px-3 py-1.5 text-gray-700 hover:border-[#2E7D45]">
+          Experiments
+        </Link>
         <Link href="/crm/import" className="shrink-0 rounded-md border border-gray-200 bg-white px-3 py-1.5 text-gray-700 hover:border-[#2E7D45]">
           Import CSV
         </Link>
