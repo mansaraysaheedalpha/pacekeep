@@ -287,7 +287,9 @@ export async function runSlice(jobId: string): Promise<"more" | "busy" | "stoppe
       return "more";
     }
     if (e instanceof Anthropic.APIError && (e.status === 400 || e.status === 401 || e.status === 403 || e.status === 404)) {
-      await failJob(job, state, "The AI request failed. Try again.");
+      // Keep the service's own message (no secrets in it) so failures can be diagnosed.
+      const detail = e.message.replace(/s+/g, " ").slice(0, 300);
+      await failJob(job, state, `The AI request failed. Try again. (${e.status}: ${detail})`);
       return "stopped";
     }
     // Timeouts, overload, connection errors: keep progress and retry.
