@@ -15,6 +15,18 @@ import {
   type ParsedWebsiteLead,
   type RateWindow,
 } from "@/lib/inbound/logic";
+import {
+  bookingActivityBody,
+  bookingNotificationText,
+  CAL_NEXT_ACTION,
+  calExternalId,
+  followUpDate,
+  INBOUND_SOURCE_CAL,
+  LEAD_SOURCE_CONSULTATION,
+  leadCompany,
+  stageAfterBooking,
+  type ParsedCalBooking,
+} from "@/lib/inbound/cal";
 
 // Inbound lead feed: website enquiries arrive at /api/inbound/website-lead
 // with a workspace key, and become CRM leads (or timeline entries on an
@@ -96,7 +108,11 @@ export async function getIntegrationsView(workspaceId: string) {
       orderBy: { joinedAt: "asc" },
     }),
     prisma.inboundLead.count({
-      where: { workspaceId, receivedAt: { gte: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000) } },
+      where: {
+        workspaceId,
+        // Cal.com reschedules/cancellations aren't new bookings.
+        OR: [{ source: { not: INBOUND_SOURCE_CAL } }, { externalId: { endsWith: ":created" } }],
+        receivedAt: { gte: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000) } },
     }),
   ]);
   return {
@@ -276,6 +292,7 @@ async function notifyEnquiry(
   leadId: string,
   company: string,
   topic: string | null,
+  text: string = notificationText(company, topic),
 ): Promise<void> {
   const recipients = ownerId
     ? [ownerId]
@@ -300,7 +317,7 @@ async function notifyEnquiry(
           workspaceId,
           userId,
           kind: "website_enquiry",
-          payload: { leadId, company, topic, text: notificationText(company, topic) } as Prisma.InputJsonValue,
+          payload: { leadId, company, topic, text } as Prisma.InputJsonValue,
         },
       }),
     );
@@ -309,4 +326,158 @@ async function notifyEnquiry(
     const { dispatchPushForNotifications } = await import("@/lib/notifications/push");
     await dispatchPushForNotifications(minted);
   }
+}
+
+// ---- Cal.com bookings ---------------------------------------------------
+
+async function defaultOwner(workspaceId: string): Promise<string | null> {
+  const settings = await prisma.inboundSettings.findUnique({ where: { workspaceId }, select: { defaultOwnerId: true } });
+  const ownerId = settings?.defaultOwnerId ?? null;
+  if (!ownerId) return null;
+  const m = await prisma.workspaceMember.findUnique({
+    where: { workspaceId_userId: { workspaceId, userId: ownerId } },
+    select: { userId: true },
+  });
+  return m ? ownerId : null;
+}
+
+export type CalReceiveResult = { status: 200 | 201; leadId: string | null; replay?: boolean };
+
+// One Cal.com booking event → CRM timeline (and a lead when it's new).
+// Idempotent per (uid, event) via InboundLead(source "cal").
+export async function receiveCalBooking(
+  key: { id: string; workspaceId: string },
+  b: ParsedCalBooking,
+): Promise<CalReceiveResult> {
+  const workspaceId = key.workspaceId;
+  void prisma.inboundKey
+    .update({ where: { id: key.id }, data: { lastUsedAt: new Date() } })
+    .catch(() => undefined);
+
+  const externalId = calExternalId(b);
+  const find = (id: string) =>
+    prisma.inboundLead.findUnique({
+      where: { workspaceId_source_externalId: { workspaceId, source: INBOUND_SOURCE_CAL, externalId: id } },
+      select: { leadId: true },
+    });
+  const seen = await find(externalId);
+  if (seen) return { status: 200, leadId: seen.leadId, replay: true };
+
+  const fallbackOwner = await defaultOwner(workspaceId);
+  const company = leadCompany(b);
+  const followUp = followUpDate(b.startTime);
+  const payload = {
+    type: "cal_booking",
+    event: b.event,
+    uid: b.uid,
+    startTime: b.startTime?.toISOString() ?? null,
+    endTime: b.endTime?.toISOString() ?? null,
+    timeZone: b.timeZone,
+    previousUid: b.previousUid,
+  } as Prisma.InputJsonValue;
+
+  // Earlier bookings in this series (original uid, or this uid when created).
+  const priorIds = [b.previousUid, b.uid].filter((x): x is string => !!x).flatMap((u) => [
+    `${u}:created`,
+    `${u}:rescheduled`,
+  ]);
+
+  let outcome: { leadId: string; company: string; ownerId: string | null; created: boolean };
+  try {
+    outcome = await prisma.$transaction(async (tx) => {
+      const mapping = await tx.inboundLead.create({
+        data: { workspaceId, source: INBOUND_SOURCE_CAL, externalId },
+        select: { id: true },
+      });
+
+      type L = { id: string; company: string; email: string | null; ownerId: string | null; stage: string };
+      const sel = { id: true, company: true, email: true, ownerId: true, stage: true } as const;
+      let lead: L | null = null;
+
+      if (b.event !== "created") {
+        const prior = await tx.inboundLead.findFirst({
+          where: { workspaceId, source: INBOUND_SOURCE_CAL, externalId: { in: priorIds }, leadId: { not: null } },
+          orderBy: { receivedAt: "desc" },
+          select: { leadId: true },
+        });
+        if (prior?.leadId) lead = await tx.lead.findFirst({ where: { id: prior.leadId, workspaceId }, select: sel });
+      }
+      if (!lead && (b.email || b.company)) {
+        const or: Prisma.LeadWhereInput[] = [];
+        if (b.email) or.push({ email: { equals: b.email, mode: "insensitive" } });
+        if (b.company) or.push({ company: { equals: b.company, mode: "insensitive" } });
+        const candidates = await tx.lead.findMany({
+          where: { workspaceId, stage: { notIn: ["won", "lost"] }, OR: or },
+          select: sel,
+          orderBy: { updatedAt: "desc" },
+          take: 20,
+        });
+        const dup = findDuplicate({ email: b.email ?? "", company: b.company ?? "" }, candidates);
+        lead = dup ? (candidates.find((c) => c.id === dup.id) ?? null) : null;
+      }
+
+      // Cancellation for a booking we never saw: record it, nothing to attach to.
+      if (!lead && b.event === "cancelled") return null;
+
+      let created = false;
+      if (!lead) {
+        lead = await tx.lead.create({
+          data: {
+            workspaceId,
+            company,
+            contactName: b.name,
+            email: b.email,
+            source: LEAD_SOURCE_CONSULTATION,
+            stage: "prospect",
+            notes: b.notes,
+            ownerId: fallbackOwner,
+          },
+          select: sel,
+        });
+        created = true;
+        await tx.leadActivity.create({
+          data: { leadId: lead.id, workspaceId, kind: "created", payload: { via: "cal" } },
+        });
+      }
+
+      const isBooking = b.event !== "cancelled";
+      await tx.leadActivity.create({
+        data: {
+          leadId: lead.id,
+          workspaceId,
+          kind: b.event === "created" || (created && isBooking) ? "meeting" : "note",
+          body: created && b.event === "rescheduled" ? bookingActivityBody({ ...b, event: "created" }) : bookingActivityBody(b),
+          payload,
+        },
+      });
+
+      const update: Prisma.LeadUpdateInput = { updatedAt: new Date() };
+      if (isBooking) {
+        const next = stageAfterBooking(lead.stage);
+        if (next) {
+          update.stage = next;
+          await tx.leadActivity.create({
+            data: { leadId: lead.id, workspaceId, kind: "stage_changed", payload: { from: lead.stage, to: next, by: "cal" } },
+          });
+        }
+        if (followUp) update.nextFollowUpOn = followUp;
+        update.nextAction = CAL_NEXT_ACTION;
+      }
+      await tx.lead.update({ where: { id: lead.id }, data: update });
+      await tx.inboundLead.update({ where: { id: mapping.id }, data: { leadId: lead.id, duplicate: !created } });
+      return { leadId: lead.id, company: lead.company, ownerId: lead.ownerId ?? fallbackOwner, created };
+    }).then((r) => r ?? { leadId: "", company, ownerId: null, created: false });
+  } catch (err) {
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
+      const again = await find(externalId);
+      if (again) return { status: 200, leadId: again.leadId, replay: true };
+    }
+    throw err;
+  }
+  if (!outcome.leadId) return { status: 200, leadId: null };
+
+  await notifyEnquiry(workspaceId, outcome.ownerId, outcome.leadId, outcome.company, null, bookingNotificationText(outcome.company, b)).catch(
+    (err) => console.error("[inbound] cal notify failed", err),
+  );
+  return { status: outcome.created ? 201 : 200, leadId: outcome.leadId };
 }

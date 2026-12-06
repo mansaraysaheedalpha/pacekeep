@@ -42,12 +42,14 @@ export function IntegrationsScreen({
   members,
   receivedLast30Days,
   endpointUrl,
+  calUrl,
 }: {
   keys: KeyRow[];
   defaultOwnerId: string | null;
   members: { userId: string; name: string }[];
   receivedLast30Days: number;
   endpointUrl: string;
+  calUrl: string;
 }) {
   const router = useRouter();
   const [newKey, setNewKey] = useState<string | null>(null);
@@ -113,7 +115,7 @@ export function IntegrationsScreen({
             Enquiries from the website contact form become leads here automatically (source “Website”, stage Prospect).
             If an open lead already has the same email or company, the enquiry is added to that lead’s timeline instead.
           </p>
-          <p className="mt-1 text-xs text-gray-500">{receivedLast30Days} received in the last 30 days.</p>
+          <p className="mt-1 text-xs text-gray-500">{receivedLast30Days} received in the last 30 days (enquiries and consultation bookings).</p>
 
           <div className="mt-4">
             <Label>Endpoint URL</Label>
@@ -191,6 +193,47 @@ export function IntegrationsScreen({
               <li>Redeploy the website. New enquiries then appear in the CRM within seconds.</li>
               <li>Failed sends can be retried from the enquiry in the website admin (“Send to Pacekeep”).</li>
             </ol>
+          </div>
+        </div>
+      </section>
+
+      <section className="px-5 pt-4">
+        <div className="rounded-2xl border border-gray-200 bg-white p-4">
+          <h2 className="text-base font-semibold text-gray-900">Consultation bookings (Cal.com)</h2>
+          <p className="mt-1 text-sm text-gray-600">
+            When someone books the Strategy Consultation on Cal.com, it appears on their lead’s timeline as a meeting (a new
+            lead with source “Website consultation” if there’s no open lead with the same email or company). Prospect and
+            Contacted leads move to Meeting, and the follow-up date is set to the meeting day. Reschedules and cancellations
+            are logged too, and the owner is notified.
+          </p>
+
+          <div className="mt-4">
+            <Label>Subscriber URL</Label>
+            <div className="mt-1 flex items-center gap-2">
+              <code className="min-w-0 flex-1 truncate rounded-md bg-gray-100 px-2 py-2 text-xs">{calUrl}</code>
+              <Button type="button" size="sm" variant="secondary" onClick={() => copy(calUrl, "URL")} aria-label="Copy Cal.com subscriber URL">
+                <Copy className="h-4 w-4" />
+              </Button>
+            </div>
+            <p className="mt-1 text-xs text-gray-500">
+              Replace <code>YOUR_KEY</code> with the Website enquiries key above.
+            </p>
+          </div>
+
+          <div className="mt-4 rounded-md bg-gray-50 p-3 text-sm text-gray-700">
+            <p className="font-medium text-gray-900">Setup</p>
+            <ol className="mt-1 list-decimal space-y-1 pl-5">
+              <li>In Cal.com → Settings → Developer → Webhooks → New.</li>
+              <li>
+                Subscriber URL = the URL above with <code className="text-xs">YOUR_KEY</code> replaced by the key.
+              </li>
+              <li>Event triggers: Booking Created, Booking Rescheduled, Booking Cancelled.</li>
+              <li>Leave the secret and the custom payload template empty, then save. Cal’s “Ping test” should succeed.</li>
+            </ol>
+            <p className="mt-2 text-xs text-gray-500">
+              The key is the same Website enquiries key and is only shown once. If it’s lost, regenerate it above and update
+              the website’s <code>PACEKEEP_LEADS_KEY</code> as well as the Cal.com webhook URL.
+            </p>
           </div>
         </div>
       </section>

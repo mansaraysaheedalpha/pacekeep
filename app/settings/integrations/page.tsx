@@ -14,5 +14,9 @@ export default async function IntegrationsPage() {
   const [view, h] = await Promise.all([getIntegrationsView(session.workspaceId), headers()]);
   const host = h.get("x-forwarded-host") ?? h.get("host") ?? "localhost:3000";
   const proto = h.get("x-forwarded-proto") ?? (host.startsWith("localhost") ? "http" : "https");
-  return <IntegrationsScreen {...view} endpointUrl={`${proto}://${host}/api/inbound/website-lead`} />;
+  return (
+    <IntegrationsScreen {...view} endpointUrl={`${proto}://${host}/api/inbound/website-lead`}
+      calUrl={`${proto}://${host}/api/inbound/cal-booking?key=YOUR_KEY`}
+    />
+  );
 }
