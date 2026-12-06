@@ -22,6 +22,7 @@ export type PaymentInput = {
   note?: string | null;
   proposalId?: string | null;
   agreementId?: string | null;
+  invoiceId?: string | null;
 };
 
 export type CleanPayment = {
@@ -33,6 +34,7 @@ export type CleanPayment = {
   note: string | null;
   proposalId: string | null;
   agreementId: string | null;
+  invoiceId: string | null;
 };
 
 const blank = (v: string | null | undefined, max: number) => {
@@ -66,6 +68,7 @@ export function cleanPayment(input: PaymentInput, now = new Date()): { ok: true;
       note: blank(input.note, 1000),
       proposalId: blank(input.proposalId, 50),
       agreementId: blank(input.agreementId, 50),
+      invoiceId: blank(input.invoiceId, 50),
     },
   };
 }

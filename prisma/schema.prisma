@@ -90,6 +90,8 @@ model Workspace {
   agreements         Agreement[]
   leadContacts       LeadContact[]
   payments           Payment[]
+  clients            Client[]
+  invoices           Invoice[]
   leadQualifications LeadQualification[]
   opportunityResearch  OpportunityResearch[]
   opportunities        Opportunity[]
@@ -642,6 +644,8 @@ model Lead {
   agreements Agreement[]
   contacts   LeadContact[]
   payments   Payment[]
+  client     Client?
+  invoices   Invoice[]
   qualification LeadQualification?
   experimentLinks SalesExperimentLead[]
 
@@ -1059,15 +1063,18 @@ model Payment {
   reference   String?
   note        String?
   recordedBy  String?  @map("recorded_by")
+  invoiceId   String?  @map("invoice_id")
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @updatedAt @map("updated_at")
 
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   lead      Lead      @relation(fields: [leadId], references: [id], onDelete: Cascade)
   recorder  User?     @relation("PaymentRecordedBy", fields: [recordedBy], references: [id], onDelete: SetNull)
+  invoice   Invoice?  @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
 
   @@index([leadId])
   @@index([workspaceId, receivedOn])
+  @@index([invoiceId])
   @@map("payments")
 }
 
@@ -1180,4 +1187,120 @@ model SalesExperimentLead {
   @@id([experimentId, leadId])
   @@index([leadId])
   @@map("sales_experiment_leads")
+}
+
+// A won lead becomes a client. One client per lead.
+model Client {
+  id          String   @id @default(cuid())
+  workspaceId String   @map("workspace_id")
+  leadId      String   @unique @map("lead_id")
+  startedOn   DateTime @map("started_on") @db.Date
+  status      String   @default("active") // active | paused | ended
+  notes       String?
+  createdBy   String?  @map("created_by")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  workspace Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  lead      Lead             @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  carePlans ClientCarePlan[]
+  invoices  Invoice[]
+
+  @@index([workspaceId, status])
+  @@map("clients")
+}
+
+// A monthly care plan. Prices are stored explicitly (not read from the package).
+model ClientCarePlan {
+  id              String    @id @default(cuid())
+  clientId        String    @map("client_id")
+  packageId       String?   @map("package_id")
+  agreementId     String?   @map("agreement_id")
+  name            String
+  currency        String    @default("USD")
+  monthlyPrice    Int       @map("monthly_price")
+  startedOn       DateTime  @map("started_on") @db.Date
+  renewsOn        DateTime  @map("renews_on") @db.Date
+  foundingRate    Boolean   @default(false) @map("founding_rate")
+  foundingEndsOn  DateTime? @map("founding_ends_on") @db.Date
+  regularPrice    Int?      @map("regular_price")
+  updatesPerMonth Int       @default(2) @map("updates_per_month")
+  status          String    @default("active") // active | ended
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  client   Client                 @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  requests ContentUpdateRequest[]
+  invoices Invoice[]
+
+  @@index([clientId])
+  @@map("client_care_plans")
+}
+
+model ContentUpdateRequest {
+  id          String    @id @default(cuid())
+  carePlanId  String    @map("care_plan_id")
+  requestedOn DateTime  @map("requested_on") @db.Date
+  description String
+  status      String    @default("requested") // requested | done
+  doneOn      DateTime? @map("done_on") @db.Date
+  createdBy   String?   @map("created_by")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  carePlan ClientCarePlan @relation(fields: [carePlanId], references: [id], onDelete: Cascade)
+
+  @@index([carePlanId, requestedOn])
+  @@map("content_update_requests")
+}
+
+// Paid state is derived from linked payments; status only tracks draft/issued/void.
+model Invoice {
+  id          String    @id @default(cuid())
+  workspaceId String    @map("workspace_id")
+  leadId      String    @map("lead_id")
+  clientId    String?   @map("client_id")
+  carePlanId  String?   @map("care_plan_id")
+  agreementId String?   @map("agreement_id")
+  proposalId  String?   @map("proposal_id")
+  number      Int
+  kind        String    @default("other") // deposit | balance | care | other
+  currency    String    @default("USD")
+  issuedOn    DateTime  @map("issued_on") @db.Date
+  dueOn       DateTime  @map("due_on") @db.Date
+  periodStart DateTime? @map("period_start") @db.Date
+  periodEnd   DateTime? @map("period_end") @db.Date
+  // "YYYY-MM" for care invoices: one per plan per period.
+  periodKey   String?   @map("period_key")
+  status      String    @default("draft") // draft | issued | void
+  notes       String?
+  createdBy   String?   @map("created_by")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  workspace Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  lead      Lead            @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  client    Client?         @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  carePlan  ClientCarePlan? @relation(fields: [carePlanId], references: [id], onDelete: SetNull)
+  lines     InvoiceLine[]
+  payments  Payment[]
+
+  @@unique([workspaceId, number])
+  @@unique([carePlanId, periodKey])
+  @@index([leadId])
+  @@index([workspaceId, status])
+  @@map("invoices")
+}
+
+model InvoiceLine {
+  id          String @id @default(cuid())
+  invoiceId   String @map("invoice_id")
+  position    Int    @default(0)
+  description String
+  quantity    Int    @default(1)
+  unitPrice   Int    @map("unit_price")
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([invoiceId])
+  @@map("invoice_lines")
 }

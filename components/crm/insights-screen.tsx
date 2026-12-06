@@ -109,6 +109,16 @@ export function InsightsScreen({ data, mine }: { data: Insights; mine: boolean }
           value={data.cashCollected.byCurrency.length ? data.cashCollected.byCurrency.map((c) => `${c.currency} ${formatMoney(c.total)}`).join(" + ") : "–"}
           sub={`${data.cashCollected.count} payment${data.cashCollected.count === 1 ? "" : "s"}`}
         />
+        <Card
+          label="Owed"
+          value={data.owed.length ? data.owed.map((c) => `${c.currency} ${formatMoney(c.total)}`).join(" + ") : "–"}
+          sub="Unpaid on issued invoices"
+        />
+        <Card
+          label="Overdue"
+          value={data.overdue.length ? data.overdue.map((c) => `${c.currency} ${formatMoney(c.total)}`).join(" + ") : "–"}
+          sub={`${data.overdue.reduce((a, c) => a + c.count, 0)} overdue invoice${data.overdue.reduce((a, c) => a + c.count, 0) === 1 ? "" : "s"}`}
+        />
         <Card label="New leads" value={String(t.newLeads)} sub={t.goingCold ? `${t.goingCold} open leads going cold` : "None going cold"} />
       </div>
 
