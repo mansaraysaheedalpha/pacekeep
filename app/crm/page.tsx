@@ -7,13 +7,14 @@ import { getLeads, getPipelineSummary } from "@/lib/db/queries/leads";
 import { getWorkspaceMembers } from "@/lib/db/queries/targets";
 import { LEAD_STAGES, type LeadStageValue } from "@/lib/crm/constants";
 import { CrmScreen, type CrmFilterState } from "@/components/crm/crm-screen";
+import { sortByFit } from "@/lib/coach/logic";
 
 export const metadata: Metadata = { title: "Sales" };
 
 export default async function CrmPage({
   searchParams,
 }: {
-  searchParams: Promise<{ stage?: string; mine?: string; due?: string; q?: string; new?: string }>;
+  searchParams: Promise<{ stage?: string; mine?: string; due?: string; q?: string; new?: string; sort?: string }>;
 }) {
   const session = await getOptionalSession();
   if (!session) redirect("/signin");
@@ -28,6 +29,7 @@ export default async function CrmPage({
     mine: sp.mine === "1",
     due: sp.due === "1",
     q: (sp.q ?? "").trim().slice(0, 100),
+    sort: sp.sort === "fit" ? "fit" : "due",
   };
 
   const [workspace, summary, leads, members] = await Promise.all([
@@ -47,7 +49,7 @@ export default async function CrmPage({
     <CrmScreen
       workspaceName={workspace.name}
       summary={summary}
-      leads={leads}
+      leads={filter.sort === "fit" ? sortByFit(leads) : leads}
       filter={filter}
       members={members.map((m) => ({ userId: m.user.id, name: m.user.name, email: m.user.email }))}
       currentUserId={session.userId}

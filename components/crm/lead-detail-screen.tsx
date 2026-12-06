@@ -7,6 +7,9 @@ import { ArrowLeft, FileText, FolderKanban, Mail, MessageCircle, Pencil, Phone, 
 import { AssistantButton, askAssistant } from "./assistant-button";
 import { ProposalsSection, type ProposalSummary } from "./proposals-section";
 import { AgreementsSection, type AgreementSummary } from "./agreements-section";
+import { PeopleSection, type ClientContact } from "./people-section";
+import { PaymentsSection, type ClientPayment } from "./payments-section";
+import { CoachSection, type ClientQualification } from "./coach-section";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -97,8 +100,11 @@ export function LeadDetailScreen({
   quotes,
   proposals,
   agreements = [],
+  contacts = [],
+  payments = [],
   teams,
   templateContext,
+  qualification = null,
 }: {
   lead: ClientLead;
   activity: ClientLeadActivity[];
@@ -107,8 +113,11 @@ export function LeadDetailScreen({
   quotes: ClientQuoteSummary[];
   proposals: ProposalSummary[];
   agreements?: AgreementSummary[];
+  contacts?: ClientContact[];
+  payments?: ClientPayment[];
   teams: { id: string; name: string }[];
   templateContext: TemplateContext;
+  qualification?: ClientQualification | null;
 }) {
   const router = useRouter();
   const [editOpen, setEditOpen] = useState(false);
@@ -275,6 +284,9 @@ export function LeadDetailScreen({
         ) : null}
       </section>
 
+      <PeopleSection leadId={lead.id} contacts={contacts} />
+      {!closed ? <CoachSection leadId={lead.id} phone={lead.phone} qualification={qualification} /> : null}
+
       {lead.stage === "won" ? (
         <section className="mx-5 mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
           {lead.project ? (
@@ -293,6 +305,8 @@ export function LeadDetailScreen({
       <ProposalsSection leadId={lead.id} proposals={proposals} />
 
       <AgreementsSection agreements={agreements} hasAccepted={proposals.some((p) => p.status === "accepted")} />
+
+      <PaymentsSection leadId={lead.id} payments={payments} dealValue={lead.value} />
 
       <section className="mt-5 px-5">
         <div className="mb-2 flex items-center justify-between">

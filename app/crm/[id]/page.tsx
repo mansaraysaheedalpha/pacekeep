@@ -9,6 +9,11 @@ import type { AgreementStatus } from "@/lib/agreements/logic";
 import { getLeadById } from "@/lib/db/queries/leads";
 import { getWorkspaceMembers } from "@/lib/db/queries/targets";
 import { LeadDetailScreen } from "@/components/crm/lead-detail-screen";
+import { listContacts } from "@/lib/contacts/service";
+import { listPayments } from "@/lib/payments/service";
+import { canDeletePayment, type PaymentMethod } from "@/lib/payments/logic";
+import type { Influence } from "@/lib/contacts/logic";
+import { getQualification } from "@/lib/coach/service";
 
 export const metadata: Metadata = { title: "Lead" };
 
@@ -17,7 +22,7 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
   if (!session) redirect("/signin");
   const { id } = await params;
 
-  const [lead, members, quotes, teams, me, workspace, proposals, agreements] = await Promise.all([
+  const [lead, members, quotes, teams, me, workspace, proposals, agreements, contacts, payments, qualification] = await Promise.all([
     getLeadById(session.workspaceId, id),
     getWorkspaceMembers(session.workspaceId),
     prisma.quote.findMany({
@@ -42,6 +47,9 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
       orderBy: { number: "desc" },
       select: { id: true, number: true, status: true, proposal: { select: { number: true, version: true } }, signedCopy: { select: { complete: true } } },
     }),
+    listContacts(session.workspaceId, id),
+    listPayments(session.workspaceId, id),
+    getQualification(session.workspaceId, id),
   ]);
   if (!lead) notFound();
   const project = lead.projectTargetId
@@ -112,7 +120,30 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
         proposalLabel: a.proposal ? proposalLabel(a.proposal.number, a.proposal.version) : null,
         hasCopy: Boolean(a.signedCopy?.complete),
       }))}
+      contacts={contacts.map((c) => ({
+        id: c.id,
+        name: c.name,
+        role: c.role,
+        phone: c.phone,
+        email: c.email,
+        isDecisionMaker: c.isDecisionMaker,
+        influence: c.influence as Influence | null,
+        notes: c.notes,
+        isPrimary: c.isPrimary,
+      }))}
+      payments={payments.map((p) => ({
+        id: p.id,
+        amount: p.amount,
+        currency: p.currency,
+        receivedOn: p.receivedOn.toISOString().slice(0, 10),
+        method: p.method as PaymentMethod,
+        reference: p.reference,
+        note: p.note,
+        recorderName: p.recorder?.name ?? null,
+        canDelete: canDeletePayment(session, p, lead),
+      }))}
       teams={teams}
+      qualification={qualification}
       templateContext={{
         contactFirstName: lead.contactName ? lead.contactName.trim().split(/\s+/)[0] : null,
         company: lead.company,

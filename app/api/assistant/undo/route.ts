@@ -313,6 +313,52 @@ export async function POST(req: Request) {
       message = "Status change undone.";
       break;
     }
+    case "contact_created": {
+      const c = await prisma.leadContact.findFirst({ where: { id: a.targetId, workspaceId: ws } });
+      if (!c) {
+        message = "Already removed.";
+        break;
+      }
+      const ops: Prisma.PrismaPromise<unknown>[] = [prisma.leadContact.delete({ where: { id: c.id } })];
+      if (c.isPrimary) {
+        // Put the previous main contact back, if it's still there.
+        const prev = typeof before.prevPrimary === "string" ? before.prevPrimary : null;
+        if (prev) ops.push(prisma.leadContact.updateMany({ where: { id: prev, leadId: c.leadId }, data: { isPrimary: true } }));
+        const lf = (before.lead ?? null) as Obj | null;
+        if (lf) ops.push(prisma.lead.update({ where: { id: c.leadId }, data: { contactName: (lf.contactName as string | null) ?? null, phone: (lf.phone as string | null) ?? null, email: (lf.email as string | null) ?? null } }));
+      }
+      await prisma.$transaction(ops);
+      message = "Person removed.";
+      break;
+    }
+    case "contact_updated": {
+      const c = await prisma.leadContact.findFirst({ where: { id: a.targetId, workspaceId: ws } });
+      if (!c) return NextResponse.json({ error: "That person has been removed since." }, { status: 404 });
+      const data = restore(c as unknown as Obj, ["name", "role", "phone", "email", "isDecisionMaker", "influence", "notes"]);
+      const ops: Prisma.PrismaPromise<unknown>[] = [];
+      if (Object.keys(data).length) ops.push(prisma.leadContact.update({ where: { id: c.id }, data: data as Prisma.LeadContactUpdateInput }));
+      const lf = (before.lead ?? null) as Obj | null;
+      if (before.isPrimary === false && after.isPrimary === true && c.isPrimary) {
+        // It was made the main contact: hand that back.
+        ops.push(prisma.leadContact.update({ where: { id: c.id }, data: { isPrimary: false } }));
+        const prev = typeof before.prevPrimary === "string" ? before.prevPrimary : null;
+        if (prev) ops.push(prisma.leadContact.updateMany({ where: { id: prev, leadId: c.leadId }, data: { isPrimary: true } }));
+      }
+      if (after.isPrimary === true && lf) {
+        ops.push(prisma.lead.update({ where: { id: c.leadId }, data: { contactName: (lf.contactName as string | null) ?? null, phone: (lf.phone as string | null) ?? null, email: (lf.email as string | null) ?? null } }));
+      }
+      if (ops.length) await prisma.$transaction(ops);
+      message = "Person restored.";
+      break;
+    }
+    case "payment_recorded": {
+      await prisma.$transaction([
+        prisma.payment.deleteMany({ where: { id: a.targetId, workspaceId: ws } }),
+        prisma.leadActivity.deleteMany({ where: { id: typeof after.activityId === "string" ? after.activityId : "", workspaceId: ws } }),
+      ]);
+      message = "Payment removed.";
+      break;
+    }
     default:
       return NextResponse.json({ error: "This change can't be undone." }, { status: 400 });
   }

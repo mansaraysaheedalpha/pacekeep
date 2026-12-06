@@ -39,6 +39,7 @@ model User {
   createdQuotes           Quote[]                  @relation("QuoteCreatedBy")
   createdProposals        Proposal[]               @relation("ProposalCreatedBy")
   createdAgreements       Agreement[]              @relation("AgreementCreatedBy")
+  recordedPayments        Payment[]                @relation("PaymentRecordedBy")
 
   announcements       Announcement[]    @relation("AnnouncementAuthor")
   companyFactsUpdated CompanyFact[]     @relation("CompanyFactUpdater")
@@ -87,6 +88,9 @@ model Workspace {
   proposals          Proposal[]
   agreementTemplates AgreementTemplate[]
   agreements         Agreement[]
+  leadContacts       LeadContact[]
+  payments           Payment[]
+  leadQualifications LeadQualification[]
   opportunityResearch  OpportunityResearch[]
   opportunities        Opportunity[]
   salesExperiments     SalesExperiment[]
@@ -636,6 +640,9 @@ model Lead {
   quotes     Quote[]
   proposals  Proposal[]
   agreements Agreement[]
+  contacts   LeadContact[]
+  payments   Payment[]
+  qualification LeadQualification?
   experimentLinks SalesExperimentLead[]
 
   @@index([workspaceId, stage])
@@ -1008,6 +1015,81 @@ model AgreementSignedCopy {
   agreement Agreement @relation(fields: [agreementId], references: [id], onDelete: Cascade)
 
   @@map("agreement_signed_copies")
+}
+
+// ── Contacts & payments ──────────────────────────────────────────────
+
+// People at a lead's business. The primary one mirrors Lead.contactName /
+// phone / email (kept in sync by lib/contacts/service.ts).
+model LeadContact {
+  id              String   @id @default(cuid())
+  workspaceId     String   @map("workspace_id")
+  leadId          String   @map("lead_id")
+  name            String
+  role            String?
+  phone           String?
+  email           String?
+  isDecisionMaker Boolean  @default(false) @map("is_decision_maker")
+  influence       String? // decides | influences | uses
+  notes           String?
+  isPrimary       Boolean  @default(false) @map("is_primary")
+  createdBy       String?  @map("created_by")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  lead      Lead      @relation(fields: [leadId], references: [id], onDelete: Cascade)
+
+  @@index([leadId])
+  @@index([workspaceId])
+  @@map("lead_contacts")
+}
+
+// Money actually received from a client.
+model Payment {
+  id          String   @id @default(cuid())
+  workspaceId String   @map("workspace_id")
+  leadId      String   @map("lead_id")
+  proposalId  String?  @map("proposal_id")
+  agreementId String?  @map("agreement_id")
+  amount      Int
+  currency    String   @default("SLE")
+  receivedOn  DateTime @map("received_on") @db.Date
+  method      String // cash | bank | orange_money | afrimoney | card | other
+  reference   String?
+  note        String?
+  recordedBy  String?  @map("recorded_by")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  lead      Lead      @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  recorder  User?     @relation("PaymentRecordedBy", fields: [recordedBy], references: [id], onDelete: SetNull)
+
+  @@index([leadId])
+  @@index([workspaceId, receivedOn])
+  @@map("payments")
+}
+
+// AI fit score for a lead (one per lead; re-scoring overwrites it).
+// reasons: short "why" bullets (string[]). recommendation: approach_now |
+// nurture | not_a_fit. scoredBy: the user who asked for the score.
+model LeadQualification {
+  id             String   @id @default(cuid())
+  leadId         String   @unique @map("lead_id")
+  workspaceId    String   @map("workspace_id")
+  score          Int
+  recommendation String
+  reasons        Json     @default("[]") @db.JsonB
+  scoredAt       DateTime @default(now()) @map("scored_at")
+  scoredBy       String?  @map("scored_by")
+  model          String
+
+  lead      Lead      @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, score])
+  @@map("lead_qualifications")
 }
 
 // AI research runs: "What else could we sell?". Runs in steps like

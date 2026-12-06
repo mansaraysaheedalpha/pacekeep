@@ -19,6 +19,7 @@ export const leadListSelect = {
   nextAction: true,
   updatedAt: true,
   owner: { select: { id: true, name: true } },
+  qualification: { select: { score: true, recommendation: true } },
 } satisfies Prisma.LeadSelect;
 
 export type LeadListRow = Prisma.LeadGetPayload<{ select: typeof leadListSelect }>;
