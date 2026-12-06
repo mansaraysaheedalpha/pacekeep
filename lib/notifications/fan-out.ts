@@ -76,6 +76,9 @@ function prefEnabled(
     // Messages from management always reach people.
     case "announcement":
       return true;
+    // New website enquiries share the assignment toggle.
+    case "website_enquiry":
+      return Boolean(prefs.notifyTargetAssigned);
   }
 }
 
