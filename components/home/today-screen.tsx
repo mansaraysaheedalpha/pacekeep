@@ -8,6 +8,7 @@ import {
   ChevronRight,
   FileText,
   FolderKanban,
+  Megaphone,
   HelpCircle,
   ListChecks,
   Plus,
@@ -236,8 +237,7 @@ export function TodayScreen({
 
       {newcomer ? <GuideTourCard /> : null}
 
-      {/* Tools first: one tap into either, with a red badge when something waits there. */}
-      <nav aria-label="Tools" className="mt-3 grid grid-cols-2 gap-2">
+      <nav aria-label="Tools" className="mt-3 grid grid-cols-3 gap-2">
         <ToolButton
           href="/projects"
           icon={<FolderKanban className="h-4 w-4" />}
@@ -252,6 +252,7 @@ export function TodayScreen({
           badge={tools.sales.followUpsDue}
           badgeLabel="follow-ups due"
         />
+        <ToolButton href="/marketing" icon={<Megaphone className="h-4 w-4" />} label="Marketing" badge={0} badgeLabel="" />
       </nav>
 
       {/* Your day */}

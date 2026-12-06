@@ -9,6 +9,7 @@ import {
   Home,
   Sun,
   ListChecks,
+  Megaphone,
   HelpCircle,
   Settings,
 } from "lucide-react";
@@ -20,7 +21,7 @@ import { cn } from "@/lib/utils";
 // which tool the user is in (see tabsFor below):
 //
 //   Projects & Targets — Today · Projects · My tasks · Progress · Settings
-//   Sales CRM          — Today · Pipeline · Settings
+//   Sales CRM and Marketing share a tab set with Today and Settings.
 //
 // "Today" returns to the Today screen at "/" (which also holds the tool
 // cards), where the bar is hidden.
@@ -36,8 +37,7 @@ type Tab = {
   match: (p: string) => boolean;
 };
 
-// Pacekeep holds two tools. "/" is the tool picker; each tool gets its
-// own tab set, and the first tab ("Tools") always returns to the picker.
+// The first tab returns to Today and the tool picker.
 const TOOLS_TAB: Tab = {
   href: "/",
   label: "Today",
@@ -98,12 +98,19 @@ const SALES_TABS: Tab[] = [
     icon: Briefcase,
     match: (p) => p === "/crm",
   },
+  {
+    href: "/marketing",
+    label: "Marketing",
+    icon: Megaphone,
+    match: (p) => p === "/marketing" || p.startsWith("/marketing/"),
+  },
   GUIDE_TAB,
   SETTINGS_TAB,
 ];
 
 function tabsFor(pathname: string): Tab[] {
-  return pathname === "/crm" || pathname.startsWith("/crm/")
+  return pathname === "/crm" || pathname.startsWith("/crm/") ||
+    pathname === "/marketing" || pathname.startsWith("/marketing/")
     ? SALES_TABS
     : PROJECT_TABS;
 }

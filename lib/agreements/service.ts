@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { Prisma } from "@prisma/client";
 
 import { prisma } from "@/lib/db/prisma";
+import { lockQualifiedAttribution } from "@/lib/marketing/service";
 import { TABEMPA_PHASE1_TEMPLATE } from "@/lib/agreements/default-template";
 import {
   agreementLabel,
@@ -332,11 +333,14 @@ export async function updateAgreement(ctx: Ctx, id: string, patch: AgreementPatc
 }
 
 async function moveLeadToWon(ctx: Ctx, lead: { id: string; stage: string }, note: string) {
-  await prisma.lead.update({ where: { id: lead.id }, data: { stage: "won", closedAt: new Date() } });
-  const act = await prisma.leadActivity.create({
-    data: { leadId: lead.id, workspaceId: ctx.workspaceId, userId: ctx.userId, kind: "stage_changed", body: note, payload: { from: lead.stage, to: "won", by: ctx.by ?? "agreement" } },
-    select: { id: true },
-  });
+  const [, , act] = await prisma.$transaction([
+    prisma.lead.update({ where: { id: lead.id, workspaceId: ctx.workspaceId }, data: { stage: "won", closedAt: new Date() } }),
+    lockQualifiedAttribution(prisma, ctx.workspaceId, lead.id),
+    prisma.leadActivity.create({
+      data: { leadId: lead.id, workspaceId: ctx.workspaceId, userId: ctx.userId, kind: "stage_changed", body: note, payload: { from: lead.stage, to: "won", by: ctx.by ?? "agreement" } },
+      select: { id: true },
+    }),
+  ]);
   return act.id;
 }
 

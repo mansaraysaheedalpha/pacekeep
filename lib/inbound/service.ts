@@ -4,6 +4,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { Prisma, type Notification } from "@prisma/client";
 
 import { prisma } from "@/lib/db/prisma";
+import { lockQualifiedAttribution, recordWebsiteTouch } from "@/lib/marketing/service";
 import {
   activityBody,
   findDuplicate,
@@ -168,7 +169,7 @@ export async function receiveWebsiteLead(
   const workspaceId = key.workspaceId;
 
   void prisma.inboundKey
-    .update({ where: { id: key.id }, data: { lastUsedAt: new Date() } })
+    .update({ where: { id: key.id, workspaceId }, data: { lastUsedAt: new Date() } })
     .catch(() => undefined);
 
   const existing = await findMapping(workspaceId, e.externalId);
@@ -224,8 +225,8 @@ export async function receiveWebsiteLead(
         await tx.leadActivity.create({
           data: { leadId: dup.id, workspaceId, kind: "note", body: activityBody(e), payload },
         });
-        await tx.lead.update({ where: { id: dup.id }, data: { updatedAt: new Date() } });
-        await tx.inboundLead.update({ where: { id: mapping.id }, data: { leadId: dup.id, duplicate: true } });
+        await recordWebsiteTouch(tx, workspaceId, dup.id, mapping.id, e, false);
+        await tx.inboundLead.update({ where: { id: mapping.id, workspaceId }, data: { leadId: dup.id, duplicate: true } });
         // Tell whoever already owns that lead; fall back to the default owner.
         const owner = candidates.find((c) => c.id === dup.id)?.ownerId ?? ownerId;
         return { leadId: dup.id, duplicateOf: dup.id, company: dup.company, ownerId: owner };
@@ -250,7 +251,8 @@ export async function receiveWebsiteLead(
           { leadId: lead.id, workspaceId, kind: "note", body: activityBody(e), payload },
         ],
       });
-      await tx.inboundLead.update({ where: { id: mapping.id }, data: { leadId: lead.id } });
+      await recordWebsiteTouch(tx, workspaceId, lead.id, mapping.id, e, true);
+      await tx.inboundLead.update({ where: { id: mapping.id, workspaceId }, data: { leadId: lead.id } });
       return { leadId: lead.id, company: e.company, ownerId };
     });
   } catch (err) {
@@ -463,7 +465,8 @@ export async function receiveCalBooking(
         if (followUp) update.nextFollowUpOn = followUp;
         update.nextAction = CAL_NEXT_ACTION;
       }
-      await tx.lead.update({ where: { id: lead.id }, data: update });
+      await tx.lead.update({ where: { id: lead.id, workspaceId }, data: update });
+      if (update.stage) await lockQualifiedAttribution(tx, workspaceId, lead.id);
       await tx.inboundLead.update({ where: { id: mapping.id }, data: { leadId: lead.id, duplicate: !created } });
       return { leadId: lead.id, company: lead.company, ownerId: lead.ownerId ?? fallbackOwner, created };
     }).then((r) => r ?? { leadId: "", company, ownerId: null, created: false });

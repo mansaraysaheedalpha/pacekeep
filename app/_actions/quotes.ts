@@ -5,6 +5,7 @@ import { Prisma } from "@prisma/client";
 
 import { getCurrentSession } from "@/lib/auth/session";
 import { prisma } from "@/lib/db/prisma";
+import { lockQualifiedAttribution } from "@/lib/marketing/service";
 import {
   quoteSchema,
   servicePackageSchema,
@@ -186,10 +187,11 @@ export async function setQuoteStatusAction(raw: SetQuoteStatusInput): Promise<Re
     }
     // Sending a quote moves an early-stage lead to "Proposal sent".
     if (status === "sent") {
-      await tx.lead.updateMany({
-        where: { id: q.leadId, stage: { in: ["prospect", "contacted", "meeting"] } },
+      const moved = await tx.lead.updateMany({
+        where: { id: q.leadId, workspaceId: session.workspaceId, stage: { in: ["prospect", "contacted", "meeting"] } },
         data: { stage: "proposal" },
       });
+      if (moved.count) await lockQualifiedAttribution(tx, session.workspaceId, q.leadId);
     }
   });
 

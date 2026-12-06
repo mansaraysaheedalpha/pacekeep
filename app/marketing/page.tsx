@@ -1,0 +1,107 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { getCurrentSession } from "@/lib/auth/session";
+import { FUNNEL_PERIODS, funnelWindow, type FunnelPeriod } from "@/lib/marketing/logic";
+import { campaignReport, listCampaigns } from "@/lib/marketing/service";
+import { CampaignMetrics, cashText } from "@/components/marketing/results";
+import { card, field, primary, textLink } from "@/components/marketing/styles";
+
+export const metadata: Metadata = { title: "Marketing" };
+
+export default async function MarketingPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ period?: string; campaign?: string }>;
+}) {
+  const { workspaceId, role } = await getCurrentSession();
+  const { period: requestedPeriod, campaign: requestedCampaign } = await searchParams;
+  const period = requestedPeriod && Object.hasOwn(FUNNEL_PERIODS, requestedPeriod)
+    ? requestedPeriod as FunnelPeriod
+    : "month";
+  const campaigns = await listCampaigns(workspaceId);
+  const selected = campaigns.find(({ id }) => id === requestedCampaign);
+  const overviewResults = campaignReport(workspaceId, null);
+  const [report, overview] = await Promise.all([
+    period === "all" && !selected ? overviewResults : campaignReport(workspaceId, funnelWindow(period), selected?.id),
+    overviewResults,
+  ]);
+  const active = campaigns.filter(({ status }) => status === "active");
+  const other = campaigns.filter(({ status }) => status !== "active");
+  const funnel = [
+    [selected?.name ?? "All campaigns and Unknown", report.totals] as const,
+    ...(!selected ? [["Unknown", report.forCampaign(null)] as const] : []),
+  ];
+
+  return (
+    <main id="main" className="mx-auto min-h-screen max-w-screen-sm space-y-5 bg-gray-50 px-5 py-6">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-semibold text-gray-900">Marketing</h1>
+        {role === "admin" && <Link href="/marketing/campaigns/new" className={primary}>Create campaign</Link>}
+      </header>
+
+      <section aria-labelledby="funnel-heading" className={card}>
+        <h2 id="funnel-heading" className="text-lg font-semibold">Campaign funnel</h2>
+        <form action="/marketing" className="mt-3 flex flex-wrap items-end gap-3 text-sm">
+          <label className="min-w-32 flex-1">Period
+            <select name="period" className={field} defaultValue={period}>
+              {Object.entries(FUNNEL_PERIODS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          </label>
+          <label className="min-w-32 flex-1">Campaign
+            <select name="campaign" className={field} defaultValue={selected?.id ?? ""}>
+              <option value="">All campaigns</option>
+              {campaigns.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+            </select>
+          </label>
+          <button type="submit" className={primary}>Apply</button>
+        </form>
+        <div className="mt-4 overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead className="text-xs text-gray-500">
+              <tr>{["Source", "Enquiries", "Qualified", "Won", "Cash collected"].map((label) => (
+                <th key={label} scope="col" className="px-2 py-2 font-medium">{label}</th>
+              ))}</tr>
+            </thead>
+            <tbody>
+              {funnel.map(([label, row]) => (
+                <tr key={label} className="border-t border-gray-100 align-top">
+                  <th scope="row" className="px-2 py-2 font-medium">{label}</th>
+                  <td className="px-2 py-2">{row.enquiries}</td>
+                  <td className="px-2 py-2">{row.qualified}</td>
+                  <td className="px-2 py-2">{row.won}</td>
+                  <td className="px-2 py-2">{cashText(row.cash)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="mt-3 text-xs text-gray-500">Enquiries count where they came from. Qualification, wins and payments follow the campaign credited on the lead.</p>
+      </section>
+
+      <section aria-labelledby="active-heading" className="space-y-3">
+        <h2 id="active-heading" className="text-lg font-semibold">Active campaigns</h2>
+        {active.length === 0 && <p className="text-sm text-gray-500">There are no active campaigns yet.</p>}
+        {active.map(({ id, name }) => (
+          <article key={id} className={card}>
+            <Link href={`/marketing/campaigns/${id}`} className={textLink}>{name}</Link>
+            <CampaignMetrics totals={overview.forCampaign(id)} />
+          </article>
+        ))}
+      </section>
+
+      {other.length > 0 && (
+        <section aria-labelledby="other-heading" className={card}>
+          <h2 id="other-heading" className="text-lg font-semibold">Other campaigns</h2>
+          <ul className="mt-2 divide-y divide-gray-100">
+            {other.map(({ id, name, status }) => (
+              <li key={id} className="flex items-center justify-between gap-3 py-2">
+                <Link href={`/marketing/campaigns/${id}`} className={textLink}>{name}</Link>
+                <span className="text-xs capitalize text-gray-500">{status}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </main>
+  );
+}

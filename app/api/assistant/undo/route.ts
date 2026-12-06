@@ -4,6 +4,7 @@ import type { Prisma } from "@prisma/client";
 
 import { getOptionalSession } from "@/lib/auth/session";
 import { prisma } from "@/lib/db/prisma";
+import { lockQualifiedAttribution } from "@/lib/marketing/service";
 
 // Reverses one change the assistant made. Only the person it acted for
 // (or a workspace admin) can undo it. A field someone has changed since
@@ -94,6 +95,7 @@ export async function POST(req: Request) {
             lostReason: (before.lostReason as string | null) ?? null,
           },
         }),
+        lockQualifiedAttribution(prisma, ws, lead.id),
         prisma.leadActivity.create({
           data: {
             leadId: lead.id, workspaceId: ws, userId: session.userId, kind: "stage_changed",
@@ -249,9 +251,10 @@ export async function POST(req: Request) {
         const back = String(before.leadStage);
         ops.push(
           prisma.lead.update({
-            where: { id: pr.lead.id },
+            where: { id: pr.lead.id, workspaceId: ws },
             data: { stage: back as Prisma.LeadUpdateInput["stage"], closedAt: back === "won" || back === "lost" ? undefined : null },
           }),
+          lockQualifiedAttribution(prisma, ws, pr.lead.id),
         );
       } else if (after.leadStage !== before.leadStage && pr.lead.stage !== after.leadStage) {
         skipped.push("lead stage");
@@ -306,7 +309,10 @@ export async function POST(req: Request) {
       if (before.leadStage && after.leadStage !== before.leadStage) {
         if (ag.lead.stage === after.leadStage) {
           const back = String(before.leadStage);
-          ops.push(prisma.lead.update({ where: { id: ag.lead.id }, data: { stage: back as Prisma.LeadUpdateInput["stage"], closedAt: back === "won" || back === "lost" ? undefined : null } }));
+          ops.push(
+            prisma.lead.update({ where: { id: ag.lead.id, workspaceId: ws }, data: { stage: back as Prisma.LeadUpdateInput["stage"], closedAt: back === "won" || back === "lost" ? undefined : null } }),
+            lockQualifiedAttribution(prisma, ws, ag.lead.id),
+          );
         } else skipped.push("lead stage");
       }
       await prisma.$transaction(ops);

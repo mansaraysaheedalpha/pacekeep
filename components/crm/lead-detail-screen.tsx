@@ -106,6 +106,7 @@ export function LeadDetailScreen({
   contacts = [],
   payments = [],
   afterPayments,
+  sourcePanel,
   teams,
   templateContext,
   qualification = null,
@@ -120,6 +121,7 @@ export function LeadDetailScreen({
   contacts?: ClientContact[];
   payments?: ClientPayment[];
   afterPayments?: React.ReactNode;
+  sourcePanel?: React.ReactNode;
   teams: { id: string; name: string }[];
   templateContext: TemplateContext;
   qualification?: ClientQualification | null;
@@ -297,6 +299,7 @@ export function LeadDetailScreen({
         ) : null}
       </section>
 
+      {sourcePanel}
       <PeopleSection leadId={lead.id} contacts={contacts} />
       {!closed ? <CoachSection leadId={lead.id} phone={lead.phone} qualification={qualification} /> : null}
 

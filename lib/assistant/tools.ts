@@ -5,6 +5,7 @@ import { z } from "zod";
 import { failedToolResult, withVerifyHint } from "@/lib/assistant/accuracy";
 
 import { prisma } from "@/lib/db/prisma";
+import { lockQualifiedAttribution } from "@/lib/marketing/service";
 import { todayUtc } from "@/lib/date";
 import { isStale, LEAD_STAGES, OPEN_STAGES } from "@/lib/crm/constants";
 import { categoryInfo, FACT_CATEGORY_KEYS, isFactStale } from "@/lib/company-facts";
@@ -964,13 +965,14 @@ const HANDLERS: Record<string, (ctx: ToolCtx, input: unknown) => Promise<ToolOut
     const closing = i.stage === "won" || i.stage === "lost";
     await prisma.$transaction([
       prisma.lead.update({
-        where: { id: lead.id },
+        where: { id: lead.id, workspaceId: ctx.workspaceId },
         data: {
           stage: i.stage as never,
           closedAt: closing ? lead.closedAt ?? new Date() : null,
           lostReason: i.stage === "lost" ? blank(i.lost_reason) : null,
         },
       }),
+      lockQualifiedAttribution(prisma, ctx.workspaceId, lead.id),
       prisma.leadActivity.create({
         data: {
           leadId: lead.id, workspaceId: ctx.workspaceId, userId: ctx.userId, kind: "stage_changed",
