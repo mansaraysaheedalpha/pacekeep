@@ -11,6 +11,8 @@ import { whatsappChatUrl } from "@/lib/crm/constants";
 import { computeInsights } from "@/lib/crm/insights";
 import * as proposals from "@/lib/proposals/service";
 import * as agreements from "@/lib/agreements/service";
+import { coachDeal, scoreLead } from "@/lib/coach/service";
+import { METHOD_LABEL, storedReasons } from "@/lib/coach/logic";
 import { agreementLabel, parseClauses, resolveText, unresolvedFields, type MergeValues } from "@/lib/agreements/logic";
 import { PROPOSAL_SECTIONS, proposalLabel, proposalTotals, shareState, SECTION_KEYS, type Sections } from "@/lib/proposals/logic";
 
@@ -346,6 +348,31 @@ export const TOOL_DEFS: Anthropic.Tool[] = [
     },
   },
   {
+    name: "score_lead",
+    description:
+      "Score a lead's fit 0-100 with 3-5 reasons and a recommendation (approach_now / nurture / not_a_fit), and save it on the lead. Uses the lead's data, timeline and Company facts (no web research here; the lead page's Re-score button also searches the web). Takes ~10-20s.",
+    input_schema: {
+      type: "object",
+      additionalProperties: false,
+      properties: { lead_id: { type: "string" } },
+      required: ["lead_id"],
+    },
+  },
+  {
+    name: "coach_deal",
+    description:
+      "Deal Coach for one lead: what an objection or situation really means, a recommended response, the sales method to use and why, the next step with a follow-up date, and an optional WhatsApp draft. Saves nothing. Takes ~10-20s.",
+    input_schema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        lead_id: { type: "string" },
+        situation: { type: ["string", "null"], description: "What happened or the objection, in the user's words. null = coach the next move." },
+      },
+      required: ["lead_id", "situation"],
+    },
+  },
+  {
     name: "prepare_whatsapp",
     description:
       "Give the user an 'Open in WhatsApp' button with a drafted message for a lead. This does NOT send it: the user reviews it in WhatsApp and presses Send. Also show the draft text in your reply.",
@@ -536,6 +563,7 @@ const HANDLERS: Record<string, (ctx: ToolCtx, input: unknown) => Promise<ToolOut
       select: {
         id: true, company: true, stage: true, contactName: true, phone: true, industry: true, value: true,
         nextFollowUpOn: true, nextAction: true, updatedAt: true, owner: { select: { name: true } },
+        qualification: { select: { score: true, recommendation: true } },
       },
       orderBy: [{ nextFollowUpOn: { sort: "asc", nulls: "last" } }, { updatedAt: "desc" }],
       take: 25,
@@ -546,6 +574,7 @@ const HANDLERS: Record<string, (ctx: ToolCtx, input: unknown) => Promise<ToolOut
         value: l.value, owner: l.owner?.name ?? null,
         next_follow_up: l.nextFollowUpOn?.toISOString().slice(0, 10) ?? null, next_action: l.nextAction,
         going_cold: l.stage !== "won" && l.stage !== "lost" && isStale(l.updatedAt, now),
+        fit_score: l.qualification?.score ?? null, fit: l.qualification?.recommendation ?? null,
       })),
     };
   },
@@ -558,6 +587,7 @@ const HANDLERS: Record<string, (ctx: ToolCtx, input: unknown) => Promise<ToolOut
         owner: { select: { name: true } },
         activity: { orderBy: { createdAt: "desc" }, take: 15, select: { kind: true, body: true, createdAt: true, payload: true, user: { select: { name: true } } } },
         quotes: { select: { number: true, status: true, createdAt: true }, orderBy: { createdAt: "desc" }, take: 5 },
+        qualification: { select: { score: true, recommendation: true, reasons: true, scoredAt: true } },
       },
     });
     if (!l) return { result: { error: "Lead not found." } };
@@ -567,6 +597,9 @@ const HANDLERS: Record<string, (ctx: ToolCtx, input: unknown) => Promise<ToolOut
         industry: l.industry, source: l.source, value: l.value, owner: l.owner?.name ?? null, notes: l.notes,
         next_follow_up: l.nextFollowUpOn?.toISOString().slice(0, 10) ?? null, next_action: l.nextAction,
         lost_reason: l.lostReason, last_updated: l.updatedAt.toISOString().slice(0, 10),
+        fit: l.qualification
+          ? { score: l.qualification.score, recommendation: l.qualification.recommendation, reasons: storedReasons(l.qualification.reasons), scored: l.qualification.scoredAt.toISOString().slice(0, 10) }
+          : null,
         quotes: l.quotes.map((q) => ({ number: q.number, status: q.status, date: q.createdAt.toISOString().slice(0, 10) })),
         timeline: l.activity.map((a) => ({
           date: a.createdAt.toISOString().slice(0, 10), kind: a.kind, body: a.body, by: a.user?.name ?? null, details: a.payload,
@@ -1050,6 +1083,32 @@ ${i.brief}`, payload: { ...BY, type: "brief" },
     const label = `Saved research brief on ${lead.company}`;
     const undoId = await record(ctx, "activity_logged", label, act.id);
     return { result: { ok: true }, actions: [{ label, href: leadHref(lead.id), undoId }] };
+  },
+
+  async score_lead(ctx, raw) {
+    const { lead_id } = z.object({ lead_id: z.string() }).parse(raw);
+    // Runs inside the assistant's own 52s budget: no web research, short limit.
+    const res = await scoreLead(ctx, lead_id, { research: false, budgetMs: 28_000 });
+    if (!res.ok) return { result: { error: res.error } };
+    const lead = await findLead(ctx, lead_id);
+    return {
+      result: { score: res.data.score, recommendation: res.data.recommendation, reasons: res.data.reasons },
+      actions: [{ label: `Fit ${res.data.score}/100 · ${lead?.company ?? "lead"}`, href: leadHref(lead_id) }],
+    };
+  },
+
+  async coach_deal(ctx, raw) {
+    const i = z.object({ lead_id: z.string(), situation: nul(str(2000)) }).parse(raw);
+    const res = await coachDeal(ctx, i.lead_id, i.situation ?? "", 28_000);
+    if (!res.ok) return { result: { error: res.error } };
+    const a = res.data;
+    return {
+      result: {
+        meaning: a.meaning, response: a.response, method: METHOD_LABEL[a.method], method_why: a.methodWhy,
+        next_step: a.nextStep, follow_up_on: a.followUpOn, whatsapp_draft: a.whatsapp,
+        note: "Nothing saved or sent. Offer set_follow_up for the date and prepare_whatsapp for the draft.",
+      },
+    };
   },
 
   async prepare_whatsapp(ctx, raw) {

@@ -84,6 +84,7 @@ model Workspace {
   proposals          Proposal[]
   agreementTemplates AgreementTemplate[]
   agreements         Agreement[]
+  leadQualifications LeadQualification[]
 
   @@map("workspaces")
 }
@@ -629,6 +630,7 @@ model Lead {
   quotes     Quote[]
   proposals  Proposal[]
   agreements Agreement[]
+  qualification LeadQualification?
 
   @@index([workspaceId, stage])
   @@index([workspaceId, ownerId])
@@ -999,4 +1001,25 @@ model AgreementSignedCopy {
   agreement Agreement @relation(fields: [agreementId], references: [id], onDelete: Cascade)
 
   @@map("agreement_signed_copies")
+}
+
+// AI fit score for a lead (one per lead; re-scoring overwrites it).
+// reasons: short "why" bullets (string[]). recommendation: approach_now |
+// nurture | not_a_fit. scoredBy: the user who asked for the score.
+model LeadQualification {
+  id             String   @id @default(cuid())
+  leadId         String   @unique @map("lead_id")
+  workspaceId    String   @map("workspace_id")
+  score          Int
+  recommendation String
+  reasons        Json     @default("[]") @db.JsonB
+  scoredAt       DateTime @default(now()) @map("scored_at")
+  scoredBy       String?  @map("scored_by")
+  model          String
+
+  lead      Lead      @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, score])
+  @@map("lead_qualifications")
 }
