@@ -3,7 +3,10 @@ import { after, NextResponse } from "next/server";
 import { getOptionalSession } from "@/lib/auth/session";
 import { prisma } from "@/lib/db/prisma";
 import { isStalled, MAX_MODEL_CALLS, MAX_WEB_SEARCHES, type JobState } from "@/lib/ai/jobs/logic";
-import { jobOrigin, scheduleStep } from "@/lib/ai/jobs/runner";
+import { jobOrigin, runAndChain } from "@/lib/ai/jobs/runner";
+
+// A stalled job's next slice can run inside this request.
+export const maxDuration = 300;
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -19,7 +22,7 @@ export async function GET(req: Request, { params }: Ctx) {
 
   if (isStalled(job, new Date())) {
     const origin = jobOrigin(req);
-    after(() => scheduleStep(job.id, origin));
+    after(() => runAndChain(job.id, origin));
   }
   const state = job.state as unknown as JobState;
   const own = job.userId === session.userId;

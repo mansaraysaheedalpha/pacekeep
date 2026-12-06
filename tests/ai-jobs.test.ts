@@ -112,5 +112,8 @@ describe("stall detection", () => {
     expect(isStalled({ status: "running", updatedAt: old, lockedUntil: new Date(now.getTime() + 1000) }, now)).toBe(false);
     expect(isStalled({ status: "running", updatedAt: now, lockedUntil: null }, now)).toBe(false);
     expect(isStalled({ status: "done", updatedAt: old, lockedUntil: null }, now)).toBe(false);
+    // A queued job nobody picked up is kicked after 15s, not 330s.
+    expect(isStalled({ status: "queued", updatedAt: new Date(now.getTime() - 20_000), lockedUntil: null }, now)).toBe(true);
+    expect(isStalled({ status: "queued", updatedAt: new Date(now.getTime() - 5_000), lockedUntil: null }, now)).toBe(false);
   });
 });

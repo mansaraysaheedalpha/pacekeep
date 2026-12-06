@@ -1,6 +1,6 @@
 import { after, NextResponse } from "next/server";
 
-import { verifyStepToken } from "@/lib/ai/jobs/logic";
+import { jobSecret, verifyStepToken } from "@/lib/ai/jobs/logic";
 import { jobOrigin, runAndChain } from "@/lib/ai/jobs/runner";
 
 // Runs one slice of a background AI job, then chains the next slice.
@@ -16,7 +16,7 @@ type Ctx = { params: Promise<{ id: string }> };
 
 export async function POST(req: Request, { params }: Ctx) {
   const { id } = await params;
-  if (!verifyStepToken(id, req.headers.get("x-ai-job-token"), process.env.AUTH_SECRET)) {
+  if (!verifyStepToken(id, req.headers.get("x-ai-job-token"), jobSecret())) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
   const origin = jobOrigin(req);

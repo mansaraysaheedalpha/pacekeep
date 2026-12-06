@@ -25,6 +25,13 @@ export const LOCK_MS = 290_000;
 // If a running job hasn't been touched for this long, a status poll
 // re-schedules it (e.g. the chained request was lost).
 export const STALL_MS = 330_000;
+/** A queued job that no slice has picked up for this long gets kicked. */
+export const QUEUED_STALL_MS = 15_000;
+
+/** The step-token secret. NextAuth v5 reads AUTH_SECRET; older setups use NEXTAUTH_SECRET. */
+export function jobSecret(): string | undefined {
+  return process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET || undefined;
+}
 
 export type JobStatus = "queued" | "running" | "done" | "failed" | "cancelled";
 export const ACTIVE: JobStatus[] = ["queued", "running"];
@@ -122,5 +129,7 @@ export function verifyStepToken(jobId: string, token: string | null, secret: str
 export function isStalled(job: { status: string; updatedAt: Date; lockedUntil: Date | null }, now: Date): boolean {
   if (!ACTIVE.includes(job.status as JobStatus)) return false;
   if (job.lockedUntil && job.lockedUntil > now) return false;
-  return now.getTime() - job.updatedAt.getTime() > STALL_MS;
+  const idle = now.getTime() - job.updatedAt.getTime();
+  if (job.status === "queued") return idle > QUEUED_STALL_MS;
+  return idle > STALL_MS;
 }
