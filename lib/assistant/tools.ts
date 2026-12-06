@@ -15,6 +15,10 @@ import * as opps from "@/lib/opportunities/service";
 import { OPP_KINDS, OPP_STATUSES, EXP_CHANNELS, EXP_OUTCOMES, EXP_STATUSES, VALIDATION_QUESTIONS } from "@/lib/opportunities/logic";
 import * as contactsSvc from "@/lib/contacts/service";
 import * as paymentsSvc from "@/lib/payments/service";
+import * as invoicesSvc from "@/lib/invoices/service";
+import * as clientsSvc from "@/lib/clients/service";
+import { INVOICE_CURRENCIES, invoiceLabel, PAY_STATE_LABEL } from "@/lib/invoices/logic";
+import { monthlyUsage, priceOn } from "@/lib/clients/logic";
 import { INFLUENCE } from "@/lib/contacts/logic";
 import { PAYMENT_CURRENCIES, PAYMENT_METHODS, totalsByCurrency } from "@/lib/payments/logic";
 import { coachDeal, scoreLead } from "@/lib/coach/service";
@@ -475,9 +479,10 @@ export const TOOL_DEFS: Anthropic.Tool[] = [
         note: { type: ["string", "null"] },
         proposal_id: { type: ["string", "null"] },
         agreement_id: { type: ["string", "null"] },
+        invoice_id: { type: ["string", "null"], description: "Issued invoice this payment settles (whole payment goes to it)." },
         confirmed: { type: "boolean", description: "true only after the user approved the amount, date and method." },
       },
-      required: ["lead_id", "amount", "currency", "received_on", "method", "reference", "note", "proposal_id", "agreement_id", "confirmed"],
+      required: ["lead_id", "amount", "currency", "received_on", "method", "reference", "note", "proposal_id", "agreement_id", "invoice_id", "confirmed"],
     },
   },
   {
@@ -545,6 +550,68 @@ export const TOOL_DEFS: Anthropic.Tool[] = [
         lead_ids: { type: ["array", "null"], items: { type: "string" } },
       },
       required: ["experiment_id", "name", "hypothesis", "segment", "channel", "method", "started_on", "ends_on", "status", "result_notes", "outcome", "lead_ids"],
+    },
+  },
+  {
+    name: "list_invoices",
+    description: "Invoices with total, paid, balance and state (draft, unpaid, part-paid, paid, overdue, void). Filter by lead or only those still owed.",
+    input_schema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        lead_id: { type: ["string", "null"] },
+        only_open: { type: "boolean", description: "true = issued and not fully paid." },
+      },
+      required: ["lead_id", "only_open"],
+    },
+  },
+  {
+    name: "create_invoice",
+    description:
+      "Create a DRAFT invoice on a lead. kind deposit/balance builds it from the accepted proposal (50% deposit of the one-off total, or the remainder); kind care needs care_plan_id and bills this month; kind other needs lines. To issue it (send-ready, counts as owed) tell the user the total and due date, get their yes, then call again with issue_invoice_id and confirmed=true. Only admins or the lead owner can issue.",
+    input_schema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        lead_id: { type: ["string", "null"] },
+        kind: { type: ["string", "null"], enum: ["deposit", "balance", "care", "other", null] },
+        care_plan_id: { type: ["string", "null"] },
+        currency: { type: ["string", "null"], enum: [...INVOICE_CURRENCIES, null] },
+        lines: {
+          type: ["array", "null"],
+          items: { type: "object", additionalProperties: false, properties: { description: { type: "string" }, quantity: { type: "integer" }, unit_price: { type: "integer" } }, required: ["description", "quantity", "unit_price"] },
+        },
+        due_on: { type: ["string", "null"], description: "YYYY-MM-DD; default 14 days." },
+        notes: { type: ["string", "null"] },
+        issue_invoice_id: { type: ["string", "null"], description: "Set to an existing draft's id to issue it (with confirmed=true) instead of creating." },
+        confirmed: { type: "boolean", description: "Only for issuing: true after the user approved." },
+      },
+      required: ["lead_id", "kind", "care_plan_id", "currency", "lines", "due_on", "notes", "issue_invoice_id", "confirmed"],
+    },
+  },
+  {
+    name: "list_clients",
+    description: "Clients (won leads) with active care plans, monthly price, renewal and founding-rate end dates, and this month's update usage.",
+    input_schema: { type: "object", additionalProperties: false, properties: {}, required: [] },
+  },
+  {
+    name: "get_client",
+    description: "One client's care plans, this month's content updates and invoices.",
+    input_schema: { type: "object", additionalProperties: false, properties: { client_id: { type: "string" } }, required: ["client_id"] },
+  },
+  {
+    name: "log_content_update",
+    description: "Log a content update request on a care plan. Allowed past the monthly allowance (it's then marked over allowance; tell the user).",
+    input_schema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        care_plan_id: { type: "string" },
+        description: { type: "string" },
+        requested_on: { type: ["string", "null"], description: "YYYY-MM-DD; default today." },
+        done: { type: "boolean" },
+      },
+      required: ["care_plan_id", "description", "requested_on", "done"],
     },
   },
 ];
@@ -1397,15 +1464,111 @@ ${i.brief}`, payload: { ...BY, type: "brief" },
     const i = z.object({
       lead_id: z.string(), amount: z.number().int().positive(), currency: z.enum(PAYMENT_CURRENCIES), received_on: z.string(),
       method: z.enum(PAYMENT_METHODS), reference: nul(str(120)), note: nul(str(1000)), proposal_id: nul(z.string()), agreement_id: nul(z.string()),
-      confirmed: z.boolean(),
+      invoice_id: nul(z.string()).default(null), confirmed: z.boolean(),
     }).parse(raw);
     if (!i.confirmed) return { result: { error: "Tell the user the amount, currency, date received and method, get their yes, then call again with confirmed=true." } };
     const r = await paymentsSvc.recordPayment(svcCtx(ctx), i.lead_id, {
       amount: i.amount, currency: i.currency, receivedOn: i.received_on, method: i.method, reference: i.reference, note: i.note,
-      proposalId: i.proposal_id, agreementId: i.agreement_id,
+      proposalId: i.proposal_id, agreementId: i.agreement_id, invoiceId: i.invoice_id,
     });
     if (!r.ok) return { result: { error: r.error } };
     return { result: { ok: true, recorded: r.data.text }, actions: [{ label: r.data.text.replace(/\.$/, ""), href: leadHref(i.lead_id), undoId: r.data.undoId }] };
+  },
+
+  async list_invoices(ctx, raw) {
+    const i = z.object({ lead_id: nul(z.string()), only_open: z.boolean() }).parse(raw);
+    const rows = i.only_open ? await invoicesSvc.openInvoices(ctx.workspaceId) : await invoicesSvc.listInvoices(ctx.workspaceId, { leadId: i.lead_id ?? undefined, take: 50 });
+    return {
+      result: rows
+        .filter((r) => !i.lead_id || r.leadId === i.lead_id)
+        .slice(0, 50)
+        .map((r) => ({
+          id: r.id, number: invoiceLabel(r.number), lead_id: r.leadId, company: r.lead.company, kind: r.kind, currency: r.currency,
+          total: r.total, paid: r.paid, balance: r.balance, state: PAY_STATE_LABEL[r.state], due_on: r.dueOn.toISOString().slice(0, 10), href: `/crm/invoices/${r.id}`,
+        })),
+    };
+  },
+
+  async create_invoice(ctx, raw) {
+    const i = z.object({
+      lead_id: nul(z.string()), kind: nul(z.enum(["deposit", "balance", "care", "other"])), care_plan_id: nul(z.string()),
+      currency: nul(z.enum(INVOICE_CURRENCIES)), due_on: nul(z.string()), notes: nul(str(2000)), issue_invoice_id: nul(z.string()), confirmed: z.boolean(),
+      lines: nul(z.array(z.object({ description: str(300), quantity: z.number().int().positive(), unit_price: z.number().int().nonnegative() })).max(50)),
+    }).parse(raw);
+    const c = svcCtx(ctx);
+    if (i.issue_invoice_id) {
+      if (!i.confirmed) return { result: { error: "Tell the user the invoice number, total and due date, get their yes, then call again with confirmed=true." } };
+      const r = await invoicesSvc.setInvoiceStatus(c, i.issue_invoice_id, "issued");
+      if (!r.ok) return { result: { error: r.error } };
+      return { result: { ok: true, issued: i.issue_invoice_id }, actions: [{ label: "Issued invoice", href: `/crm/invoices/${i.issue_invoice_id}` }] };
+    }
+    let r;
+    if (i.kind === "care") {
+      if (!i.care_plan_id) return { result: { error: "care_plan_id is needed for a care invoice." } };
+      r = await invoicesSvc.createCareInvoice(c, i.care_plan_id);
+    } else if (!i.lead_id || !i.kind) {
+      return { result: { error: "lead_id and kind are needed." } };
+    } else if (i.kind === "deposit" || i.kind === "balance") {
+      r = await invoicesSvc.createFromDeal(c, i.lead_id, i.kind);
+    } else {
+      if (!i.lines?.length || !i.currency) return { result: { error: "Give the currency and at least one line." } };
+      r = await invoicesSvc.createInvoice(c, {
+        leadId: i.lead_id, kind: "other", currency: i.currency, dueOn: i.due_on, notes: i.notes,
+        lines: i.lines.map((l) => ({ description: l.description, quantity: l.quantity, unitPrice: l.unit_price })),
+      });
+    }
+    if (!r.ok) return { result: { error: r.error } };
+    const inv = await invoicesSvc.getInvoice(ctx.workspaceId, r.data.id);
+    return {
+      result: { ok: true, id: r.data.id, number: r.data.label, status: "draft", currency: inv?.currency, total: inv?.total, due_on: inv?.dueOn.toISOString().slice(0, 10) },
+      actions: [{ label: `Drafted ${r.data.label}`, href: `/crm/invoices/${r.data.id}`, undoId: r.data.undoId }],
+    };
+  },
+
+  async list_clients(ctx) {
+    const today = todayUtc();
+    const rows = await clientsSvc.listClients(ctx.workspaceId);
+    return {
+      result: rows.map((c) => ({
+        id: c.id, lead_id: c.lead.id, company: c.lead.company, status: c.status, href: `/crm/clients/${c.id}`,
+        care_plans: c.carePlans.map((p) => ({
+          id: p.id, name: p.name, status: p.status, currency: p.currency, price_now: priceOn(p, today), renews_on: p.renewsOn.toISOString().slice(0, 10),
+          founding_ends_on: p.foundingRate && p.foundingEndsOn ? p.foundingEndsOn.toISOString().slice(0, 10) : null, regular_price: p.regularPrice,
+          updates_this_month: monthlyUsage(p.requests, p.updatesPerMonth, today),
+        })),
+      })),
+    };
+  },
+
+  async get_client(ctx, raw) {
+    const i = z.object({ client_id: z.string() }).parse(raw);
+    const c = await clientsSvc.getClient(ctx.workspaceId, i.client_id);
+    if (!c) return { result: { error: "Client not found." } };
+    const today = todayUtc();
+    const invoices = await invoicesSvc.listInvoices(ctx.workspaceId, { clientId: c.id, take: 24 });
+    return {
+      result: {
+        id: c.id, company: c.lead.company, lead_id: c.lead.id, status: c.status, started_on: c.startedOn.toISOString().slice(0, 10), notes: c.notes,
+        care_plans: c.carePlans.map((p) => ({
+          id: p.id, name: p.name, status: p.status, currency: p.currency, monthly_price: p.monthlyPrice, price_now: priceOn(p, today),
+          renews_on: p.renewsOn.toISOString().slice(0, 10), founding_rate: p.foundingRate,
+          founding_ends_on: p.foundingEndsOn?.toISOString().slice(0, 10) ?? null, regular_price: p.regularPrice,
+          usage: monthlyUsage(p.requests, p.updatesPerMonth, today),
+          recent_updates: p.requests.slice(0, 10).map((r) => ({ on: r.requestedOn.toISOString().slice(0, 10), description: r.description, status: r.status })),
+        })),
+        invoices: invoices.map((r) => ({ id: r.id, number: invoiceLabel(r.number), total: r.total, balance: r.balance, state: PAY_STATE_LABEL[r.state] })),
+      },
+    };
+  },
+
+  async log_content_update(ctx, raw) {
+    const i = z.object({ care_plan_id: z.string(), description: str(1000), requested_on: nul(z.string()), done: z.boolean() }).parse(raw);
+    const r = await clientsSvc.logContentUpdate(svcCtx(ctx), i.care_plan_id, { description: i.description, requestedOn: i.requested_on, done: i.done });
+    if (!r.ok) return { result: { error: r.error } };
+    return {
+      result: { ok: true, used: r.data.used, allowance: r.data.allowance, over_allowance: r.data.over },
+      actions: [{ label: `Logged update (${r.data.used} of ${r.data.allowance} this month)`, href: `/crm/clients/${r.data.clientId}`, undoId: r.data.undoId }],
+    };
   },
 
   async revenue_report(ctx, raw) {

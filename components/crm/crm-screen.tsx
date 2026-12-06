@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Suspense } from "react";
-import { CalendarClock, ChevronRight } from "lucide-react";
+import { CalendarClock, ChevronRight, HelpCircle } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { firstName, formatDueDate } from "@/lib/date";
@@ -86,7 +86,12 @@ export function CrmScreen({
           <p className="text-xs font-medium uppercase tracking-wide text-gray-500">{workspaceName}</p>
           <h1 className="text-2xl font-semibold text-gray-900">Sales</h1>
         </div>
-        <AddLeadButton members={members} currentUserId={currentUserId} autoOpen={openNewLead} />
+        <div className="flex items-center gap-1">
+          <Link href="/guide" aria-label="Guide: how to use Sales" className="grid h-10 w-10 place-items-center rounded-full text-gray-600 hover:bg-gray-100">
+            <HelpCircle className="h-5 w-5" />
+          </Link>
+          <AddLeadButton members={members} currentUserId={currentUserId} autoOpen={openNewLead} />
+        </div>
       </header>
 
       <nav aria-label="Sales tools" className="mt-3 flex gap-2 overflow-x-auto px-5 text-sm">
@@ -98,6 +103,9 @@ export function CrmScreen({
         </Link>
         <Link href="/crm/prospector" className="shrink-0 rounded-md border border-gray-200 bg-white px-3 py-1.5 text-gray-700 hover:border-[#2E7D45]">
           Find prospects
+        </Link>
+        <Link href="/crm/clients" className="shrink-0 rounded-md border border-gray-200 bg-white px-3 py-1.5 text-gray-700 hover:border-[#2E7D45]">
+          Clients
         </Link>
         <Link href="/crm/opportunities" className="shrink-0 rounded-md border border-gray-200 bg-white px-3 py-1.5 text-gray-700 hover:border-[#2E7D45]">
           Opportunities

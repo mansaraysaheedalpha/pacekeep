@@ -8,8 +8,10 @@ import {
   ChevronRight,
   FileText,
   FolderKanban,
+  HelpCircle,
   ListChecks,
   Plus,
+  Receipt,
   Snowflake,
 } from "lucide-react";
 
@@ -20,6 +22,7 @@ import { formatMoney } from "@/lib/crm/constants";
 import { formatDueDate } from "@/lib/date";
 import type { TodayData, TodayLead, TodayTask } from "@/lib/db/queries/today";
 import { Announcements } from "./announcements";
+import { GuideTourCard } from "./guide-tour-card";
 import type { ToolStats } from "./tool-picker";
 
 // The first screen everyone sees. Built to fit about one phone screen on
@@ -161,10 +164,15 @@ export function TodayScreen({
   unreadCount,
   data,
   approvals = [],
+  moneyRows = [],
   tools,
+  newcomer = false,
   now = new Date(),
 }: {
+  newcomer?: boolean;
   approvals?: { id: string; label: string; company: string; lines: number }[];
+  /** Overdue invoices, founding-rate ends, renewals, clients at their update limit. */
+  moneyRows?: { key: string; href: string; kind: "overdue" | "founding" | "renewal" | "limit"; title: string; detail: string }[];
   workspaceName: string;
   userName: string;
   unreadCount: number;
@@ -188,11 +196,13 @@ export function TodayScreen({
         tone: "warn",
       }),
     ),
+    ...moneyRows.filter((m) => m.kind === "overdue").map((m): Row => ({ ...m, icon: <Receipt className="h-4 w-4" />, tone: "danger" })),
     ...data.overdueTasks.map((t) => taskRow(t, "overdue")),
     ...data.followUpsDue.map((l) => leadRow(l, "due")),
     ...data.blockedTasks.map((t) => taskRow(t, "blocked")),
     ...data.dueTodayTasks.map((t) => taskRow(t, "due")),
     ...data.dueTodayFollowUps.map((l) => leadRow(l, "today")),
+    ...moneyRows.filter((m) => m.kind !== "overdue").map((m): Row => ({ ...m, icon: <CalendarClock className="h-4 w-4" />, tone: m.kind === "limit" ? "normal" : "warn" })),
     ...data.goingCold.map((l) => leadRow(l, "cold")),
   ];
   const urgent = approvals.length + data.overdueTasks.length + data.followUpsDue.length + data.blockedTasks.length;
@@ -204,6 +214,9 @@ export function TodayScreen({
       <header className="flex items-center justify-between py-3">
         <Wordmark />
         <div className="flex items-center gap-1">
+          <Link href="/guide" aria-label="Guide: how to use Pacekeep" className="grid h-10 w-10 place-items-center rounded-full text-gray-600 hover:bg-gray-100">
+            <HelpCircle className="h-5 w-5" />
+          </Link>
           <Link href="/notifications" aria-label="Notifications" className="grid h-10 w-10 place-items-center rounded-full hover:bg-gray-100">
             <NotificationBellPresentation unread={unreadCount} />
           </Link>
@@ -219,6 +232,8 @@ export function TodayScreen({
       <h1 className="text-xl font-semibold text-gray-900">
         {greeting}, {userName.split(" ")[0]}
       </h1>
+
+      {newcomer ? <GuideTourCard /> : null}
 
       {/* Tools first: one tap into either, with a red badge when something waits there. */}
       <nav aria-label="Tools" className="mt-3 grid grid-cols-2 gap-2">
