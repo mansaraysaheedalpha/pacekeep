@@ -142,7 +142,7 @@ export function CoachSection({
           <Gauge className="h-4 w-4" /> Fit score
         </h2>
         {qualification ? (
-          <span className="text-xs text-gray-500">{formatActivityTime(new Date(qualification.scoredAt))}</span>
+          <span suppressHydrationWarning className="text-xs text-gray-500">{formatActivityTime(new Date(qualification.scoredAt))}</span>
         ) : null}
       </div>
       {qualification ? (

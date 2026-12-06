@@ -172,7 +172,7 @@ export function AgreementScreen({ agreement: a, canManage }: { agreement: Agreem
             </Link>
           </p>
         ) : null}
-        {a.status === "signed" && a.signedAt ? <p>Signed on {new Date(a.signedAt).toLocaleDateString()}.{a.signedNote ? ` ${a.signedNote}` : ""}</p> : null}
+        {a.status === "signed" && a.signedAt ? <p>Signed on {new Date(a.signedAt).toLocaleDateString("en-GB", { timeZone: "UTC" })}.{a.signedNote ? ` ${a.signedNote}` : ""}</p> : null}
         {a.status === "cancelled" && a.cancelReason ? <p>Cancelled: {a.cancelReason}</p> : null}
         <div className="flex flex-wrap gap-3 pt-1">
           <a href={`/api/crm/agreements/${a.id}/pdf`} target="_blank" rel="noreferrer" className="flex items-center gap-1 font-medium text-[#2E7D45]">
@@ -192,7 +192,7 @@ export function AgreementScreen({ agreement: a, canManage }: { agreement: Agreem
       {!isAgreementEditable(a.status) ? (
         <div className="mx-5 mt-3 flex gap-2 rounded-xl border border-gray-200 bg-white px-3 py-2.5 text-sm text-gray-700">
           <Lock className="mt-0.5 h-4 w-4 shrink-0 text-gray-400" />
-          <p>This agreement is locked{a.sentAt ? `; it was sent on ${new Date(a.sentAt).toLocaleDateString()}` : ""}, so it always shows what the client saw.</p>
+          <p>This agreement is locked{a.sentAt ? `; it was sent on ${new Date(a.sentAt).toLocaleDateString("en-GB", { timeZone: "UTC" })}` : ""}, so it always shows what the client saw.</p>
         </div>
       ) : null}
 

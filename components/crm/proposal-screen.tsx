@@ -234,7 +234,7 @@ export function ProposalScreen({
           <Lock className="mt-0.5 h-4 w-4 shrink-0 text-gray-400" />
           <p>
             {p.status === "declined" && p.declineReason ? `Declined: ${p.declineReason}. ` : ""}
-            This version is locked{p.sentAt ? `; it was sent on ${new Date(p.sentAt).toLocaleDateString()}` : ""}, so it always shows what the client saw.
+            This version is locked{p.sentAt ? `; it was sent on ${new Date(p.sentAt).toLocaleDateString("en-GB", { timeZone: "UTC" })}` : ""}, so it always shows what the client saw.
             {canManage ? " Create a new version to make changes." : ""}
           </p>
         </div>
