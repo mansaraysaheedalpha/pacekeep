@@ -4,6 +4,7 @@ import { notFound, redirect } from "next/navigation";
 import { getOptionalSession } from "@/lib/auth/session";
 import { prisma } from "@/lib/db/prisma";
 import { getProposal } from "@/lib/proposals/service";
+import { publishedTemplates } from "@/lib/agreements/service";
 import { canApproveDiscount, canManageProposal, offerUsage, shareState, type ProposalStatus, type Sections } from "@/lib/proposals/logic";
 import { ProposalScreen } from "@/components/crm/proposal-screen";
 
@@ -16,7 +17,7 @@ export default async function ProposalPage({ params }: { params: Promise<{ id: s
   const p = await getProposal(session.workspaceId, id);
   if (!p) notFound();
 
-  const [versions, packages, admins, accepted] = await Promise.all([
+  const [versions, packages, admins, accepted, templates, agreements] = await Promise.all([
     prisma.proposal.findMany({
       where: { workspaceId: session.workspaceId, number: p.number },
       orderBy: { version: "asc" },
@@ -34,6 +35,12 @@ export default async function ProposalPage({ params }: { params: Promise<{ id: s
     prisma.proposalItem.findMany({
       where: { offerGroup: { not: null }, proposal: { workspaceId: session.workspaceId, status: "accepted" } },
       select: { proposalId: true, offerGroup: true },
+    }),
+    p.status === "accepted" ? publishedTemplates(session.workspaceId) : Promise.resolve([]),
+    prisma.agreement.findMany({
+      where: { workspaceId: session.workspaceId, proposalId: p.id },
+      orderBy: { number: "desc" },
+      select: { id: true, number: true, status: true },
     }),
   ]);
   const actor = { userId: session.userId, role: session.role };
@@ -66,6 +73,8 @@ export default async function ProposalPage({ params }: { params: Promise<{ id: s
       offers={offerUsage(packages, accepted, p.id)}
       canManage={canManageProposal(actor, p, p.lead)}
       canApprove={canApproveDiscount(actor, p, admins)}
+      templates={templates}
+      agreements={agreements}
     />
   );
 }

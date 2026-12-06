@@ -459,6 +459,19 @@ export function SettingsScreen({
         </Link>
       </SettingsSection>
 
+      {/* Agreement templates (admin only) */}
+      {isAdmin && (
+        <SettingsSection title="Agreement templates" subtitle="The clauses used for client agreements.">
+          <Link
+            href="/settings/agreements"
+            className="flex items-center justify-between rounded-2xl border border-gray-200 bg-white px-4 py-3 text-sm font-medium text-gray-900 hover:border-[#2E7D45]"
+          >
+            Manage agreement templates
+            <span aria-hidden className="text-gray-400">›</span>
+          </Link>
+        </SettingsSection>
+      )}
+
       {/* Teams */}
       <TeamsSection teams={teams} isAdmin={isAdmin} />
 

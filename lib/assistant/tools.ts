@@ -10,6 +10,8 @@ import { categoryInfo, FACT_CATEGORY_KEYS, isFactStale } from "@/lib/company-fac
 import { whatsappChatUrl } from "@/lib/crm/constants";
 import { computeInsights } from "@/lib/crm/insights";
 import * as proposals from "@/lib/proposals/service";
+import * as agreements from "@/lib/agreements/service";
+import { agreementLabel, parseClauses, resolveText, unresolvedFields, type MergeValues } from "@/lib/agreements/logic";
 import { PROPOSAL_SECTIONS, proposalLabel, proposalTotals, shareState, SECTION_KEYS, type Sections } from "@/lib/proposals/logic";
 
 // The assistant's tools. Each one runs as the signed-in user, scoped to
@@ -273,6 +275,66 @@ export const TOOL_DEFS: Anthropic.Tool[] = [
     },
   },
   {
+    name: "list_agreements",
+    description: "Client agreements (newest first), optionally for one lead: label (A-0001), status (draft, sent, signed, cancelled), template, proposal, whether a signed copy is attached.",
+    input_schema: { type: "object", additionalProperties: false, properties: { lead_id: { type: ["string", "null"] } }, required: ["lead_id"] },
+  },
+  {
+    name: "get_agreement",
+    description: "One agreement in full: clauses (with ids, locked flag, text as filled in), merge values, fields still missing, dates, status.",
+    input_schema: { type: "object", additionalProperties: false, properties: { agreement_id: { type: "string" } }, required: ["agreement_id"] },
+  },
+  {
+    name: "create_agreement_draft",
+    description:
+      "Create a DRAFT agreement from an ACCEPTED proposal using a PUBLISHED agreement template (template_id null = the only/first published one). Client, prices and company details are filled in automatically. Returns any fields still missing. A draft is never sent to anyone.",
+    input_schema: {
+      type: "object", additionalProperties: false,
+      properties: {
+        proposal_id: { type: "string" },
+        template_id: { type: ["string", "null"] },
+        effective_date: { type: ["string", "null"], description: "YYYY-MM-DD. Default today." },
+      },
+      required: ["proposal_id", "template_id", "effective_date"],
+    },
+  },
+  {
+    name: "update_agreement",
+    description:
+      "Change a DRAFT agreement: rewrite UNLOCKED clauses (locked ones can't change), fill in missing merge values (e.g. client.address, client.domain), or set the effective/start dates. Sent agreements are locked. Never invent client details: ask the user for missing values.",
+    input_schema: {
+      type: "object", additionalProperties: false,
+      properties: {
+        agreement_id: { type: "string" },
+        clauses: {
+          type: "array",
+          items: { type: "object", additionalProperties: false, properties: { id: { type: "string" }, body: { type: "string" } }, required: ["id", "body"] },
+        },
+        values: { type: ["object", "null"], description: "Merge field values, e.g. {\"client.address\": \"12 Main Rd, Freetown\"}." },
+        effective_date: { type: ["string", "null"], description: "YYYY-MM-DD" },
+        start_date: { type: ["string", "null"], description: "YYYY-MM-DD" },
+      },
+      required: ["agreement_id", "clauses", "values", "effective_date", "start_date"],
+    },
+  },
+  {
+    name: "mark_agreement_status",
+    description:
+      "Record what happened to an agreement: sent (after the user actually sent it; you never send anything) or cancelled (needs reason). signed is normally done in the app by uploading the signed copy; use signed here only if the user confirms it was signed on paper with no copy, and give a note saying where the paper copy is. mark_won moves the lead to Won (only if the user wants it). Always confirm with the user first and set confirmed=true.",
+    input_schema: {
+      type: "object", additionalProperties: false,
+      properties: {
+        agreement_id: { type: "string" },
+        status: { type: "string", enum: ["sent", "signed", "cancelled"] },
+        reason: { type: ["string", "null"], description: "Why it was cancelled." },
+        note: { type: ["string", "null"], description: "For signed with no copy: where the paper copy is." },
+        mark_won: { type: ["boolean", "null"] },
+        confirmed: { type: "boolean" },
+      },
+      required: ["agreement_id", "status", "reason", "note", "mark_won", "confirmed"],
+    },
+  },
+  {
     name: "save_lead_brief",
     description:
       "Save a research brief to a lead's timeline so the whole team sees it. Use after researching a lead. Keep it under ~250 words: what they do, likely problems, decision-maker, best-fit Tabempa service, opening angles, sources.",
@@ -374,6 +436,33 @@ async function record(
 
 const leadHref = (id: string) => `/crm/${id}`;
 const proposalHref = (id: string) => `/crm/proposals/${id}`;
+const agreementHref = (id: string) => `/crm/agreements/${id}`;
+
+async function agreementSummary(workspaceId: string, id: string) {
+  const a = await agreements.getAgreement(workspaceId, id);
+  if (!a) return null;
+  const parsed = parseClauses(a.clauses);
+  const clauses = parsed.ok ? parsed.clauses : [];
+  const values = (a.mergeValues ?? {}) as MergeValues;
+  return {
+    id: a.id,
+    label: agreementLabel(a.number),
+    status: a.status,
+    lead: { id: a.lead.id, company: a.lead.company, stage: a.lead.stage },
+    proposal: a.proposal ? proposalLabel(a.proposal.number, a.proposal.version) : null,
+    template: `${a.templateName} v${a.templateVersion}`,
+    effective_date: a.effectiveDate?.toISOString().slice(0, 10) ?? null,
+    start_date: a.startDate?.toISOString().slice(0, 10) ?? null,
+    signed_at: a.signedAt?.toISOString().slice(0, 10) ?? null,
+    signed_note: a.signedNote,
+    signed_copy_attached: Boolean(a.signedCopy?.complete),
+    cancel_reason: a.cancelReason,
+    missing_fields: unresolvedFields(clauses, values),
+    values,
+    clauses: clauses.map((c) => ({ id: c.id, heading: c.heading, locked: c.locked, text: resolveText(c.body, values) })),
+    pdf: `/api/crm/agreements/${a.id}/pdf`,
+  };
+}
 
 const PKG_SELECT = {
   id: true, name: true, description: true, price: true, unit: true, currency: true, billing: true,
@@ -853,6 +942,95 @@ const HANDLERS: Record<string, (ctx: ToolCtx, input: unknown) => Promise<ToolOut
         note: i.status === "declined" ? "The lead was not moved to Lost. Ask the user if they want that." : undefined,
       },
       actions: [{ label, href: proposalHref(i.proposal_id), undoId: r.data.undoId }],
+    };
+  },
+
+  async list_agreements(ctx, raw) {
+    const i = z.object({ lead_id: nul(z.string()) }).parse(raw);
+    const rows = await agreements.listAgreements(ctx.workspaceId, i.lead_id ?? undefined);
+    return {
+      result: rows.slice(0, 50).map((a) => ({
+        id: a.id, label: agreementLabel(a.number), status: a.status, company: a.lead.company, lead_id: a.leadId,
+        template: `${a.templateName} v${a.templateVersion}`, proposal: a.proposal ? proposalLabel(a.proposal.number, a.proposal.version) : null,
+        effective_date: a.effectiveDate?.toISOString().slice(0, 10) ?? null, signed_copy_attached: Boolean(a.signedCopy?.complete),
+      })),
+    };
+  },
+
+  async get_agreement(ctx, raw) {
+    const i = z.object({ agreement_id: z.string() }).parse(raw);
+    const s = await agreementSummary(ctx.workspaceId, i.agreement_id);
+    return { result: s ?? { error: "Agreement not found. Use list_agreements for ids." } };
+  },
+
+  async create_agreement_draft(ctx, raw) {
+    const i = z.object({
+      proposal_id: z.string(),
+      template_id: z.string().nullish(),
+      effective_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish(),
+    }).parse(raw);
+    let templateId = i.template_id ?? null;
+    if (!templateId) {
+      const ts = await agreements.publishedTemplates(ctx.workspaceId);
+      if (ts.length === 0) return { result: { error: "No published agreement template. An admin needs to publish one in Settings → Agreement templates." } };
+      if (ts.length > 1) return { result: { error: "More than one template is published. Ask the user which one.", templates: ts } };
+      templateId = ts[0].id;
+    }
+    const r = await agreements.createAgreement(svcCtx(ctx), i.proposal_id, templateId, { effectiveDate: i.effective_date ?? null });
+    if (!r.ok) return { result: { error: r.error } };
+    return {
+      result: { ok: true, ...(await agreementSummary(ctx.workspaceId, r.data.id)), note: r.data.missing.length ? "Ask the user for the missing fields before it can be sent." : undefined },
+      actions: [{ label: `Drafted agreement ${r.data.label}`, href: agreementHref(r.data.id), undoId: r.data.undoId }],
+    };
+  },
+
+  async update_agreement(ctx, raw) {
+    const i = z.object({
+      agreement_id: z.string(),
+      clauses: z.array(z.object({ id: z.string(), body: z.string().max(8000) })).max(60).nullish(),
+      values: z.record(z.string(), z.string().max(2000).nullable()).nullish(),
+      effective_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish(),
+      start_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish(),
+    }).parse(raw);
+    const r = await agreements.updateAgreement(svcCtx(ctx), i.agreement_id, {
+      ...(i.clauses?.length ? { clauses: i.clauses } : {}),
+      ...(i.values && Object.keys(i.values).length ? { values: i.values } : {}),
+      ...(i.effective_date ? { effectiveDate: i.effective_date } : {}),
+      ...(i.start_date ? { startDate: i.start_date } : {}),
+    });
+    if (!r.ok) return { result: { error: r.error } };
+    const s = await agreementSummary(ctx.workspaceId, i.agreement_id);
+    return {
+      result: { ok: true, agreement: s },
+      actions: [r.data.undoId ? { label: `Updated ${s?.label ?? "agreement"}`, href: agreementHref(i.agreement_id), undoId: r.data.undoId } : { label: `Open ${s?.label ?? "agreement"}`, href: agreementHref(i.agreement_id) }],
+    };
+  },
+
+  async mark_agreement_status(ctx, raw) {
+    const i = z.object({
+      agreement_id: z.string(),
+      status: z.enum(["sent", "signed", "cancelled"]),
+      reason: str(500).nullish(),
+      note: str(480).nullish(),
+      mark_won: z.boolean().nullish(),
+      confirmed: z.boolean(),
+    }).parse(raw);
+    if (!i.confirmed) return { result: { error: "Confirm with the user first (which agreement and the new status; for signed, that there's no copy to upload), then call again with confirmed=true." } };
+    if (i.status === "cancelled" && !(i.reason && i.reason.trim().length >= 3)) return { result: { error: "Ask the user why it was cancelled." } };
+    const current = await agreements.getAgreement(ctx.workspaceId, i.agreement_id);
+    if (!current) return { result: { error: "Agreement not found." } };
+    const hasCopy = Boolean(current.signedCopy?.complete);
+    if (i.status === "signed" && !hasCopy && !(i.note && i.note.trim().length >= 3)) {
+      return { result: { error: "Signed agreements need the signed copy: ask the user to upload it on the agreement screen. If it was signed on paper with no copy, get a note on where the paper copy is." } };
+    }
+    const r = await agreements.setAgreementStatus(svcCtx(ctx), i.agreement_id, i.status, {
+      reason: i.reason ?? null, noCopy: i.status === "signed" && !hasCopy, note: i.note ?? null, markWon: Boolean(i.mark_won),
+    });
+    if (!r.ok) return { result: { error: r.error } };
+    const label = `Marked ${agreementLabel(current.number)} ${i.status}${r.data.stage ? " · lead moved to Won" : ""}`;
+    return {
+      result: { ok: true, lead_stage: r.data.stage, note: i.status === "signed" && !r.data.stage && current.lead.stage !== "won" ? "Ask if they want the lead moved to Won." : undefined },
+      actions: [{ label, href: agreementHref(i.agreement_id), undoId: r.data.undoId }],
     };
   },
 

@@ -4,7 +4,8 @@ import { notFound, redirect } from "next/navigation";
 import { getOptionalSession } from "@/lib/auth/session";
 import { prisma } from "@/lib/db/prisma";
 import { quoteTotals } from "@/lib/crm/quotes";
-import { proposalTotals, type ProposalStatus } from "@/lib/proposals/logic";
+import { proposalLabel, proposalTotals, type ProposalStatus } from "@/lib/proposals/logic";
+import type { AgreementStatus } from "@/lib/agreements/logic";
 import { getLeadById } from "@/lib/db/queries/leads";
 import { getWorkspaceMembers } from "@/lib/db/queries/targets";
 import { LeadDetailScreen } from "@/components/crm/lead-detail-screen";
@@ -16,7 +17,7 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
   if (!session) redirect("/signin");
   const { id } = await params;
 
-  const [lead, members, quotes, teams, me, workspace, proposals] = await Promise.all([
+  const [lead, members, quotes, teams, me, workspace, proposals, agreements] = await Promise.all([
     getLeadById(session.workspaceId, id),
     getWorkspaceMembers(session.workspaceId),
     prisma.quote.findMany({
@@ -35,6 +36,11 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
       where: { leadId: id, workspaceId: session.workspaceId },
       orderBy: [{ number: "desc" }, { version: "desc" }],
       include: { items: { select: { billing: true, quantity: true, unitPrice: true } } },
+    }),
+    prisma.agreement.findMany({
+      where: { leadId: id, workspaceId: session.workspaceId },
+      orderBy: { number: "desc" },
+      select: { id: true, number: true, status: true, proposal: { select: { number: true, version: true } }, signedCopy: { select: { complete: true } } },
     }),
   ]);
   if (!lead) notFound();
@@ -98,6 +104,13 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
         status: p.status as ProposalStatus,
         currency: p.currency,
         ...proposalTotals(p.items),
+      }))}
+      agreements={agreements.map((a) => ({
+        id: a.id,
+        number: a.number,
+        status: a.status as AgreementStatus,
+        proposalLabel: a.proposal ? proposalLabel(a.proposal.number, a.proposal.version) : null,
+        hasCopy: Boolean(a.signedCopy?.complete),
       }))}
       teams={teams}
       templateContext={{
