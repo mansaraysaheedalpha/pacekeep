@@ -104,6 +104,11 @@ export function InsightsScreen({ data, mine }: { data: Insights; mine: boolean }
         <Card label={`Won · ${PERIOD_LABEL[data.period].toLowerCase()}`} value={money(t.wonValue)} sub={`${t.won} deal${t.won === 1 ? "" : "s"}`} />
         <Card label="Win rate" value={t.winRate === null ? "–" : `${t.winRate}%`} sub={`${t.won} won · ${t.lost} lost`} />
         <Card label="Average deal" value={money(t.avgDeal)} sub={t.avgDaysToWin === null ? undefined : `${t.avgDaysToWin} days to win`} />
+        <Card
+          label={`Cash collected · ${PERIOD_LABEL[data.period].toLowerCase()}`}
+          value={data.cashCollected.byCurrency.length ? data.cashCollected.byCurrency.map((c) => `${c.currency} ${formatMoney(c.total)}`).join(" + ") : "–"}
+          sub={`${data.cashCollected.count} payment${data.cashCollected.count === 1 ? "" : "s"}`}
+        />
         <Card label="New leads" value={String(t.newLeads)} sub={t.goingCold ? `${t.goingCold} open leads going cold` : "None going cold"} />
       </div>
 
