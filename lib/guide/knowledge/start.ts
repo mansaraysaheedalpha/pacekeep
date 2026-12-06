@@ -22,7 +22,7 @@ Today is the home screen (the sun tab, or the first screen after signing in). It
 
 From top to bottom:
 - Tool buttons: Projects and Sales CRM. A red number means something is waiting there (overdue tasks, or follow-ups due).
-- Your day: one list, most urgent first. It shows price changes waiting for an admin's approval (admins only), your overdue tasks, overdue follow-ups, blocked tasks, tasks and follow-ups due today, and leads "going cold" (quiet for too long). Tap a row to open it.
+- Your day: one list, most urgent first. It shows price changes waiting for an admin's approval (admins only), your overdue tasks, overdue follow-ups, blocked tasks, tasks and follow-ups due today, leads "going cold" (quiet for too long), overdue invoices, and client care plans with a founding rate ending, a renewal coming up, or this month's updates used up. Tap a row to open it.
 - Shortcuts above the list: "+ Leads" (Quick add) and "My tasks".
 - A yellow banner if Company facts need a review.
 - Announcements from admins and team admins.

@@ -62,7 +62,8 @@ describe("progress", () => {
   });
   it("knows topics", () => {
     expect(isKnownTopic(TOPICS, "pipeline")).toBe(true);
-    expect(isKnownTopic(TOPICS, "invoices-clients")).toBe(false);
-    expect(activeTopics(TOPICS).length).toBe(TOPICS.length - 1);
+    expect(isKnownTopic(TOPICS, "invoices-clients")).toBe(true);
+    expect(isKnownTopic(TOPICS, "nope")).toBe(false);
+    expect(activeTopics(TOPICS).length).toBe(TOPICS.length);
   });
 });
