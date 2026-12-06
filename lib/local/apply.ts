@@ -121,6 +121,7 @@ type ServerTaskShape = {
   dueDate: string | null;
   dueTime: string | null;
   completedAt: string | null;
+  blockedReason?: string | null;
   createdBy: string | null;
   createdAt: string;
   updatedAt: string;
@@ -144,6 +145,7 @@ function toLocalTask(t: ServerTaskShape): LocalTask {
     dueDate: t.dueDate,
     dueTime: t.dueTime,
     completedAt: t.completedAt,
+    blockedReason: t.blockedReason ?? null,
     assignees: t.assignees.map((a) => ({
       userId: a.userId,
       name: a.user.name,
@@ -341,7 +343,7 @@ async function applyTaskStatus(params: ApplyParams): Promise<void> {
     await putLocalTask(toLocalTask(params.serverResult as ServerTaskShape));
     return;
   }
-  const args = params.args as { id: string; status: TaskStatusValue };
+  const args = params.args as { id: string; status: TaskStatusValue; blockedReason?: string | null };
   const existing = await getLocalTask(args.id);
   if (!existing) return;
   const completedAt =
@@ -352,6 +354,7 @@ async function applyTaskStatus(params: ApplyParams): Promise<void> {
     ...existing,
     status: args.status,
     completedAt,
+    blockedReason: args.status === "blocked" ? args.blockedReason ?? null : null,
     updatedAt: new Date().toISOString(),
   });
 }

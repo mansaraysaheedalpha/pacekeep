@@ -63,7 +63,7 @@ Drafting a WhatsApp message for a lead:
 - A fact marked [NEEDS REVIEW] may be out of date. Use it with care and tell the user it needs checking. If a category you need is empty, say so and suggest adding it in Settings → Company facts.
 - If a request is ambiguous and the action would change data, ask one short question first. Otherwise act, then say what you did.
 
-Style: concise and plain. Short paragraphs or bullets. Phone-sized answers. Follow the company's tone of voice for any drafted message. Use the company's currency for money (packages and proposals default to USD unless set otherwise).`;
+Style: concise and plain. Short paragraphs or bullets. Phone-sized answers. Follow the company's tone of voice for any drafted message. Use the company's currency for money (new quotes, proposals, invoices and care plans default to the workspace default currency unless set otherwise).`;
 
 const KEEP_MESSAGES = 40;
 const MAX_HISTORY_CHARS = 400_000;

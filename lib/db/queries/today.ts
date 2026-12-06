@@ -17,6 +17,7 @@ export type TodayTask = {
   targetTitle: string;
   dueDate: string | null;
   status: "todo" | "in_progress" | "done" | "blocked";
+  blockedReason: string | null;
 };
 
 export type TodayLead = {
@@ -41,7 +42,7 @@ export type CompanyView = {
   percentDone: number;
   totalTasks: number;
   overdueTasks: number;
-  blocked: { id: string; title: string; targetId: string; targetTitle: string; assignees: string[] }[];
+  blocked: { id: string; title: string; targetId: string; targetTitle: string; assignees: string[]; blockedReason: string | null }[];
   wonThisWeek: { count: number; value: number };
   openQuotesValue: number;
   openQuotesCount: number;
@@ -88,6 +89,7 @@ export async function getTodayData(params: {
         id: true,
         title: true,
         status: true,
+        blockedReason: true,
         dueDate: true,
         target: { select: { id: true, title: true } },
       },
@@ -136,6 +138,7 @@ export async function getTodayData(params: {
     targetTitle: t.target.title,
     dueDate: t.dueDate ? t.dueDate.toISOString() : null,
     status: t.status,
+    blockedReason: t.blockedReason,
   });
   const overdueTasks: TodayTask[] = [];
   const blockedTasks: TodayTask[] = [];
@@ -213,6 +216,7 @@ async function getCompanyView(ws: string, today: Date, weekStart: Date): Promise
       select: {
         id: true,
         title: true,
+        blockedReason: true,
         target: { select: { id: true, title: true } },
         assignees: { select: { user: { select: { name: true } } } },
       },
@@ -246,6 +250,7 @@ async function getCompanyView(ws: string, today: Date, weekStart: Date): Promise
       targetId: b.target.id,
       targetTitle: b.target.title,
       assignees: b.assignees.map((a) => a.user.name),
+      blockedReason: b.blockedReason,
     })),
     wonThisWeek: { count: won._count._all, value: won._sum.value ?? 0 },
     openQuotesValue: openQuotes.reduce((n, q) => n + quoteTotals(q.items, q.discount, q.taxPercent).total, 0),

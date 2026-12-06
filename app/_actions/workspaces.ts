@@ -16,6 +16,7 @@ import {
 } from "@/lib/db/queries/workspaces";
 import { leaveWorkspace } from "@/lib/db/queries/members";
 import { generateJoinCode } from "@/lib/join-code";
+import { isWorkspaceCurrency } from "@/lib/workspace-currency";
 import { baseSlugFromName } from "@/lib/workspace-slug";
 import {
   createWorkspaceSchema,
@@ -252,6 +253,20 @@ export async function updateWorkspaceLocaleAction(
   if (!updated) return { ok: false, fieldErrors: { form: "Workspace not found." } };
   revalidatePath("/", "layout");
   return { ok: true, data: { id: updated.id, locale: updated.locale } };
+}
+
+// ─── Workspace default currency ─────────────────────────────────────────
+// Default for new quotes, proposals, invoices and care plans. Admin-only.
+
+export async function updateWorkspaceCurrencyAction(
+  currency: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const session = await getCurrentSession();
+  if (session.role !== "admin") return { ok: false, error: "Only admins can change the default currency." };
+  if (!isWorkspaceCurrency(currency)) return { ok: false, error: "Unsupported currency." };
+  await prisma.workspace.update({ where: { id: session.workspaceId }, data: { defaultCurrency: currency.toUpperCase() } });
+  revalidatePath("/", "layout");
+  return { ok: true };
 }
 
 // ─── Delete workspace ─────────────────────────────────────────────────────

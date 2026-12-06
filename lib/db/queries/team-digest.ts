@@ -27,7 +27,7 @@ export type TeamDigestData = {
   windowEnd: string; // ISO
   completedLastWeek: { count: number; samples: string[] };
   inProgress: { count: number };
-  blocked: { count: number; items: Array<{ id: string; title: string; assigneeName: string | null }> };
+  blocked: { count: number; items: Array<{ id: string; title: string; assigneeName: string | null; reason?: string | null }> };
   overdue: { count: number; items: Array<{ id: string; title: string; assigneeName: string | null; dueDate: string }> };
   stalledOwners: Array<{ userId: string; name: string; stalledTaskCount: number }>;
   perTargetProgress: Array<{
@@ -75,6 +75,7 @@ export async function buildTeamDigest(
       id: true,
       title: true,
       status: true,
+      blockedReason: true,
       dueDate: true,
       completedAt: true,
       // Multi-assignee join. The digest reports per-task assignee
@@ -152,6 +153,7 @@ export async function buildTeamDigest(
         id: t.id,
         title: t.title,
         assigneeName: assigneeNamesLine,
+        reason: t.blockedReason,
       });
     }
 

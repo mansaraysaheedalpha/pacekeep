@@ -215,6 +215,9 @@ export function ProgressScreen({
                               >
                                 {task.title}
                               </p>
+                              {task.status === "blocked" && task.blockedReason ? (
+                                <p className="text-xs text-amber-800">Blocked: {task.blockedReason}</p>
+                              ) : null}
                               <p className="text-xs text-gray-500">
                                 {STATUS_LABEL[task.status]}
                                 {" · "}

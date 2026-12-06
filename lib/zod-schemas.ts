@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { blockedReasonError } from "@/lib/tasks/blocked";
 
 export const TARGET_STATUSES = ["todo", "in_progress", "done", "blocked"] as const;
 export type TargetStatusValue = (typeof TARGET_STATUSES)[number];
@@ -535,11 +536,18 @@ export const updateTaskSchema = z.object({
 export type UpdateTaskInput = z.input<typeof updateTaskSchema>;
 export type UpdateTaskOutput = z.output<typeof updateTaskSchema>;
 
-export const updateTaskStatusSchema = z.object({
-  id: z.string().min(1),
-  status: z.enum(TASK_STATUSES),
-  clientOpId,
-});
+export const updateTaskStatusSchema = z
+  .object({
+    id: z.string().min(1),
+    status: z.enum(TASK_STATUSES),
+    // Required (3-300 chars) when status is blocked; ignored otherwise.
+    blockedReason: z.string().nullish(),
+    clientOpId,
+  })
+  .superRefine((v, ctx) => {
+    const err = blockedReasonError(v.status, v.blockedReason);
+    if (err) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["blockedReason"], message: err });
+  });
 export type UpdateTaskStatusInput = z.input<typeof updateTaskStatusSchema>;
 
 // setTaskAssigneesSchema replaces the v1 singular assignTaskSchema.

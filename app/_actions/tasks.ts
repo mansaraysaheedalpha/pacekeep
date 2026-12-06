@@ -201,6 +201,7 @@ export async function updateTaskStatusAction(
         userId: session.userId,
         id: parsed.data.id,
         status: parsed.data.status,
+        blockedReason: parsed.data.blockedReason ?? null,
       }),
   );
 
