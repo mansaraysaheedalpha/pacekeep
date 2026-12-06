@@ -13,4 +13,4 @@ The Guide teaches new people how to use Pacekeep, one small topic at a time.
 2. Add a manifest entry in `topics.ts` with its prerequisites.
 3. Run `npm test` (a test checks every topic has text and every prerequisite exists).
 
-`invoices-clients` is a placeholder (`placeholder: true`): it is not taught or counted. When invoices/clients ship, write its text, drop the flag, and add it to the tutor.
+A topic can be hidden with `placeholder: true` (listed but not taught or counted) until its feature is on main; drop the flag when it ships. Never rename a topic id: progress rows reference it (`invoices-clients` is now the "Invoices and payments" topic).

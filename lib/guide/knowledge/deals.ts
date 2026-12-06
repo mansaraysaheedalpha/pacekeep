@@ -4,7 +4,7 @@ export const DEALS: Record<string, string> = {
   "packages-quotes": `# Service packages and quotes
 Service packages (Sales → Service packages) are our priced offers: what's included, the price and the unit. They appear on quotes and proposals. Admins create and edit them. The price is a "from" price: a proposal may raise it (with a reason), but lowering any price always needs an admin. A package can carry a limited offer (e.g. a founding rate) with a set number of slots.
 
-Quotes are quick price lists. On a lead page, under Quotes, create a quote, "Add from your packages" or type lines, add terms / notes, then print or save it as a PDF on the company letterhead. Quotes sent count in "This week" on Today.
+Quotes are quick price lists. On a lead page, under Quotes, create a quote, "Add from your packages" or type lines, add terms / notes, then open it. The quote screen has "Download PDF" (on the company letterhead; attach it in WhatsApp or email), "Share PDF" on phones that support it (sends the PDF straight into e.g. a WhatsApp chat), and "WhatsApp text" (a text version). Set its Status there: Draft, Sent, Accepted or Declined. Quotes sent count in "This week" on Today.
 
 Use a quote for a quick price; use a proposal when the client needs the full story.`,
 
@@ -30,6 +30,25 @@ After a proposal is accepted, create the client agreement from it (on the propos
 
 The assistant can draft and fill agreements, but never invents client details (address, signatory) and needs your yes for status changes. Then offer to move the lead to Won.`,
 
-  "invoices-clients": `# Invoices and clients
-This part of Pacekeep isn't available yet. Tell the learner it's coming and that their manager will announce it.`,
+  "clients-care-plans": `# Clients and care plans
+When a deal is won (or its agreement is signed), the lead page shows a Client box: "Won. Set them up as a client to track care plans, updates and monthly invoices." Tap "Set up client". It pre-fills care plans from the monthly items on the deal; check them, set "Client since", and save. No monthly items? Add a care plan later on the client page.
+
+A care plan holds: name (e.g. Essentials Care), Currency (USD, SLE, EUR or GBP), Per month, Updates / month (the allowance), Started, Renews (12 months by default), and for founding offers "Founding rate ends" and "Then per month" (the price after). Only an admin or the lead's owner can change prices.
+
+Sales → Clients lists active clients (and paused or ended ones), Monthly recurring revenue per currency, and recent care invoices. Open a client to change its status (Active, Paused, Ended), edit or add plans, and "Log update" for each content update the client asks for ("What did they ask for?"). Tick it done when it's done. The plan shows "Used 2 of 4 updates this month"; past the allowance you can still log it, but it's marked "over allowance" (worth a conversation, or an upsell).
+
+Today shows founding rates ending and renewals coming up, and plans whose allowance is used up. The assistant can list clients and log updates for you.`,
+
+  "invoices-clients": `# Invoices and payments
+Invoices are on each lead page under Invoices, and each client's page.
+
+Kinds: Deposit, Balance, Monthly care, and a plain Invoice.
+- "Deposit invoice" and "Balance invoice" (once a proposal is accepted or the agreement signed): 50% of the one-off total, then the rest.
+- Monthly care: "Invoice this month" on a care plan, or Sales → Clients → "Generate this month's care invoices" (one draft per active plan; it never makes a second one for the same month).
+- "New invoice": What for, Currency, Amount, Due date (default 14 days).
+
+Every invoice starts as a Draft: edit the lines, notes and due date, or delete it. "Issue" makes it send-ready and counts it as owed (only an admin or the lead's owner can issue). Then it's Unpaid; past the due date it's Overdue. "PDF" downloads it to send to the client.
+When money comes in, "Record payment" (amount, date received, method, reference). Part-paid until the balance is zero, then Paid. "Void" cancels an issued invoice with no payments: it stays on record but isn't owed.
+
+Overdue invoices appear on Today; Sales → Insights shows Owed, Overdue and Cash collected. The assistant can draft invoices, but asks your yes before issuing one.`,
 };

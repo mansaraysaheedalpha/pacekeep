@@ -9,13 +9,15 @@ Your initials on Today open your Profile: your name and details, the workspace y
   settings: `# Settings for admins
 The Settings tab. Everyone sees it; most changes need a workspace admin.
 
-- Members: everyone in the workspace, their role (admin or member). Admins can change roles or remove members.
-- Join codes: codes let new people join without an email invite. Admins generate, share (e.g. on WhatsApp) and revoke them.
-- Workspace language.
+- Workspace: name and Workspace language.
+- Members: everyone in the workspace and their role (admin or member). Admins can change roles or remove members.
 - Company facts: what the team and AI know (see that topic).
-- Quote branding: logo and letterhead used on quotes, proposals and agreements.
+- Quote branding: logo and letterhead used on quotes, proposals, agreements and invoices.
 - Agreement templates (admins only): the clauses for client agreements; some can be locked.
-- Onboarding progress (admins only): how far each member has got with this Guide.
+- Integrations (admins only): Website enquiries. "Generate key", then copy the key straight away ("it won't be shown again") and the Endpoint URL into the website's settings (PACEKEEP_LEADS_KEY, PACEKEEP_LEADS_URL) and redeploy it. Choose the "Default owner for new website leads" (or Unassigned, which notifies all admins). "Regenerate key" or revoke if it leaks; enquiries stop until the website has the new key. Cal.com consultation bookings connect here too once available.
+- Onboarding progress (admins only): which Guide topics each member has covered. The Guide itself is the Guide tab (or the ? icon): a tutor anyone can use, one short topic at a time; it explains but never changes data.
 - Teams: create and manage teams and their members.
+- Join codes (admins): let new people join without an email invite. Generate, share (e.g. on WhatsApp) and revoke them.
+- Account: your Profile and signing out.
 - Danger zone: deleting the workspace cannot be undone.`,
 };

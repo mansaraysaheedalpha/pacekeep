@@ -48,6 +48,7 @@ Sales → Insights. Pick a period and choose your leads or the whole team. It sh
 - Pipeline by stage.
 - Weighted forecast: pipeline value × chance of closing.
 - Average days in each stage (shows where deals get stuck).
+- Cash collected, Owed (unpaid on issued invoices) and Overdue invoices.
 - Lead sources (which sources bring leads), and why deals were lost.
 
 "Ask the analyst" sends these numbers to the assistant and asks for the 3 most important findings and what to do this week. It quotes exact figures and never estimates. With little data it says so.`,
