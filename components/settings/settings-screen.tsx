@@ -23,6 +23,7 @@ import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Sheet } from "@/components/ui/sheet";
+import { WORKSPACE_CURRENCIES } from "@/lib/workspace-currency";
 import { cn } from "@/lib/utils";
 import { firstName, formatActivityTime } from "@/lib/date";
 import { flushPageCache } from "@/lib/pwa/offline";
@@ -37,6 +38,7 @@ import { revokeJoinCodeAction } from "@/app/_actions/join-codes";
 import {
   leaveWorkspaceAction,
   updateWorkspaceLocaleAction,
+  updateWorkspaceCurrencyAction,
   updateWorkspaceNameAction,
 } from "@/app/_actions/workspaces";
 import {
@@ -81,7 +83,7 @@ export function SettingsScreen({
   counts,
   teams = [],
 }: {
-  workspace: { id: string; name: string; locale: string };
+  workspace: { id: string; name: string; locale: string; defaultCurrency: string };
   currentUserId: string;
   myRole: "admin" | "member";
   members: SettingsMember[];
@@ -212,6 +214,18 @@ export function SettingsScreen({
       setLocaleOpen(false);
       if (!res.ok) {
         setBannerError(res.fieldErrors.form ?? "Could not change language.");
+        return;
+      }
+      router.refresh();
+    });
+  }
+
+  function onPickCurrency(next: string) {
+    if (next === workspace.defaultCurrency) return;
+    startTransition(async () => {
+      const res = await updateWorkspaceCurrencyAction(next);
+      if (!res.ok) {
+        setBannerError(res.error);
         return;
       }
       router.refresh();
@@ -365,6 +379,30 @@ export function SettingsScreen({
             >
               Change
             </Button>
+          )}
+        </div>
+        <div className="mt-3 flex items-center justify-between gap-3 rounded-2xl border border-gray-200 bg-white p-4">
+          <div>
+            <p className="text-xs font-medium uppercase tracking-wide text-gray-500">
+              Default currency
+            </p>
+            <p className="mt-1 text-xs text-gray-500">
+              Used for new quotes, proposals, invoices and care plans. Existing records keep theirs.
+            </p>
+          </div>
+          {isAdmin ? (
+            <select
+              aria-label="Default currency"
+              value={workspace.defaultCurrency}
+              onChange={(e) => onPickCurrency(e.target.value)}
+              className="rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm"
+            >
+              {WORKSPACE_CURRENCIES.map((c) => (
+                <option key={c} value={c}>{c}</option>
+              ))}
+            </select>
+          ) : (
+            <p className="text-sm font-medium text-gray-900">{workspace.defaultCurrency}</p>
           )}
         </div>
       </SettingsSection>

@@ -113,7 +113,7 @@ export async function renderInvoicePdf(q: InvoicePdfInput): Promise<Uint8Array> 
 
   // Bill to + dates
   text("BILL TO", M, y, 8.5, bold, GREY);
-  const meta: [string, string][] = [["Issued", fmtDate(q.issuedOn)], ["Due", fmtDate(q.dueOn)]];
+  const meta: [string, string][] = [["Issued", q.state === "draft" ? "Not issued yet" : fmtDate(q.issuedOn)], ["Due", fmtDate(q.dueOn)]];
   if (q.periodStart && q.periodEnd) meta.push(["Period", `${fmtDate(q.periodStart)} - ${fmtDate(q.periodEnd)}`]);
   let my = y;
   for (const [k, v] of meta) {

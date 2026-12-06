@@ -9,6 +9,7 @@ import { isStale, LEAD_STAGES, OPEN_STAGES } from "@/lib/crm/constants";
 import { categoryInfo, FACT_CATEGORY_KEYS, isFactStale } from "@/lib/company-facts";
 import { whatsappChatUrl } from "@/lib/crm/constants";
 import { computeInsights } from "@/lib/crm/insights";
+import { workspaceCurrency } from "@/lib/workspace-currency-service";
 import * as proposals from "@/lib/proposals/service";
 import * as agreements from "@/lib/agreements/service";
 import * as opps from "@/lib/opportunities/service";
@@ -235,7 +236,7 @@ export const TOOL_DEFS: Anthropic.Tool[] = [
       type: "object", additionalProperties: false,
       properties: {
         lead_id: { type: "string" },
-        currency: { type: ["string", "null"], enum: ["USD", "SLE", "EUR", "GBP", null], description: "Default USD." },
+        currency: { type: ["string", "null"], enum: ["USD", "SLE", "EUR", "GBP", null], description: "null = the workspace default currency." },
         valid_days: { type: ["integer", "null"], description: "Days the proposal is valid. Default 30." },
         package_ids: { type: "array", items: { type: "string" } },
         exchange_rate: { type: ["number", "null"] },
@@ -1511,9 +1512,9 @@ ${i.brief}`, payload: { ...BY, type: "brief" },
     } else if (i.kind === "deposit" || i.kind === "balance") {
       r = await invoicesSvc.createFromDeal(c, i.lead_id, i.kind);
     } else {
-      if (!i.lines?.length || !i.currency) return { result: { error: "Give the currency and at least one line." } };
+      if (!i.lines?.length) return { result: { error: "Give at least one line." } };
       r = await invoicesSvc.createInvoice(c, {
-        leadId: i.lead_id, kind: "other", currency: i.currency, dueOn: i.due_on, notes: i.notes,
+        leadId: i.lead_id, kind: "other", currency: i.currency ?? (await workspaceCurrency(ctx.workspaceId)), dueOn: i.due_on, notes: i.notes,
         lines: i.lines.map((l) => ({ description: l.description, quantity: l.quantity, unitPrice: l.unit_price })),
       });
     }

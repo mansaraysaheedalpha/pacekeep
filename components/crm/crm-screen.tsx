@@ -80,7 +80,7 @@ export function CrmScreen({
   const maxStage = Math.max(1, ...OPEN_STAGES.map((s) => summary.byStage[s].count));
 
   return (
-    <main className="mx-auto w-full min-h-screen max-w-screen-sm bg-gray-50 pb-24">
+    <main className="mx-auto w-full min-h-screen max-w-screen-sm bg-gray-50 pb-24 lg:max-w-6xl">
       <header className="flex items-end justify-between px-5 pt-6">
         <div>
           <p className="text-xs font-medium uppercase tracking-wide text-gray-500">{workspaceName}</p>
@@ -206,11 +206,11 @@ export function CrmScreen({
             </Link>
           </div>
         ) : (
-          <ul className="divide-y divide-gray-100 rounded-xl border border-gray-200 bg-white">
+          <ul className="divide-y divide-gray-100 rounded-xl border border-gray-200 bg-white lg:grid lg:grid-cols-2 lg:divide-y-0">
             {leads.map((l) => {
               const due = l.nextFollowUpOn ? formatDueDate(l.nextFollowUpOn) : null;
               return (
-                <li key={l.id}>
+                <li key={l.id} className="lg:border-b lg:border-gray-100 lg:odd:border-r">
                   <Link href={`/crm/${l.id}`} className="flex items-start gap-3 px-4 py-3 hover:bg-gray-50">
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">

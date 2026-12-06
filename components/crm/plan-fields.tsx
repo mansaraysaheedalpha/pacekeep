@@ -23,9 +23,9 @@ export type PlanForm = {
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 const day = (s: string) => new Date(`${s}T00:00:00Z`);
 
-export function blankPlan(startedOn: string): PlanForm {
+export function blankPlan(startedOn: string, currency = "USD"): PlanForm {
   return {
-    packageId: null, agreementId: null, name: "", currency: "USD", monthlyPrice: "", startedOn, renewsOn: iso(addMonthsUtc(day(startedOn), 12)),
+    packageId: null, agreementId: null, name: "", currency, monthlyPrice: "", startedOn, renewsOn: iso(addMonthsUtc(day(startedOn), 12)),
     foundingRate: false, foundingEndsOn: "", regularPrice: "", updatesPerMonth: "2",
   };
 }

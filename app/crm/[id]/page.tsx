@@ -41,7 +41,7 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
       select: { id: true, name: true },
     }),
     prisma.user.findUnique({ where: { id: session.userId }, select: { name: true } }),
-    prisma.workspace.findUnique({ where: { id: session.workspaceId }, select: { name: true } }),
+    prisma.workspace.findUnique({ where: { id: session.workspaceId }, select: { name: true, defaultCurrency: true } }),
     prisma.proposal.findMany({
       where: { leadId: id, workspaceId: session.workspaceId },
       orderBy: [{ number: "desc" }, { version: "desc" }],
@@ -92,6 +92,9 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
         source: lead.source,
         stage: lead.stage,
         value: lead.value,
+        acceptedValue: lead.acceptedValue,
+        acceptedCurrency: lead.acceptedCurrency,
+        acceptedFrom: lead.acceptedFrom,
         owner: lead.owner,
         nextFollowUpOn: lead.nextFollowUpOn ? lead.nextFollowUpOn.toISOString() : null,
         nextAction: lead.nextAction,
@@ -179,7 +182,7 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
           <InvoicesSection
             leadId={lead.id}
             hasDeal={hasDeal}
-            defaultCurrency={prefills.currency ?? "USD"}
+            defaultCurrency={prefills.currency ?? workspace?.defaultCurrency ?? "USD"}
             invoices={invoices.map((i) => ({ id: i.id, number: i.number, kind: i.kind, currency: i.currency, total: i.total, balance: i.balance, dueOn: isoDay(i.dueOn), state: i.state }))}
           />
         </>

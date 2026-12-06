@@ -1,5 +1,6 @@
 "use client";
 
+import { BlockedReasonSheet } from "@/components/tasks/blocked-reason-sheet";
 import {
   canChangeTaskStatus,
   TASK_STATUS_FORBIDDEN_MESSAGE,
@@ -121,6 +122,7 @@ export function TaskDetailScreen({
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [statusOpen, setStatusOpen] = useState(false);
+  const [blockedOpen, setBlockedOpen] = useState(false);
   const [assigneesOpen, setAssigneesOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -169,8 +171,17 @@ export function TaskDetailScreen({
 
   function onPickStatus(next: TaskStatusValue) {
     setStatusOpen(false);
+    if (next === "blocked") {
+      setBlockedOpen(true);
+      return;
+    }
     if (next === task.status) return;
     void runMutation("updateTaskStatus", { id: task.id, status: next });
+  }
+
+  function onSaveBlocked(reason: string) {
+    setBlockedOpen(false);
+    void runMutation("updateTaskStatus", { id: task.id, status: "blocked", blockedReason: reason });
   }
 
   function onSaveAssignees(next: string[]) {
@@ -258,6 +269,11 @@ export function TaskDetailScreen({
           {STATUS_LABEL[task.status]}
           <span className="text-[10px] opacity-60">Tap to change</span>
         </button>
+        {task.status === "blocked" && task.blockedReason ? (
+          <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+            Blocked: {task.blockedReason}
+          </p>
+        ) : null}
 
         {/* In-target / team breadcrumb. Subtle, tappable to the
             parent target for full cadence + sibling-tasks context. */}
@@ -461,6 +477,13 @@ export function TaskDetailScreen({
           </li>
         </ul>
       </Sheet>
+
+      <BlockedReasonSheet
+        open={blockedOpen}
+        initial={task.blockedReason}
+        onCancel={() => setBlockedOpen(false)}
+        onSave={onSaveBlocked}
+      />
 
       {/* Status picker */}
       <Sheet

@@ -39,7 +39,7 @@ export function InvoiceList({ invoices, showCompany }: { invoices: (InvoiceSumma
                 {showCompany && i.company ? <span className="ml-1 font-normal text-gray-500">· {i.company}</span> : null}
               </span>
               <span className="block text-xs text-gray-500">
-                Due {i.dueOn}
+                {i.state === "draft" ? "Not issued yet · " : ""}Due {i.dueOn}
                 {i.balance > 0 && i.balance !== i.total ? ` · ${i.currency} ${formatMoney(i.balance)} left` : ""}
               </span>
             </span>

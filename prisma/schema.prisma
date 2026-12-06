@@ -58,14 +58,16 @@ model User {
 }
 
 model Workspace {
-  id        String   @id @default(cuid())
-  name      String
-  slug      String   @unique
+  id              String   @id @default(cuid())
+  name            String
+  slug            String   @unique
   // IETF locale tag (en, fr, fr-CI, pt, sw, krio). Drives AI digest
   // language and date/time formatting. Existing rows default to 'en'.
-  locale    String   @default("en")
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
+  locale          String   @default("en")
+  // Default currency for new quotes, proposals, invoices and care plans.
+  defaultCurrency String   @default("USD") @map("default_currency")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
 
   members              WorkspaceMember[]
   joinCodes            WorkspaceJoinCode[]
@@ -517,6 +519,8 @@ model Task {
   // trip it without Date-object gymnastics.
   dueTime         String?    @map("due_time")
   completedAt     DateTime?  @map("completed_at")
+  // Why the task is blocked; required when status is blocked, cleared otherwise.
+  blockedReason   String?    @map("blocked_reason")
   carriedOverFrom String?    @map("carried_over_from")
   createdBy       String?    @map("created_by")
   createdAt       DateTime   @default(now()) @map("created_at")
@@ -624,26 +628,30 @@ enum LeadActivityKind {
 }
 
 model Lead {
-  id              String    @id @default(cuid())
-  workspaceId     String    @map("workspace_id")
-  company         String
-  contactName     String?   @map("contact_name")
-  phone           String?
-  email           String?
-  industry        String?
-  source          String?
-  stage           LeadStage @default(prospect)
-  value           Int?
-  ownerId         String?   @map("owner_id")
-  nextFollowUpOn  DateTime? @map("next_follow_up_on") @db.Date
-  nextAction      String?   @map("next_action")
-  projectTargetId String?   @map("project_target_id")
-  notes           String?
-  lostReason      String?   @map("lost_reason")
-  closedAt        DateTime? @map("closed_at")
-  createdBy       String?   @map("created_by")
-  createdAt       DateTime  @default(now()) @map("created_at")
-  updatedAt       DateTime  @updatedAt @map("updated_at")
+  id               String    @id @default(cuid())
+  workspaceId      String    @map("workspace_id")
+  company          String
+  contactName      String?   @map("contact_name")
+  phone            String?
+  email            String?
+  industry         String?
+  source           String?
+  stage            LeadStage @default(prospect)
+  value            Int?
+  // What the client accepted (quote/proposal acceptance). value stays the estimate.
+  acceptedValue    Int?      @map("accepted_value")
+  acceptedCurrency String?   @map("accepted_currency")
+  acceptedFrom     String?   @map("accepted_from")
+  ownerId          String?   @map("owner_id")
+  nextFollowUpOn   DateTime? @map("next_follow_up_on") @db.Date
+  nextAction       String?   @map("next_action")
+  projectTargetId  String?   @map("project_target_id")
+  notes            String?
+  lostReason       String?   @map("lost_reason")
+  closedAt         DateTime? @map("closed_at")
+  createdBy        String?   @map("created_by")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
 
   workspace       Workspace             @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   owner           User?                 @relation("LeadOwner", fields: [ownerId], references: [id], onDelete: SetNull)

@@ -1,6 +1,7 @@
 import "server-only";
 
 import { Prisma, TaskStatus, type Notification } from "@prisma/client";
+import { blockedReasonFor } from "@/lib/tasks/blocked";
 import { prisma } from "@/lib/db/prisma";
 import type { Tx } from "@/lib/db/idempotency";
 import {
@@ -26,6 +27,7 @@ const taskSelect = {
   dueDate: true,
   dueTime: true,
   completedAt: true,
+  blockedReason: true,
   carriedOverFrom: true,
   createdBy: true,
   createdAt: true,
@@ -325,6 +327,7 @@ export type UpdateTaskStatusParams = {
   userId: string;
   id: string;
   status: TaskStatus;
+  blockedReason?: string | null;
 };
 
 export async function updateTaskStatusInTx(
@@ -332,6 +335,7 @@ export async function updateTaskStatusInTx(
   params: UpdateTaskStatusParams,
 ): Promise<TaskMutationResult | null> {
   const { workspaceId, userId, id, status } = params;
+  const blockedReason = blockedReasonFor(status, params.blockedReason);
 
   const current = await tx.task.findFirst({
     where: { id, workspaceId },
@@ -339,6 +343,11 @@ export async function updateTaskStatusInTx(
   });
   if (!current) return null;
   if (current.status === status) {
+    // Re-marking Blocked with a new reason just updates the reason.
+    if (status === "blocked" && blockedReason && blockedReason !== current.blockedReason) {
+      const task = await tx.task.update({ where: { id }, data: { blockedReason }, select: taskSelect });
+      return { task, notifications: [] };
+    }
     return { task: current, notifications: [] };
   }
 
@@ -347,7 +356,7 @@ export async function updateTaskStatusInTx(
 
   const updated = await tx.task.update({
     where: { id },
-    data: { status, completedAt },
+    data: { status, completedAt, blockedReason },
     select: taskSelect,
   });
 
@@ -357,7 +366,7 @@ export async function updateTaskStatusInTx(
       taskId: id,
       userId,
       action: "status_changed",
-      payload: { from: current.status, to: status },
+      payload: { from: current.status, to: status, ...(blockedReason ? { reason: blockedReason } : {}) },
     },
   });
 

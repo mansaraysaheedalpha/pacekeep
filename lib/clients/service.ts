@@ -3,6 +3,7 @@ import "server-only";
 import { revalidatePath } from "next/cache";
 
 import { prisma } from "@/lib/db/prisma";
+import { workspaceCurrency } from "@/lib/workspace-currency-service";
 import { todayUtc } from "@/lib/date";
 import { proposalTotals } from "@/lib/proposals/logic";
 import { parseDay } from "@/lib/invoices/logic";
@@ -108,10 +109,10 @@ export type PlanInput = {
 
 const int = (v: unknown) => (typeof v === "number" ? v : /^\d+$/.test(String(v ?? "").replace(/[,\s]/g, "")) ? Number(String(v).replace(/[,\s]/g, "")) : NaN);
 
-function cleanPlan(input: PlanInput) {
+function cleanPlan(input: PlanInput, defaultCurrency = "USD") {
   const name = (input.name ?? "").trim().slice(0, 120);
   if (!name) return { error: "Name the care plan." } as const;
-  const currency = (input.currency ?? "USD").toUpperCase();
+  const currency = (input.currency || defaultCurrency).toUpperCase();
   if (!(CARE_CURRENCIES as readonly string[]).includes(currency)) return { error: "Unsupported currency." } as const;
   const monthlyPrice = int(input.monthlyPrice);
   if (!Number.isInteger(monthlyPrice) || monthlyPrice < 0 || monthlyPrice > 1e9) return { error: "Enter the monthly price as a whole number." } as const;
@@ -147,7 +148,7 @@ export async function setUpClient(
   if (existing) return fail("This lead is already a client.");
   const plans = [];
   for (const p of input.plans ?? []) {
-    const c = cleanPlan(p);
+    const c = cleanPlan(p, await workspaceCurrency(ctx.workspaceId));
     if ("error" in c) return fail(c.error as string);
     plans.push(c.value);
   }
@@ -190,7 +191,7 @@ export async function updateClient(ctx: Ctx, clientId: string, input: { status?:
 export async function savePlan(ctx: Ctx, clientId: string, planId: string | null, input: PlanInput): Promise<Result<{ id: string }>> {
   const c = await loadClient(ctx, clientId);
   if (!c) return fail("Client not found.");
-  const v = cleanPlan(input);
+  const v = cleanPlan(input, await workspaceCurrency(ctx.workspaceId));
   if ("error" in v) return fail(v.error as string);
   const canPrice = canEditPlanPrice(ctx, c.lead);
   if (planId) {

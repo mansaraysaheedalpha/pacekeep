@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db/prisma";
 import { isStale, OPEN_STAGES, type LeadStageValue } from "@/lib/crm/constants";
 import { collectedSince } from "@/lib/payments/logic";
 import { invoiceTotal, owedByCurrency } from "@/lib/invoices/logic";
+import { wonValueOf } from "@/lib/crm/deal-value";
 import { todayUtc } from "@/lib/date";
 
 // Sales numbers calculated from the CRM, used by the Insights screen and
@@ -40,7 +41,7 @@ export async function computeInsights(workspaceId: string, period: Period, owner
   const inPeriod = (d: Date | null) => Boolean(d && (!from || d >= from));
   const leads = await prisma.lead.findMany({
     where: { workspaceId, ...(ownerId ? { ownerId } : {}) },
-    select: { id: true, stage: true, value: true, source: true, lostReason: true, closedAt: true, createdAt: true, updatedAt: true },
+    select: { id: true, stage: true, value: true, acceptedValue: true, source: true, lostReason: true, closedAt: true, createdAt: true, updatedAt: true },
     take: 20000,
   });
   const ids = new Set(leads.map((l) => l.id));
@@ -81,7 +82,7 @@ export async function computeInsights(workspaceId: string, period: Period, owner
   // Closed in the period.
   const won = leads.filter((l) => l.stage === "won" && inPeriod(l.closedAt));
   const lost = leads.filter((l) => l.stage === "lost" && inPeriod(l.closedAt));
-  const wonValue = won.reduce((a, l) => a + (l.value ?? 0), 0);
+  const wonValue = won.reduce((a, l) => a + wonValueOf(l), 0);
   const created = leads.filter((l) => inPeriod(l.createdAt));
 
   // Time in each stage, from stage-change history (last 12 months).
@@ -114,7 +115,7 @@ export async function computeInsights(workspaceId: string, period: Period, owner
     r.leads++;
     if (l.stage === "won") {
       r.won++;
-      r.wonValue += l.value ?? 0;
+      r.wonValue += wonValueOf(l);
     }
     if (l.stage === "lost") r.lost++;
     sourceMap.set(k, r);
@@ -134,7 +135,7 @@ export async function computeInsights(workspaceId: string, period: Period, owner
     const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1));
     const next = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1));
     const xs = leads.filter((l) => l.stage === "won" && l.closedAt && l.closedAt >= d && l.closedAt < next);
-    months.push({ month: d.toISOString().slice(0, 7), won: xs.length, value: xs.reduce((a, l) => a + (l.value ?? 0), 0) });
+    months.push({ month: d.toISOString().slice(0, 7), won: xs.length, value: xs.reduce((a, l) => a + wonValueOf(l), 0) });
   }
 
   const decided = won.length + lost.length;

@@ -127,8 +127,8 @@ export async function createQuoteAction(raw: QuoteInput): Promise<Result<{ id: s
             payload: { quoteId: q.id },
           },
         });
-        // Keep the lead's deal value in step with its latest quote.
-        await tx.lead.update({ where: { id: d.leadId }, data: { value: totals.total } });
+        // A draft quote never changes the lead's estimated value; the
+        // accepted value is recorded when the quote is accepted.
         return q;
       });
       revalidatePath(`/crm/${d.leadId}`);
@@ -150,7 +150,10 @@ export async function setQuoteStatusAction(raw: SetQuoteStatusInput): Promise<Re
 
   const q = await prisma.quote.findFirst({
     where: { id, workspaceId: session.workspaceId },
-    select: { id: true, status: true, number: true, leadId: true, sentAt: true },
+    select: {
+      id: true, status: true, number: true, leadId: true, sentAt: true, currency: true, discount: true, taxPercent: true,
+      items: { select: { description: true, quantity: true, unitPrice: true } },
+    },
   });
   if (!q) return { ok: false, error: "Quote not found." };
   if (q.status === status) return { ok: true, data: null };
@@ -170,6 +173,17 @@ export async function setQuoteStatusAction(raw: SetQuoteStatusInput): Promise<Re
         payload: { quoteId: id, from: q.status, to: status },
       },
     });
+    // Accepting a quote records what the client accepted on the lead.
+    if (status === "accepted") {
+      await tx.lead.update({
+        where: { id: q.leadId },
+        data: {
+          acceptedValue: quoteTotals(q.items, q.discount, q.taxPercent).total,
+          acceptedCurrency: q.currency,
+          acceptedFrom: quoteNumberLabel(q.number),
+        },
+      });
+    }
     // Sending a quote moves an early-stage lead to "Proposal sent".
     if (status === "sent") {
       await tx.lead.updateMany({

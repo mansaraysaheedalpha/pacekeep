@@ -6,6 +6,7 @@ import { getClient } from "@/lib/clients/service";
 import { listInvoices } from "@/lib/invoices/service";
 import { canEditPlanPrice, monthlyUsage, priceOn } from "@/lib/clients/logic";
 import { todayUtc } from "@/lib/date";
+import { workspaceCurrency } from "@/lib/workspace-currency-service";
 import { ClientScreen } from "@/components/crm/client-screen";
 
 export const metadata: Metadata = { title: "Client" };
@@ -16,12 +17,16 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
   const { id } = await params;
   const c = await getClient(session.workspaceId, id);
   if (!c) notFound();
-  const invoices = await listInvoices(session.workspaceId, { clientId: id });
+  const [invoices, currency] = await Promise.all([
+    listInvoices(session.workspaceId, { clientOrLead: { clientId: id, leadId: c.lead.id } }),
+    workspaceCurrency(session.workspaceId),
+  ]);
   const today = todayUtc();
   const iso = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : "");
   const monthStart = iso(new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1)));
   return (
     <ClientScreen
+      defaultCurrency={currency}
       today={iso(today)}
       canPrice={canEditPlanPrice(session, c.lead)}
       client={{ id: c.id, status: c.status, startedOn: iso(c.startedOn), notes: c.notes, lead: { id: c.lead.id, company: c.lead.company } }}

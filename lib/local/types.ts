@@ -91,6 +91,7 @@ export type LocalTask = {
   dueDate: string | null;
   dueTime: string | null;
   completedAt: string | null;
+  blockedReason?: string | null;
   assignees: LocalTaskAssignee[];
   createdBy: string | null;
   createdAt: string;
