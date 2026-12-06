@@ -49,6 +49,8 @@ model User {
   opportunityResearch OpportunityResearch[]
   ownedOpportunities  Opportunity[]         @relation("OpportunityOwner")
   salesExperiments    SalesExperiment[]     @relation("SalesExperimentCreatedBy")
+  guideProgress       GuideProgress[]
+  guideChats          GuideChat[]
 
   @@map("users")
 }
@@ -95,6 +97,8 @@ model Workspace {
   opportunities        Opportunity[]
   salesExperiments     SalesExperiment[]
   salesExperimentLeads SalesExperimentLead[]
+  guideProgress        GuideProgress[]
+  guideChats           GuideChat[]
 
   @@map("workspaces")
 }
@@ -1180,4 +1184,39 @@ model SalesExperimentLead {
   @@id([experimentId, leadId])
   @@index([leadId])
   @@map("sales_experiment_leads")
+}
+
+// Guide (onboarding tutor): which topics each person has finished.
+// topicId matches lib/guide/topics.ts.
+model GuideProgress {
+  id          String   @id @default(cuid())
+  workspaceId String   @map("workspace_id")
+  userId      String   @map("user_id")
+  topicId     String   @map("topic_id")
+  completedAt DateTime @default(now()) @map("completed_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, userId, topicId])
+  @@index([workspaceId])
+  @@map("guide_progress")
+}
+
+// The learner's Guide conversation (one per person per workspace) so they
+// can pick up where they left off. Same shape as AssistantChat.
+model GuideChat {
+  id          String   @id @default(cuid())
+  workspaceId String   @map("workspace_id")
+  userId      String   @map("user_id")
+  messages    Json     @db.JsonB
+  bubbles     Json     @db.JsonB
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, userId])
+  @@map("guide_chats")
 }
