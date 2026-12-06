@@ -42,18 +42,23 @@ model User {
   recordedPayments        Payment[]                @relation("PaymentRecordedBy")
   aiJobs                  AiJob[]
 
-  announcements       Announcement[]        @relation("AnnouncementAuthor")
-  companyFactsUpdated CompanyFact[]         @relation("CompanyFactUpdater")
-  assistantActions    AssistantAction[]
-  assistantChats      AssistantChat[]
-  prospectSearches    ProspectSearch[]
-  opportunityResearch OpportunityResearch[]
-  ownedOpportunities  Opportunity[]         @relation("OpportunityOwner")
-  salesExperiments    SalesExperiment[]     @relation("SalesExperimentCreatedBy")
-  guideProgress       GuideProgress[]
-  guideChats          GuideChat[]
-  createdInboundKeys  InboundKey[]          @relation("InboundKeyCreatedBy")
-  inboundDefaultOwner InboundSettings[]     @relation("InboundDefaultOwner")
+  announcements        Announcement[]        @relation("AnnouncementAuthor")
+  companyFactsUpdated  CompanyFact[]         @relation("CompanyFactUpdater")
+  assistantActions     AssistantAction[]
+  assistantChats       AssistantChat[]
+  prospectSearches     ProspectSearch[]
+  opportunityResearch  OpportunityResearch[]
+  ownedOpportunities   Opportunity[]         @relation("OpportunityOwner")
+  salesExperiments     SalesExperiment[]     @relation("SalesExperimentCreatedBy")
+  guideProgress        GuideProgress[]
+  guideChats           GuideChat[]
+  createdInboundKeys   InboundKey[]          @relation("InboundKeyCreatedBy")
+  inboundDefaultOwner  InboundSettings[]     @relation("InboundDefaultOwner")
+  ownedCampaigns       Campaign[]            @relation("CampaignOwner")
+  createdCampaigns     Campaign[]            @relation("CampaignCreator")
+  createdCampaignLinks CampaignLink[]
+  createdTouchpoints   Touchpoint[]
+  attributionChanges   AttributionChange[]
 
   @@map("users")
 }
@@ -110,6 +115,10 @@ model Workspace {
   inboundKeys          InboundKey[]
   inboundLeads         InboundLead[]
   inboundSettings      InboundSettings?
+  campaigns            Campaign[]
+  campaignLinks        CampaignLink[]
+  touchpoints          Touchpoint[]
+  attributionChanges   AttributionChange[]
 
   @@map("workspaces")
 }
@@ -231,6 +240,7 @@ model Target {
   notifications Notification[]
   tasks         Task[]
   wonLeads      Lead[]           @relation("LeadProject")
+  campaigns     Campaign[]
 
   @@index([workspaceId])
   @@index([planId])
@@ -632,50 +642,62 @@ enum LeadActivityKind {
 }
 
 model Lead {
-  id               String    @id @default(cuid())
-  workspaceId      String    @map("workspace_id")
-  company          String
-  contactName      String?   @map("contact_name")
-  phone            String?
-  email            String?
-  industry         String?
-  source           String?
-  stage            LeadStage @default(prospect)
-  value            Int?
+  id                   String    @id @default(cuid())
+  workspaceId          String    @map("workspace_id")
+  company              String
+  contactName          String?   @map("contact_name")
+  phone                String?
+  email                String?
+  industry             String?
+  source               String?
+  stage                LeadStage @default(prospect)
+  value                Int?
   // What the client accepted (quote/proposal acceptance). value stays the estimate.
-  acceptedValue    Int?      @map("accepted_value")
-  acceptedCurrency String?   @map("accepted_currency")
-  acceptedFrom     String?   @map("accepted_from")
-  ownerId          String?   @map("owner_id")
-  nextFollowUpOn   DateTime? @map("next_follow_up_on") @db.Date
-  nextAction       String?   @map("next_action")
-  projectTargetId  String?   @map("project_target_id")
-  notes            String?
-  lostReason       String?   @map("lost_reason")
-  closedAt         DateTime? @map("closed_at")
-  createdBy        String?   @map("created_by")
-  createdAt        DateTime  @default(now()) @map("created_at")
-  updatedAt        DateTime  @updatedAt @map("updated_at")
+  acceptedValue        Int?      @map("accepted_value")
+  acceptedCurrency     String?   @map("accepted_currency")
+  acceptedFrom         String?   @map("accepted_from")
+  ownerId              String?   @map("owner_id")
+  nextFollowUpOn       DateTime? @map("next_follow_up_on") @db.Date
+  nextAction           String?   @map("next_action")
+  projectTargetId      String?   @map("project_target_id")
+  notes                String?
+  lostReason           String?   @map("lost_reason")
+  closedAt             DateTime? @map("closed_at")
+  firstTouchpointId    String?   @map("first_touchpoint_id")
+  lastTouchpointId     String?   @map("last_touchpoint_id")
+  attributedCampaignId String?   @map("attributed_campaign_id")
+  attributionLockedAt  DateTime? @map("attribution_locked_at")
+  attributionNote      String?   @map("attribution_note")
+  selfReportedSource   String?   @map("self_reported_source")
+  createdBy            String?   @map("created_by")
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @updatedAt @map("updated_at")
 
-  workspace       Workspace             @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  owner           User?                 @relation("LeadOwner", fields: [ownerId], references: [id], onDelete: SetNull)
-  creator         User?                 @relation("LeadCreatedBy", fields: [createdBy], references: [id], onDelete: SetNull)
-  activity        LeadActivity[]
-  project         Target?               @relation("LeadProject", fields: [projectTargetId], references: [id], onDelete: SetNull)
-  quotes          Quote[]
-  proposals       Proposal[]
-  agreements      Agreement[]
-  contacts        LeadContact[]
-  payments        Payment[]
-  client          Client?
-  invoices        Invoice[]
-  qualification   LeadQualification?
-  experimentLinks SalesExperimentLead[]
-  inboundLinks    InboundLead[]
+  workspace          Workspace             @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  owner              User?                 @relation("LeadOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  creator            User?                 @relation("LeadCreatedBy", fields: [createdBy], references: [id], onDelete: SetNull)
+  activity           LeadActivity[]
+  project            Target?               @relation("LeadProject", fields: [projectTargetId], references: [id], onDelete: SetNull)
+  quotes             Quote[]
+  proposals          Proposal[]
+  agreements         Agreement[]
+  contacts           LeadContact[]
+  payments           Payment[]
+  client             Client?
+  invoices           Invoice[]
+  qualification      LeadQualification?
+  experimentLinks    SalesExperimentLead[]
+  inboundLinks       InboundLead[]
+  touchpoints        Touchpoint[]          @relation("LeadTouchpoints")
+  firstTouchpoint    Touchpoint?           @relation("FirstLeadTouchpoint", fields: [firstTouchpointId], references: [id], onDelete: SetNull)
+  lastTouchpoint     Touchpoint?           @relation("LastLeadTouchpoint", fields: [lastTouchpointId], references: [id], onDelete: SetNull)
+  attributedCampaign Campaign?             @relation(fields: [attributedCampaignId], references: [id], onDelete: SetNull)
+  attributionChanges AttributionChange[]
 
   @@index([workspaceId, stage])
   @@index([workspaceId, ownerId])
   @@index([workspaceId, nextFollowUpOn])
+  @@index([workspaceId, attributedCampaignId])
   @@map("leads")
 }
 
@@ -1395,8 +1417,9 @@ model InboundLead {
   duplicate   Boolean  @default(false)
   receivedAt  DateTime @default(now()) @map("received_at")
 
-  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  lead      Lead?     @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  workspace  Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  lead       Lead?       @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  touchpoint Touchpoint?
 
   @@unique([workspaceId, source, externalId])
   @@index([workspaceId, receivedAt])
@@ -1413,6 +1436,150 @@ model InboundSettings {
   defaultOwner User?     @relation("InboundDefaultOwner", fields: [defaultOwnerId], references: [id], onDelete: SetNull)
 
   @@map("inbound_settings")
+}
+
+enum CampaignStatus {
+  draft
+  planned
+  active
+  paused
+  completed
+  archived
+
+  @@map("campaign_status")
+}
+
+enum TouchpointKind {
+  website_enquiry
+  booking
+  manual
+
+  @@map("touchpoint_kind")
+}
+
+enum TouchpointEvidence {
+  verified
+  utm_only
+  self_reported
+  manual
+
+  @@map("touchpoint_evidence")
+}
+
+model Campaign {
+  id             String         @id @default(cuid())
+  workspaceId    String         @map("workspace_id")
+  name           String
+  objective      String
+  status         CampaignStatus @default(draft)
+  startsOn       DateTime?      @map("starts_on") @db.Date
+  endsOn         DateTime?      @map("ends_on") @db.Date
+  ownerId        String         @map("owner_id")
+  targetId       String?        @map("target_id")
+  budgetAmount   Int?           @map("budget_amount")
+  budgetCurrency String?        @map("budget_currency")
+  audience       String?
+  message        String?
+  offer          String?
+  callToAction   String?        @map("call_to_action")
+  successMeasure String?        @map("success_measure")
+  createdBy      String?        @map("created_by")
+  createdAt      DateTime       @default(now()) @map("created_at")
+  updatedAt      DateTime       @updatedAt @map("updated_at")
+
+  workspace     Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  owner         User                @relation("CampaignOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  target        Target?             @relation(fields: [targetId], references: [id], onDelete: SetNull)
+  creator       User?               @relation("CampaignCreator", fields: [createdBy], references: [id], onDelete: SetNull)
+  links         CampaignLink[]
+  touchpoints   Touchpoint[]
+  creditedLeads Lead[]
+  changesFrom   AttributionChange[] @relation("AttributionFrom")
+  changesTo     AttributionChange[] @relation("AttributionTo")
+
+  @@index([workspaceId, status])
+  @@map("campaigns")
+}
+
+model CampaignLink {
+  id             String   @id @default(cuid())
+  workspaceId    String   @map("workspace_id")
+  campaignId     String   @map("campaign_id")
+  code           String
+  label          String
+  channel        String
+  destinationUrl String   @map("destination_url")
+  utmSource      String   @map("utm_source")
+  utmMedium      String   @map("utm_medium")
+  utmCampaign    String   @map("utm_campaign")
+  utmContent     String?  @map("utm_content")
+  createdBy      String?  @map("created_by")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  workspace   Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  campaign    Campaign     @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  creator     User?        @relation(fields: [createdBy], references: [id], onDelete: SetNull)
+  touchpoints Touchpoint[]
+
+  @@unique([workspaceId, code])
+  @@index([workspaceId, campaignId])
+  @@map("campaign_links")
+}
+
+model Touchpoint {
+  id             String              @id @default(cuid())
+  workspaceId    String              @map("workspace_id")
+  leadId         String              @map("lead_id")
+  campaignId     String?             @map("campaign_id")
+  campaignLinkId String?             @map("campaign_link_id")
+  kind           TouchpointKind
+  channel        String?
+  utmSource      String?             @map("utm_source")
+  utmMedium      String?             @map("utm_medium")
+  utmCampaign    String?             @map("utm_campaign")
+  utmContent     String?             @map("utm_content")
+  utmTerm        String?             @map("utm_term")
+  landingUrl     String?             @map("landing_url")
+  occurredAt     DateTime            @map("occurred_at")
+  inboundLeadId  String?             @unique @map("inbound_lead_id")
+  evidence       TouchpointEvidence?
+  createdBy      String?             @map("created_by")
+  createdAt      DateTime            @default(now()) @map("created_at")
+
+  workspace     Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  lead          Lead          @relation("LeadTouchpoints", fields: [leadId], references: [id], onDelete: Cascade)
+  campaign      Campaign?     @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  campaignLink  CampaignLink? @relation(fields: [campaignLinkId], references: [id], onDelete: SetNull)
+  inboundLead   InboundLead?  @relation(fields: [inboundLeadId], references: [id], onDelete: SetNull)
+  firstForLeads Lead[]        @relation("FirstLeadTouchpoint")
+  lastForLeads  Lead[]        @relation("LastLeadTouchpoint")
+  creator       User?         @relation(fields: [createdBy], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, kind, occurredAt])
+  @@index([workspaceId, campaignId])
+  @@index([workspaceId, campaignLinkId])
+  @@index([leadId])
+  @@map("touchpoints")
+}
+
+model AttributionChange {
+  id             String   @id @default(cuid())
+  workspaceId    String   @map("workspace_id")
+  leadId         String   @map("lead_id")
+  fromCampaignId String?  @map("from_campaign_id")
+  toCampaignId   String?  @map("to_campaign_id")
+  changedBy      String?  @map("changed_by")
+  reason         String
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  workspace    Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  lead         Lead      @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  fromCampaign Campaign? @relation("AttributionFrom", fields: [fromCampaignId], references: [id], onDelete: SetNull)
+  toCampaign   Campaign? @relation("AttributionTo", fields: [toCampaignId], references: [id], onDelete: SetNull)
+  actor        User?     @relation(fields: [changedBy], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, leadId, createdAt])
+  @@map("attribution_changes")
 }
 
 // A background AI job (deep research). Runs in slices across function
