@@ -351,6 +351,27 @@ export async function POST(req: Request) {
       message = "Person restored.";
       break;
     }
+    case "invoice_created": {
+      const inv = await prisma.invoice.findFirst({ where: { id: a.targetId, workspaceId: ws }, select: { status: true } });
+      if (inv && inv.status !== "draft") {
+        return NextResponse.json({ error: "That invoice has been issued since, so it wasn't removed." }, { status: 409 });
+      }
+      await prisma.invoice.deleteMany({ where: { id: a.targetId, workspaceId: ws, status: "draft" } });
+      message = "Invoice removed.";
+      break;
+    }
+    case "client_created": {
+      const inv = await prisma.invoice.count({ where: { clientId: a.targetId, workspaceId: ws } });
+      if (inv) return NextResponse.json({ error: "That client has invoices now, so it wasn't removed." }, { status: 409 });
+      await prisma.client.deleteMany({ where: { id: a.targetId, workspaceId: ws } });
+      message = "Client removed.";
+      break;
+    }
+    case "content_update_logged": {
+      await prisma.contentUpdateRequest.deleteMany({ where: { id: a.targetId, carePlan: { client: { workspaceId: ws } } } });
+      message = "Update removed.";
+      break;
+    }
     case "payment_recorded": {
       await prisma.$transaction([
         prisma.payment.deleteMany({ where: { id: a.targetId, workspaceId: ws } }),

@@ -11,6 +11,11 @@ import { getWorkspaceMembers } from "@/lib/db/queries/targets";
 import { LeadDetailScreen } from "@/components/crm/lead-detail-screen";
 import { listContacts } from "@/lib/contacts/service";
 import { listPayments } from "@/lib/payments/service";
+import { getClientForLead, planPrefills } from "@/lib/clients/service";
+import { listInvoices } from "@/lib/invoices/service";
+import { canEditPlanPrice, foundingEndDate, renewalDate } from "@/lib/clients/logic";
+import { ClientCard } from "@/components/crm/client-card";
+import { InvoicesSection } from "@/components/crm/invoices-section";
 import { canDeletePayment, type PaymentMethod } from "@/lib/payments/logic";
 import type { Influence } from "@/lib/contacts/logic";
 import { getQualification } from "@/lib/coach/service";
@@ -52,6 +57,17 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
     getQualification(session.workspaceId, id),
   ]);
   if (!lead) notFound();
+  const [client, prefills, invoices] = await Promise.all([
+    getClientForLead(session.workspaceId, id),
+    planPrefills(session.workspaceId, id),
+    listInvoices(session.workspaceId, { leadId: id }),
+  ]);
+  const isoDay = (d: Date) => d.toISOString().slice(0, 10);
+  const todayIso = isoDay(new Date());
+  const startDay = new Date(`${todayIso}T00:00:00Z`);
+  const signed = agreements.some((a) => a.status === "signed");
+  const showClient = client !== null || lead.stage === "won" || signed;
+  const hasDeal = signed || proposals.some((p) => p.status === "accepted");
   const project = lead.projectTargetId
     ? await prisma.target.findFirst({
         where: { id: lead.projectTargetId, workspaceId: session.workspaceId },
@@ -142,6 +158,32 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
         recorderName: p.recorder?.name ?? null,
         canDelete: canDeletePayment(session, p, lead),
       }))}
+      afterPayments={
+        <>
+          {showClient ? (
+            <ClientCard
+              leadId={lead.id}
+              today={todayIso}
+              canPrice={canEditPlanPrice(session, lead)}
+              client={client ? { id: client.id, status: client.status, startedOn: isoDay(client.startedOn), plans: client.carePlans } : null}
+              prefill={prefills.plans.map((p) => {
+                const fe = p.foundingRate ? foundingEndDate(startDay, p.regularAfterMonths ?? 12) : null;
+                return {
+                  packageId: p.packageId, agreementId: prefills.agreementId, name: p.name, currency: p.currency, monthlyPrice: String(p.monthlyPrice),
+                  startedOn: todayIso, renewsOn: isoDay(renewalDate(startDay)), foundingRate: p.foundingRate, foundingEndsOn: fe ? isoDay(fe) : "",
+                  regularPrice: p.regularPrice != null ? String(p.regularPrice) : "", updatesPerMonth: String(p.updatesPerMonth),
+                };
+              })}
+            />
+          ) : null}
+          <InvoicesSection
+            leadId={lead.id}
+            hasDeal={hasDeal}
+            defaultCurrency={prefills.currency ?? "USD"}
+            invoices={invoices.map((i) => ({ id: i.id, number: i.number, kind: i.kind, currency: i.currency, total: i.total, balance: i.balance, dueOn: isoDay(i.dueOn), state: i.state }))}
+          />
+        </>
+      }
       teams={teams}
       qualification={qualification}
       templateContext={{

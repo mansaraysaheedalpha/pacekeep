@@ -102,6 +102,7 @@ export function LeadDetailScreen({
   agreements = [],
   contacts = [],
   payments = [],
+  afterPayments,
   teams,
   templateContext,
   qualification = null,
@@ -115,6 +116,7 @@ export function LeadDetailScreen({
   agreements?: AgreementSummary[];
   contacts?: ClientContact[];
   payments?: ClientPayment[];
+  afterPayments?: React.ReactNode;
   teams: { id: string; name: string }[];
   templateContext: TemplateContext;
   qualification?: ClientQualification | null;
@@ -307,6 +309,7 @@ export function LeadDetailScreen({
       <AgreementsSection agreements={agreements} hasAccepted={proposals.some((p) => p.status === "accepted")} />
 
       <PaymentsSection leadId={lead.id} payments={payments} dealValue={lead.value} />
+      {afterPayments}
 
       <section className="mt-5 px-5">
         <div className="mb-2 flex items-center justify-between">
