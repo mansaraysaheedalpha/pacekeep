@@ -1,0 +1,25 @@
+import { NextResponse } from "next/server";
+
+import { getOptionalSession } from "@/lib/auth/session";
+import { coachDeal } from "@/lib/coach/service";
+
+// Deal Coach for one lead. Returns advice only; nothing is saved or sent.
+export const maxDuration = 60;
+
+export async function POST(req: Request) {
+  const origin = req.headers.get("origin");
+  if (origin && origin !== new URL(req.url).origin) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  const session = await getOptionalSession();
+  if (!session) return NextResponse.json({ error: "Sign in again." }, { status: 401 });
+  let body: { leadId?: unknown; situation?: unknown };
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Bad request." }, { status: 400 });
+  }
+  if (typeof body.leadId !== "string" || !body.leadId) return NextResponse.json({ error: "Bad request." }, { status: 400 });
+  const situation = typeof body.situation === "string" ? body.situation.slice(0, 2000) : "";
+  const res = await coachDeal({ workspaceId: session.workspaceId, userId: session.userId }, body.leadId, situation, 52_000);
+  if (!res.ok) return NextResponse.json({ error: res.error }, { status: res.error === "Lead not found." ? 404 : 502 });
+  return NextResponse.json(res.data);
+}

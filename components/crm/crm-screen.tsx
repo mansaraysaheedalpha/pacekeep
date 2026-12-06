@@ -18,12 +18,14 @@ import type { ClientMember } from "@/components/current-plan/types";
 import { AddLeadButton } from "./add-lead-button";
 import { LeadSearch } from "./lead-search";
 import { AssistantButton } from "./assistant-button";
+import { FitBadge } from "./coach-section";
 
 export type CrmFilterState = {
   stage: LeadStageValue | "open" | "all";
   mine: boolean;
   due: boolean;
   q: string;
+  sort: "due" | "fit";
 };
 
 function hrefFor(f: CrmFilterState, patch: Partial<CrmFilterState>): string {
@@ -33,6 +35,7 @@ function hrefFor(f: CrmFilterState, patch: Partial<CrmFilterState>): string {
   if (n.mine) p.set("mine", "1");
   if (n.due) p.set("due", "1");
   if (n.q) p.set("q", n.q);
+  if (n.sort === "fit") p.set("sort", "fit");
   const s = p.toString();
   return s ? `/crm?${s}` : "/crm";
 }
@@ -174,6 +177,7 @@ export function CrmScreen({
           </Chip>
         ))}
         <Chip href={hrefFor(filter, { stage: "all", due: false })} active={filter.stage === "all" && !filter.due}>All</Chip>
+        <Chip href={hrefFor(filter, { sort: filter.sort === "fit" ? "due" : "fit" })} active={filter.sort === "fit"}>Sort by fit</Chip>
       </nav>
 
       <section className="mt-3 px-5">
@@ -200,6 +204,7 @@ export function CrmScreen({
                         <span className={cn("shrink-0 rounded-full px-2 py-0.5 text-xs font-medium", STAGE_STYLE[l.stage])}>
                           {STAGE_LABEL[l.stage]}
                         </span>
+                        {l.qualification ? <FitBadge score={l.qualification.score} /> : null}
                       </div>
                       <p className="truncate text-xs text-gray-500">
                         {[l.contactName, l.industry, l.owner ? firstName(l.owner.name) : "Unassigned"]

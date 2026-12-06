@@ -13,6 +13,7 @@ import { listContacts } from "@/lib/contacts/service";
 import { listPayments } from "@/lib/payments/service";
 import { canDeletePayment, type PaymentMethod } from "@/lib/payments/logic";
 import type { Influence } from "@/lib/contacts/logic";
+import { getQualification } from "@/lib/coach/service";
 
 export const metadata: Metadata = { title: "Lead" };
 
@@ -21,7 +22,7 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
   if (!session) redirect("/signin");
   const { id } = await params;
 
-  const [lead, members, quotes, teams, me, workspace, proposals, agreements, contacts, payments] = await Promise.all([
+  const [lead, members, quotes, teams, me, workspace, proposals, agreements, contacts, payments, qualification] = await Promise.all([
     getLeadById(session.workspaceId, id),
     getWorkspaceMembers(session.workspaceId),
     prisma.quote.findMany({
@@ -48,6 +49,7 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
     }),
     listContacts(session.workspaceId, id),
     listPayments(session.workspaceId, id),
+    getQualification(session.workspaceId, id),
   ]);
   if (!lead) notFound();
   const project = lead.projectTargetId
@@ -141,6 +143,7 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
         canDelete: canDeletePayment(session, p, lead),
       }))}
       teams={teams}
+      qualification={qualification}
       templateContext={{
         contactFirstName: lead.contactName ? lead.contactName.trim().split(/\s+/)[0] : null,
         company: lead.company,

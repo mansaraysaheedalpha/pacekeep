@@ -9,6 +9,7 @@ import { ProposalsSection, type ProposalSummary } from "./proposals-section";
 import { AgreementsSection, type AgreementSummary } from "./agreements-section";
 import { PeopleSection, type ClientContact } from "./people-section";
 import { PaymentsSection, type ClientPayment } from "./payments-section";
+import { CoachSection, type ClientQualification } from "./coach-section";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -103,6 +104,7 @@ export function LeadDetailScreen({
   payments = [],
   teams,
   templateContext,
+  qualification = null,
 }: {
   lead: ClientLead;
   activity: ClientLeadActivity[];
@@ -115,6 +117,7 @@ export function LeadDetailScreen({
   payments?: ClientPayment[];
   teams: { id: string; name: string }[];
   templateContext: TemplateContext;
+  qualification?: ClientQualification | null;
 }) {
   const router = useRouter();
   const [editOpen, setEditOpen] = useState(false);
@@ -282,6 +285,7 @@ export function LeadDetailScreen({
       </section>
 
       <PeopleSection leadId={lead.id} contacts={contacts} />
+      {!closed ? <CoachSection leadId={lead.id} phone={lead.phone} qualification={qualification} /> : null}
 
       {lead.stage === "won" ? (
         <section className="mx-5 mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
