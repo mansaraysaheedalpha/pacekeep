@@ -9,6 +9,8 @@ import { isStale, LEAD_STAGES, OPEN_STAGES } from "@/lib/crm/constants";
 import { categoryInfo, FACT_CATEGORY_KEYS, isFactStale } from "@/lib/company-facts";
 import { whatsappChatUrl } from "@/lib/crm/constants";
 import { computeInsights } from "@/lib/crm/insights";
+import * as proposals from "@/lib/proposals/service";
+import { PROPOSAL_SECTIONS, proposalLabel, proposalTotals, shareState, SECTION_KEYS, type Sections } from "@/lib/proposals/logic";
 
 // The assistant's tools. Each one runs as the signed-in user, scoped to
 // their workspace, with the same rules as the app's own screens.
@@ -175,7 +177,7 @@ export const TOOL_DEFS: Anthropic.Tool[] = [
   {
     name: "save_service_package",
     description:
-      "Create a priced service package (package_id null) or update one (name, description, price, unit). Packages appear on quotes. Workspace admins only. Before calling, show the user the exact package(s) (name, what's included, price, unit) and get their explicit yes in chat; set confirmed=true only then. For several packages, call once per package after one approval of the full list.",
+      "Create a priced service package (package_id null) or update one. Packages are used on quotes and proposals. Workspace admins only. Set billing to monthly for care plans and other recurring fees. For a limited offer (e.g. founding rates) set offer_group, offer_limit (slots) and the regular price that applies afterwards. Before calling, show the user the exact package(s) (name, what's included, price, unit) and get their explicit yes in chat; set confirmed=true only then. For several packages, call once per package after one approval of the full list.",
     input_schema: {
       type: "object",
       additionalProperties: false,
@@ -183,11 +185,91 @@ export const TOOL_DEFS: Anthropic.Tool[] = [
         package_id: { type: ["string", "null"] },
         name: { type: "string", description: "Short name, max 120 characters." },
         description: { type: ["string", "null"], description: "What's included, max 1000 characters." },
-        price: { type: "integer", description: "Price in whole currency units (SLE unless stated)." },
-        unit: { type: ["string", "null"], description: 'e.g. "one-off", "per month", "per year". Max 40 characters.' },
+        price: { type: "integer", description: "Price in whole units of the package's currency." },
+        unit: { type: ["string", "null"], description: 'e.g. "per site", "per year". Max 40 characters.' },
+        currency: { type: ["string", "null"], enum: ["USD", "SLE", "EUR", "GBP", null], description: "Default USD for new packages; null keeps the current one." },
+        billing: { type: ["string", "null"], enum: ["one_off", "monthly", null], description: "null keeps the current value (one_off for new)." },
+        price_is_from: { type: ["boolean", "null"], description: 'true if the price is a starting ("from") price that can be raised with a reason.' },
+        offer_group: { type: ["string", "null"], description: 'Limited-offer group name, e.g. "Founding". Empty string clears it.' },
+        offer_limit: { type: ["integer", "null"], description: "Slots in the offer group (required with offer_group)." },
+        regular_price: { type: ["integer", "null"], description: "Price after the offer period." },
+        regular_after_months: { type: ["integer", "null"], description: "Months the offer price lasts." },
         confirmed: { type: "boolean", description: "true only after the user approved this exact package in chat." },
       },
       required: ["package_id", "name", "description", "price", "unit", "confirmed"],
+    },
+  },
+  {
+    name: "list_proposals",
+    description: "Proposals in the CRM (newest first), optionally for one lead: label (P-0001 v2), status, totals.",
+    input_schema: {
+      type: "object", additionalProperties: false,
+      properties: { lead_id: { type: ["string", "null"] } },
+      required: ["lead_id"],
+    },
+  },
+  {
+    name: "get_proposal",
+    description: "One proposal in full: sections, lines (item ids, prices, approval state), totals, status, client link.",
+    input_schema: { type: "object", additionalProperties: false, properties: { proposal_id: { type: "string" } }, required: ["proposal_id"] },
+  },
+  {
+    name: "create_proposal_draft",
+    description:
+      "Create a DRAFT proposal for a lead, add service packages at their list prices, and write its sections. A draft is never sent to anyone. Use package ids from list_service_packages; never invent packages or prices. Base sections on the lead, its research brief/notes and Company facts; leave a section out rather than make things up. Packages in another currency need exchange_rate (1 package unit = ? proposal currency) — ask the user for it.",
+    input_schema: {
+      type: "object", additionalProperties: false,
+      properties: {
+        lead_id: { type: "string" },
+        currency: { type: ["string", "null"], enum: ["USD", "SLE", "EUR", "GBP", null], description: "Default USD." },
+        valid_days: { type: ["integer", "null"], description: "Days the proposal is valid. Default 30." },
+        package_ids: { type: "array", items: { type: "string" } },
+        exchange_rate: { type: ["number", "null"] },
+        sections: { type: "object", description: `Any of: ${PROPOSAL_SECTIONS.map((s) => `${s.key} (${s.label})`).join(", ")}. Plain text.` },
+      },
+      required: ["lead_id", "currency", "valid_days", "package_ids", "exchange_rate", "sections"],
+    },
+  },
+  {
+    name: "update_proposal",
+    description:
+      "Change a DRAFT proposal: rewrite sections (only the ones given), valid-until date, add packages, remove lines, or change a line's quantity or price. Sent proposals are locked (suggest a new version in the app). Price rules: fixed prices can't be raised; \"from\" prices can be raised with a reason; any price below list needs a reason and an admin's approval. Before changing a price, show the user the line, old and new price and reason, get their yes, and set confirmed=true.",
+    input_schema: {
+      type: "object", additionalProperties: false,
+      properties: {
+        proposal_id: { type: "string" },
+        sections: { type: ["object", "null"] },
+        valid_until: { type: ["string", "null"], description: "YYYY-MM-DD" },
+        add_package_ids: { type: "array", items: { type: "string" } },
+        exchange_rate: { type: ["number", "null"] },
+        remove_item_ids: { type: "array", items: { type: "string" } },
+        line_changes: {
+          type: "array",
+          items: {
+            type: "object", additionalProperties: false,
+            properties: { item_id: { type: "string" }, quantity: { type: ["integer", "null"] }, unit_price: { type: ["integer", "null"] }, reason: { type: ["string", "null"] } },
+            required: ["item_id", "quantity", "unit_price", "reason"],
+          },
+        },
+        confirmed: { type: "boolean", description: "true only after the user approved the price changes in chat. Not needed for other edits." },
+      },
+      required: ["proposal_id", "sections", "valid_until", "add_package_ids", "exchange_rate", "remove_item_ids", "line_changes", "confirmed"],
+    },
+  },
+  {
+    name: "mark_proposal_status",
+    description:
+      "Record what happened to a proposal: sent (after the user has actually sent it themselves; you never send anything), accepted, declined (needs reason) or expired. Moves the lead's stage (sent → Proposal sent, accepted → Negotiation, or Won if mark_won). Always confirm with the user first and set confirmed=true.",
+    input_schema: {
+      type: "object", additionalProperties: false,
+      properties: {
+        proposal_id: { type: "string" },
+        status: { type: "string", enum: ["sent", "accepted", "declined", "expired"] },
+        reason: { type: ["string", "null"] },
+        mark_won: { type: ["boolean", "null"] },
+        confirmed: { type: "boolean" },
+      },
+      required: ["proposal_id", "status", "reason", "mark_won", "confirmed"],
     },
   },
   {
@@ -291,6 +373,54 @@ async function record(
 }
 
 const leadHref = (id: string) => `/crm/${id}`;
+const proposalHref = (id: string) => `/crm/proposals/${id}`;
+
+const PKG_SELECT = {
+  id: true, name: true, description: true, price: true, unit: true, currency: true, billing: true,
+  priceIsFrom: true, offerGroup: true, offerLimit: true, regularPrice: true, regularAfterMonths: true,
+} as const;
+
+function svcCtx(ctx: ToolCtx): proposals.Ctx {
+  return { workspaceId: ctx.workspaceId, userId: ctx.userId, role: ctx.isAdmin ? "admin" : "member", by: "assistant" };
+}
+
+const sectionsInput = z.object(Object.fromEntries(SECTION_KEYS.map((k) => [k, z.string().max(6000).nullish()]))).partial();
+
+function cleanSections(raw: Record<string, string | null | undefined> | null | undefined): Sections {
+  const out: Sections = {};
+  if (!raw) return out;
+  for (const k of SECTION_KEYS) {
+    const v = raw[k];
+    if (typeof v === "string") out[k] = v.trim();
+  }
+  return out;
+}
+
+async function proposalSummary(workspaceId: string, id: string) {
+  const p = await proposals.getProposal(workspaceId, id);
+  if (!p) return null;
+  const t = proposalTotals(p.items);
+  return {
+    id: p.id,
+    label: proposalLabel(p.number, p.version),
+    status: p.status,
+    lead: { id: p.lead.id, company: p.lead.company, stage: p.lead.stage },
+    currency: p.currency,
+    valid_until: p.validUntil?.toISOString().slice(0, 10) ?? null,
+    sent_at: p.sentAt?.toISOString().slice(0, 10) ?? null,
+    decline_reason: p.declineReason,
+    created_by: p.creator?.name ?? null,
+    client_link: shareState(p) === "ok" ? `/p/${p.shareToken}` : `not shared (${shareState(p)})`,
+    sections: p.sections,
+    items: p.items.map((i) => ({
+      item_id: i.id, name: i.name, billing: i.billing, quantity: i.quantity, unit_price: i.unitPrice,
+      list_price_converted: Math.round(i.listPrice * i.rate), price_is_from: i.priceIsFrom, offer_group: i.offerGroup,
+      adjust_reason: i.adjustReason, approval: i.approval,
+    })),
+    totals: { one_off: t.oneOff, monthly: t.monthly },
+    pdf: `/api/crm/proposals/${p.id}/pdf`,
+  };
+}
 
 const HANDLERS: Record<string, (ctx: ToolCtx, input: unknown) => Promise<ToolOutput>> = {
   async search_leads(ctx, raw) {
@@ -519,7 +649,7 @@ const HANDLERS: Record<string, (ctx: ToolCtx, input: unknown) => Promise<ToolOut
   async list_service_packages(ctx) {
     const p = await prisma.servicePackage.findMany({
       where: { workspaceId: ctx.workspaceId, archivedAt: null },
-      select: { id: true, name: true, description: true, price: true, unit: true },
+      select: PKG_SELECT,
       orderBy: { name: "asc" },
     });
     return { result: p };
@@ -532,15 +662,42 @@ const HANDLERS: Record<string, (ctx: ToolCtx, input: unknown) => Promise<ToolOut
       description: nul(str(1000)),
       price: z.number().int().min(0).max(999_999_999),
       unit: nul(str(40)),
+      currency: z.enum(["USD", "SLE", "EUR", "GBP"]).nullish(),
+      billing: z.enum(["one_off", "monthly"]).nullish(),
+      price_is_from: z.boolean().nullish(),
+      offer_group: str(60).nullish(),
+      offer_limit: z.number().int().min(1).max(9999).nullish(),
+      regular_price: z.number().int().min(0).max(999_999_999).nullish(),
+      regular_after_months: z.number().int().min(1).max(120).nullish(),
       confirmed: z.boolean(),
     }).parse(raw);
     if (!ctx.isAdmin) return { result: { error: "Only workspace admins can change service packages." } };
     if (!i.confirmed) return { result: { error: "Show the user the exact package and get their yes first, then call again with confirmed=true." } };
-    const data = { name: i.name.trim(), description: blank(i.description), price: i.price, unit: blank(i.unit) };
+    const data: {
+      name: string; description: string | null; price: number; unit: string | null;
+      currency?: string; billing?: string; priceIsFrom?: boolean; offerGroup?: string | null; offerLimit?: number | null; regularPrice?: number | null; regularAfterMonths?: number | null;
+    } = { name: i.name.trim(), description: blank(i.description), price: i.price, unit: blank(i.unit) };
+    if (i.currency) data.currency = i.currency;
+    if (i.billing) data.billing = i.billing;
+    if (i.price_is_from != null) data.priceIsFrom = i.price_is_from;
+    if (i.offer_group !== undefined && i.offer_group !== null) {
+      data.offerGroup = blank(i.offer_group);
+      if (!data.offerGroup) {
+        data.offerLimit = null;
+        data.regularPrice = null;
+        data.regularAfterMonths = null;
+      }
+    }
+    if (data.offerGroup) {
+      if (i.offer_limit == null) return { result: { error: "An offer group needs offer_limit (number of slots)." } };
+      data.offerLimit = i.offer_limit;
+    }
+    if (i.regular_price != null) data.regularPrice = i.regular_price;
+    if (i.regular_after_months != null) data.regularAfterMonths = i.regular_after_months;
     if (i.package_id) {
       const before = await prisma.servicePackage.findFirst({
         where: { id: i.package_id, workspaceId: ctx.workspaceId },
-        select: { id: true, name: true, description: true, price: true, unit: true },
+        select: PKG_SELECT,
       });
       if (!before) return { result: { error: "Package not found. Use list_service_packages for ids." } };
       await prisma.servicePackage.update({ where: { id: before.id }, data });
@@ -559,6 +716,144 @@ const HANDLERS: Record<string, (ctx: ToolCtx, input: unknown) => Promise<ToolOut
     const label = `Added package: ${data.name}`;
     const undoId = await record(ctx, "package_created", label, created.id);
     return { result: { ok: true, id: created.id }, actions: [{ label, href: "/crm/packages", undoId }] };
+  },
+
+  async list_proposals(ctx, raw) {
+    const i = z.object({ lead_id: nul(z.string()) }).parse(raw);
+    const ps = await proposals.listProposals(ctx.workspaceId, i.lead_id ?? undefined);
+    return {
+      result: ps.slice(0, 50).map((p) => {
+        const t = proposalTotals(p.items);
+        return {
+          id: p.id, label: proposalLabel(p.number, p.version), status: p.status, company: p.lead.company, lead_id: p.leadId,
+          currency: p.currency, one_off: t.oneOff, monthly: t.monthly,
+          pending_approvals: p.items.filter((x) => x.approval === "pending").length,
+          valid_until: p.validUntil?.toISOString().slice(0, 10) ?? null,
+        };
+      }),
+    };
+  },
+
+  async get_proposal(ctx, raw) {
+    const i = z.object({ proposal_id: z.string() }).parse(raw);
+    const s = await proposalSummary(ctx.workspaceId, i.proposal_id);
+    return { result: s ?? { error: "Proposal not found. Use list_proposals for ids." } };
+  },
+
+  async create_proposal_draft(ctx, raw) {
+    const i = z.object({
+      lead_id: z.string(),
+      currency: z.enum(["USD", "SLE", "EUR", "GBP"]).nullish(),
+      valid_days: z.number().int().min(1).max(365).nullish(),
+      package_ids: z.array(z.string()).max(20),
+      exchange_rate: z.number().positive().max(1e7).nullish(),
+      sections: sectionsInput.nullish(),
+    }).parse(raw);
+    const c = svcCtx(ctx);
+    const created = await proposals.createProposal(c, i.lead_id, { currency: i.currency ?? undefined, validDays: i.valid_days ?? undefined });
+    if (!created.ok) return { result: { error: created.error } };
+    const id = created.data.id;
+    const problems: string[] = [];
+    for (const pkg of i.package_ids) {
+      const r = await proposals.addItem(c, id, pkg, i.exchange_rate ?? null);
+      if (!r.ok) problems.push(`${pkg}: ${r.error}`);
+    }
+    const sections = cleanSections(i.sections);
+    if (Object.keys(sections).length) {
+      const r = await proposals.updateProposal(c, id, { sections });
+      if (!r.ok) problems.push(`sections: ${r.error}`);
+    }
+    const label = `Drafted proposal ${created.data.label}`;
+    return {
+      result: { ok: true, ...(await proposalSummary(ctx.workspaceId, id)), problems },
+      actions: [{ label, href: proposalHref(id), undoId: created.data.undoId }],
+    };
+  },
+
+  async update_proposal(ctx, raw) {
+    const i = z.object({
+      proposal_id: z.string(),
+      sections: sectionsInput.nullish(),
+      valid_until: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish(),
+      add_package_ids: z.array(z.string()).max(20).nullish(),
+      exchange_rate: z.number().positive().max(1e7).nullish(),
+      remove_item_ids: z.array(z.string()).max(50).nullish(),
+      line_changes: z.array(z.object({
+        item_id: z.string(),
+        quantity: z.number().int().min(1).max(1000).nullish(),
+        unit_price: z.number().int().min(0).max(999_999_999).nullish(),
+        reason: str(500).nullish(),
+      })).max(50).nullish(),
+      confirmed: z.boolean(),
+    }).parse(raw);
+    const changes = i.line_changes ?? [];
+    if (changes.some((l) => l.unit_price != null) && !i.confirmed) {
+      return { result: { error: "Show the user each price change (line, old → new, reason) and get their yes first, then call again with confirmed=true." } };
+    }
+    const c = svcCtx(ctx);
+    const current = await proposals.getProposal(ctx.workspaceId, i.proposal_id);
+    if (!current) return { result: { error: "Proposal not found." } };
+    if (current.status !== "draft") return { result: { error: "This proposal has been sent, so it's locked. The user can create a new version from the proposal screen." } };
+    const actions: ToolAction[] = [];
+    const problems: string[] = [];
+    const lbl = proposalLabel(current.number, current.version);
+
+    const sections = cleanSections(i.sections);
+    const patch: { sections?: Sections; validUntil?: string } = {};
+    if (Object.keys(sections).length) patch.sections = { ...((current.sections ?? {}) as Sections), ...sections };
+    if (i.valid_until) patch.validUntil = i.valid_until;
+    if (patch.sections || patch.validUntil) {
+      const r = await proposals.updateProposal(c, i.proposal_id, patch);
+      if (!r.ok) problems.push(r.error);
+      else if (r.data.undoId) actions.push({ label: `Updated ${lbl}`, href: proposalHref(i.proposal_id), undoId: r.data.undoId });
+    }
+    for (const pkg of i.add_package_ids ?? []) {
+      const r = await proposals.addItem(c, i.proposal_id, pkg, i.exchange_rate ?? null);
+      if (!r.ok) problems.push(`add ${pkg}: ${r.error}`);
+      else actions.push({ label: `Added a package to ${lbl}`, href: proposalHref(i.proposal_id), undoId: r.data.undoId });
+    }
+    for (const l of changes) {
+      const r = await proposals.updateItem(c, l.item_id, {
+        ...(l.quantity != null ? { quantity: l.quantity } : {}),
+        ...(l.unit_price != null ? { unitPrice: l.unit_price } : {}),
+        reason: l.reason ?? null,
+      });
+      if (!r.ok) problems.push(`line ${l.item_id}: ${r.error}`);
+      else {
+        actions.push({ label: `Changed a line on ${lbl}${r.data.approval === "pending" ? " (needs admin approval)" : ""}`, href: proposalHref(i.proposal_id), undoId: r.data.undoId });
+      }
+    }
+    for (const id of i.remove_item_ids ?? []) {
+      const r = await proposals.removeItem(c, id);
+      if (!r.ok) problems.push(`remove ${id}: ${r.error}`);
+    }
+    return {
+      result: { ok: problems.length === 0, problems, proposal: await proposalSummary(ctx.workspaceId, i.proposal_id) },
+      actions: actions.length ? actions.slice(0, 6) : [{ label: `Open ${lbl}`, href: proposalHref(i.proposal_id) }],
+    };
+  },
+
+  async mark_proposal_status(ctx, raw) {
+    const i = z.object({
+      proposal_id: z.string(),
+      status: z.enum(["sent", "accepted", "declined", "expired"]),
+      reason: str(500).nullish(),
+      mark_won: z.boolean().nullish(),
+      confirmed: z.boolean(),
+    }).parse(raw);
+    if (!i.confirmed) return { result: { error: "Confirm with the user first (which proposal, new status, and the lead stage change), then call again with confirmed=true." } };
+    if (i.status === "declined" && !(i.reason && i.reason.trim().length >= 3)) return { result: { error: "Ask the user why it was declined." } };
+    const r = await proposals.setStatus(svcCtx(ctx), i.proposal_id, i.status, { reason: i.reason ?? null, markWon: Boolean(i.mark_won) });
+    if (!r.ok) return { result: { error: r.error } };
+    const s = await proposalSummary(ctx.workspaceId, i.proposal_id);
+    const label = `Marked ${s?.label ?? "proposal"} ${i.status}${r.data.stage ? ` · lead moved to ${r.data.stage}` : ""}`;
+    return {
+      result: {
+        ok: true, lead_stage: r.data.stage, offer_warnings: r.data.offerWarnings,
+        note: i.status === "declined" ? "The lead was not moved to Lost. Ask the user if they want that." : undefined,
+      },
+      actions: [{ label, href: proposalHref(i.proposal_id), undoId: r.data.undoId }],
+    };
   },
 
   async save_lead_brief(ctx, raw) {

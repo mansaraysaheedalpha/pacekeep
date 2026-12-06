@@ -6,6 +6,7 @@ import {
   CalendarClock,
   CheckCircle2,
   ChevronRight,
+  FileText,
   FolderKanban,
   ListChecks,
   Plus,
@@ -159,9 +160,11 @@ export function TodayScreen({
   userName,
   unreadCount,
   data,
+  approvals = [],
   tools,
   now = new Date(),
 }: {
+  approvals?: { id: string; label: string; company: string; lines: number }[];
   workspaceName: string;
   userName: string;
   unreadCount: number;
@@ -175,6 +178,16 @@ export function TodayScreen({
 
   // One prioritised list: problems first, then what's due today.
   const rows: Row[] = [
+    ...approvals.map(
+      (a): Row => ({
+        key: `p-${a.id}`,
+        href: `/crm/proposals/${a.id}`,
+        icon: <FileText className="h-4 w-4" />,
+        title: `${a.company} · ${a.label}`,
+        detail: `Price change${a.lines === 1 ? "" : "s"} waiting for your approval`,
+        tone: "warn",
+      }),
+    ),
     ...data.overdueTasks.map((t) => taskRow(t, "overdue")),
     ...data.followUpsDue.map((l) => leadRow(l, "due")),
     ...data.blockedTasks.map((t) => taskRow(t, "blocked")),
@@ -182,7 +195,7 @@ export function TodayScreen({
     ...data.dueTodayFollowUps.map((l) => leadRow(l, "today")),
     ...data.goingCold.map((l) => leadRow(l, "cold")),
   ];
-  const urgent = data.overdueTasks.length + data.followUpsDue.length + data.blockedTasks.length;
+  const urgent = approvals.length + data.overdueTasks.length + data.followUpsDue.length + data.blockedTasks.length;
   const w = data.week;
   const c = data.company;
 
