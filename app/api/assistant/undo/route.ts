@@ -250,6 +250,59 @@ export async function POST(req: Request) {
       message = "Status change undone.";
       break;
     }
+    case "agreement_created": {
+      const ag = await prisma.agreement.findFirst({ where: { id: a.targetId, workspaceId: ws }, select: { status: true } });
+      if (ag && ag.status !== "draft") {
+        return NextResponse.json({ error: "That agreement has been sent or signed since, so it wasn't removed." }, { status: 409 });
+      }
+      await prisma.agreement.deleteMany({ where: { id: a.targetId, workspaceId: ws, status: "draft" } });
+      message = "Agreement removed.";
+      break;
+    }
+    case "agreement_updated": {
+      const ag = await prisma.agreement.findFirst({ where: { id: a.targetId, workspaceId: ws } });
+      if (!ag) return NextResponse.json({ error: "That agreement no longer exists." }, { status: 404 });
+      if (ag.status !== "draft") return NextResponse.json({ error: "That agreement has been sent since." }, { status: 409 });
+      const data: Prisma.AgreementUpdateInput = {};
+      if ("clauses" in before) data.clauses = before.clauses as Prisma.InputJsonValue;
+      if ("mergeValues" in before) data.mergeValues = before.mergeValues as Prisma.InputJsonValue;
+      if ("effectiveDate" in before) data.effectiveDate = asDate(before.effectiveDate) ?? null;
+      if ("startDate" in before) data.startDate = asDate(before.startDate) ?? null;
+      await prisma.agreement.update({ where: { id: ag.id }, data });
+      message = "Agreement restored.";
+      break;
+    }
+    case "agreement_status": {
+      const ag = await prisma.agreement.findFirst({ where: { id: a.targetId, workspaceId: ws }, include: { lead: { select: { id: true, stage: true } } } });
+      if (!ag) return NextResponse.json({ error: "That agreement no longer exists." }, { status: 404 });
+      if (ag.status !== after.status) {
+        return NextResponse.json({ error: "The agreement's status has changed since, so this wasn't undone." }, { status: 409 });
+      }
+      const ops: Prisma.PrismaPromise<unknown>[] = [
+        prisma.agreement.update({
+          where: { id: ag.id },
+          data: {
+            status: String(before.status),
+            sentAt: asDate(before.sentAt) ?? null,
+            signedAt: asDate(before.signedAt) ?? null,
+            signedById: (before.signedById as string | null) ?? null,
+            signedNote: (before.signedNote as string | null) ?? null,
+            cancelledAt: asDate(before.cancelledAt) ?? null,
+            cancelReason: (before.cancelReason as string | null) ?? null,
+          },
+        }),
+        prisma.leadActivity.deleteMany({ where: { id: { in: (after.activityIds as string[]) ?? [] }, workspaceId: ws } }),
+      ];
+      if (before.leadStage && after.leadStage !== before.leadStage) {
+        if (ag.lead.stage === after.leadStage) {
+          const back = String(before.leadStage);
+          ops.push(prisma.lead.update({ where: { id: ag.lead.id }, data: { stage: back as Prisma.LeadUpdateInput["stage"], closedAt: back === "won" || back === "lost" ? undefined : null } }));
+        } else skipped.push("lead stage");
+      }
+      await prisma.$transaction(ops);
+      message = "Status change undone.";
+      break;
+    }
     default:
       return NextResponse.json({ error: "This change can't be undone." }, { status: 400 });
   }
@@ -259,6 +312,7 @@ export async function POST(req: Request) {
   revalidatePath("/settings/company-facts");
   revalidatePath("/crm/packages");
   revalidatePath("/crm/proposals", "layout");
+  revalidatePath("/crm/agreements", "layout");
   if (skipped.length) message = `Undone, except ${skipped.join(", ")}, which changed since.`;
   return NextResponse.json({ ok: true, message });
 }

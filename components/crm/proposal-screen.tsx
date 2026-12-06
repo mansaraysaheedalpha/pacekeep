@@ -18,6 +18,8 @@ import {
   updateProposalAction,
   updateProposalItemAction,
 } from "@/app/_actions/proposals";
+import { createAgreementAction } from "@/app/_actions/agreements";
+import { agreementLabel } from "@/lib/agreements/logic";
 import { formatMoney } from "@/lib/crm/constants";
 import {
   checkPrice,
@@ -96,6 +98,8 @@ export function ProposalScreen({
   offers,
   canManage,
   canApprove,
+  templates = [],
+  agreements = [],
 }: {
   proposal: Proposal;
   versions: { id: string; version: number; status: string }[];
@@ -103,6 +107,8 @@ export function ProposalScreen({
   offers: { group: string; limit: number; used: number; left: number }[];
   canManage: boolean;
   canApprove: boolean;
+  templates?: { id: string; name: string; version: number }[];
+  agreements?: { id: string; number: number; status: string }[];
 }) {
   const router = useRouter();
   const editable = canManage && isEditable(p.status);
@@ -118,6 +124,9 @@ export function ProposalScreen({
   const [statusSheet, setStatusSheet] = useState<null | "sent" | "accepted" | "declined">(null);
   const [declineReason, setDeclineReason] = useState("");
   const [markWon, setMarkWon] = useState(false);
+  const [agreeOpen, setAgreeOpen] = useState(false);
+  const [templateId, setTemplateId] = useState(templates[0]?.id ?? "");
+  const [effective, setEffective] = useState(() => new Date().toISOString().slice(0, 10));
   const [lastUndo, setLastUndo] = useState<{ id: string; label: string } | null>(null);
 
   useEffect(() => {
@@ -462,6 +471,10 @@ export function ProposalScreen({
                 Expired
               </Button>
             </>
+          ) : p.status === "accepted" ? (
+            <Button className="flex-1" disabled={busy} onClick={() => setAgreeOpen(true)}>
+              Create agreement
+            </Button>
           ) : null}
           {p.status !== "draft" && !versions.some((v) => v.status === "draft") ? (
             <Button
@@ -477,6 +490,61 @@ export function ProposalScreen({
           ) : null}
         </div>
       ) : null}
+
+      {agreements.length ? (
+        <section className="mx-5 mt-4 rounded-xl border border-gray-200 bg-white p-3 text-sm">
+          <p className="text-xs text-gray-500">Agreements from this proposal</p>
+          <ul className="mt-1 space-y-1">
+            {agreements.map((a) => (
+              <li key={a.id}>
+                <Link href={`/crm/agreements/${a.id}`} className="text-[#2E7D45] underline">
+                  {agreementLabel(a.number)}
+                </Link>{" "}
+                <span className="text-gray-500">({a.status})</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
+      <Sheet open={agreeOpen} onClose={() => setAgreeOpen(false)} title="Create agreement">
+        {templates.length === 0 ? (
+          <p className="text-sm text-gray-600">No published agreement template yet. An admin can set one up in Settings → Agreement templates.</p>
+        ) : (
+          <div className="space-y-3 text-sm text-gray-700">
+            <label className="block">
+              <span>Template</span>
+              <select value={templateId} onChange={(e) => setTemplateId(e.target.value)} className="mt-1 h-11 w-full rounded-md border border-gray-300 bg-white px-2 text-base">
+                {templates.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name} (v{t.version})
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block">
+              <span>Effective date</span>
+              <input type="date" value={effective} onChange={(e) => setEffective(e.target.value)} className="mt-1 h-11 w-full rounded-md border border-gray-300 px-2 text-base" />
+            </label>
+            <p className="text-xs text-gray-500">Client, prices and company details are filled in from this proposal and your letterhead. You can review everything before sending.</p>
+            <div className="flex gap-2">
+              <Button variant="ghost" className="flex-1" onClick={() => setAgreeOpen(false)}>
+                Cancel
+              </Button>
+              <Button
+                className="flex-1"
+                disabled={busy || !templateId}
+                onClick={async () => {
+                  const d = await run(() => createAgreementAction(p.id, templateId, effective || null));
+                  if (d) router.push(`/crm/agreements/${d.id}`);
+                }}
+              >
+                Create draft
+              </Button>
+            </div>
+          </div>
+        )}
+      </Sheet>
 
       <Sheet open={addOpen} onClose={() => setAddOpen(false)} title="Add a package">
         {packages.length === 0 ? (

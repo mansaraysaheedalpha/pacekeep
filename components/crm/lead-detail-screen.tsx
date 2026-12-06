@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { ArrowLeft, FileText, FolderKanban, Mail, MessageCircle, Pencil, Phone, Plus, Search, Sparkles, Trash2 } from "lucide-react";
 import { AssistantButton, askAssistant } from "./assistant-button";
 import { ProposalsSection, type ProposalSummary } from "./proposals-section";
+import { AgreementsSection, type AgreementSummary } from "./agreements-section";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -95,6 +96,7 @@ export function LeadDetailScreen({
   canDelete,
   quotes,
   proposals,
+  agreements = [],
   teams,
   templateContext,
 }: {
@@ -104,6 +106,7 @@ export function LeadDetailScreen({
   canDelete: boolean;
   quotes: ClientQuoteSummary[];
   proposals: ProposalSummary[];
+  agreements?: AgreementSummary[];
   teams: { id: string; name: string }[];
   templateContext: TemplateContext;
 }) {
@@ -288,6 +291,8 @@ export function LeadDetailScreen({
       ) : null}
 
       <ProposalsSection leadId={lead.id} proposals={proposals} />
+
+      <AgreementsSection agreements={agreements} hasAccepted={proposals.some((p) => p.status === "accepted")} />
 
       <section className="mt-5 px-5">
         <div className="mb-2 flex items-center justify-between">
