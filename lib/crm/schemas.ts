@@ -101,7 +101,7 @@ export const quoteSchema = z.object({
   items: z
     .array(
       z.object({
-        description: z.string().trim().min(1, "Each line needs a description.").max(300),
+        description: z.string().trim().min(1, "Each line needs a description.").max(1000, "Keep each line under 1,000 characters."),
         quantity: z.number().int().min(1).max(100_000),
         unitPrice: z.number().int().min(0).max(999_999_999),
       }),
