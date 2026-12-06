@@ -34,11 +34,21 @@ export const websiteLeadSchema = z.object({
       return Number.isNaN(d.getTime()) ? null : d;
     }),
   sourceUrl: optText(2000),
+  pkCode: optText(64),
+  utmSource: optText(160),
+  utmMedium: optText(160),
+  utmCampaign: optText(160),
+  utmContent: optText(160),
+  utmTerm: optText(160),
+  landingUrl: optText(2000),
+  selfReportedSource: optText(500),
 });
 
 export type WebsiteLeadInput = z.output<typeof websiteLeadSchema>;
 
-export type ParsedWebsiteLead = {
+export type ParsedWebsiteLead = Partial<Pick<WebsiteLeadInput,
+  "pkCode" | "utmSource" | "utmMedium" | "utmCampaign" | "utmContent" | "utmTerm" | "landingUrl" | "selfReportedSource"
+>> & {
   externalId: string;
   name: string;
   email: string;
@@ -72,6 +82,14 @@ export function parseWebsiteLead(
       message: d.message,
       createdAt: d.createdAt,
       sourceUrl: d.sourceUrl,
+      ...(d.pkCode ? { pkCode: d.pkCode } : {}),
+      ...(d.utmSource ? { utmSource: d.utmSource } : {}),
+      ...(d.utmMedium ? { utmMedium: d.utmMedium } : {}),
+      ...(d.utmCampaign ? { utmCampaign: d.utmCampaign } : {}),
+      ...(d.utmContent ? { utmContent: d.utmContent } : {}),
+      ...(d.utmTerm ? { utmTerm: d.utmTerm } : {}),
+      ...(d.landingUrl ? { landingUrl: d.landingUrl } : {}),
+      ...(d.selfReportedSource ? { selfReportedSource: d.selfReportedSource } : {}),
     },
   };
 }

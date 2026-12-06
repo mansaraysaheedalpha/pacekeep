@@ -7,6 +7,7 @@ import { z } from "zod";
 
 import { proposalAcceptedValue } from "@/lib/crm/deal-value";
 import { prisma } from "@/lib/db/prisma";
+import { lockQualifiedAttribution } from "@/lib/marketing/service";
 import { workspaceCurrency } from "@/lib/workspace-currency-service";
 import type { LeadStageValue } from "@/lib/crm/constants";
 import {
@@ -243,11 +244,14 @@ export async function decideDiscount(ctx: Ctx, itemId: string, approve: boolean)
 
 async function moveLead(ctx: Ctx, lead: { id: string; stage: string }, to: LeadStageValue, note: string) {
   const closing = to === "won" || to === "lost";
-  await prisma.lead.update({ where: { id: lead.id }, data: { stage: to, closedAt: closing ? new Date() : null } });
-  const a = await prisma.leadActivity.create({
-    data: { leadId: lead.id, workspaceId: ctx.workspaceId, userId: ctx.userId, kind: "stage_changed", body: note, payload: { from: lead.stage, to, by: ctx.by ?? "proposal" } },
-    select: { id: true },
-  });
+  const [, , a] = await prisma.$transaction([
+    prisma.lead.update({ where: { id: lead.id, workspaceId: ctx.workspaceId }, data: { stage: to, closedAt: closing ? new Date() : null } }),
+    lockQualifiedAttribution(prisma, ctx.workspaceId, lead.id),
+    prisma.leadActivity.create({
+      data: { leadId: lead.id, workspaceId: ctx.workspaceId, userId: ctx.userId, kind: "stage_changed", body: note, payload: { from: lead.stage, to, by: ctx.by ?? "proposal" } },
+      select: { id: true },
+    }),
+  ]);
   return a.id;
 }
 

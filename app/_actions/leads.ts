@@ -5,6 +5,7 @@ import type { ZodError } from "zod";
 
 import { getCurrentSession } from "@/lib/auth/session";
 import { prisma } from "@/lib/db/prisma";
+import { lockQualifiedAttribution } from "@/lib/marketing/service";
 import {
   deleteLeadSchema,
   importLeadsSchema,
@@ -167,13 +168,14 @@ export async function setLeadStageAction(
   const closing = stage === "won" || stage === "lost";
   await prisma.$transaction([
     prisma.lead.update({
-      where: { id },
+      where: { id, workspaceId: session.workspaceId },
       data: {
         stage,
         closedAt: closing ? current.closedAt ?? new Date() : null,
         lostReason: stage === "lost" ? blank(lostReason) : null,
       },
     }),
+    lockQualifiedAttribution(prisma, session.workspaceId, id),
     prisma.leadActivity.create({
       data: {
         leadId: id,
