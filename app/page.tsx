@@ -7,6 +7,20 @@ import { countUnreadForUser } from "@/lib/db/queries/notifications";
 import { todayUtc } from "@/lib/date";
 import { getTodayData } from "@/lib/db/queries/today";
 import { TodayScreen } from "@/components/home/today-screen";
+import { pendingApprovals } from "@/lib/proposals/service";
+import { proposalLabel } from "@/lib/proposals/logic";
+
+// Discounts waiting for an admin, one row per proposal.
+function groupApprovals(items: Awaited<ReturnType<typeof pendingApprovals>>) {
+  const map = new Map<string, { id: string; label: string; company: string; lines: number }>();
+  for (const i of items) {
+    const p = i.proposal;
+    const row = map.get(p.id) ?? { id: p.id, label: proposalLabel(p.number, p.version), company: p.lead.company, lines: 0 };
+    row.lines++;
+    map.set(p.id, row);
+  }
+  return [...map.values()];
+}
 
 export const metadata: Metadata = { title: "Today" };
 
@@ -20,8 +34,9 @@ export default async function HomePage() {
   const today = todayUtc();
   const monthStart = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1));
 
-  const [today_, workspace, user, unreadCount, taskGroups, myOpenTasks, overdue, openLeads, followUpsDue, wonThisMonth] =
+  const [approvals, today_, workspace, user, unreadCount, taskGroups, myOpenTasks, overdue, openLeads, followUpsDue, wonThisMonth] =
     await Promise.all([
+      session.role === "admin" ? pendingApprovals(ws) : Promise.resolve([]),
       getTodayData({ workspaceId: ws, userId: session.userId, isAdmin: session.role === "admin" }),
       prisma.workspace.findUnique({ where: { id: ws }, select: { name: true } }),
       prisma.user.findUnique({ where: { id: session.userId }, select: { name: true } }),
@@ -48,6 +63,7 @@ export default async function HomePage() {
       userName={user.name}
       unreadCount={unreadCount}
       data={today_}
+      approvals={groupApprovals(approvals)}
       tools={{
         projects: {
           percentDone: total === 0 ? 0 : Math.round((done / total) * 100),

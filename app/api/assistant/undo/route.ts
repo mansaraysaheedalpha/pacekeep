@@ -151,6 +151,17 @@ export async function POST(req: Request) {
           description: (before.description as string | null) ?? null,
           price: Number(before.price),
           unit: (before.unit as string | null) ?? null,
+          ...("currency" in before
+            ? {
+                currency: String(before.currency),
+                billing: String(before.billing),
+                priceIsFrom: Boolean(before.priceIsFrom),
+                offerGroup: (before.offerGroup as string | null) ?? null,
+                offerLimit: (before.offerLimit as number | null) ?? null,
+                regularPrice: (before.regularPrice as number | null) ?? null,
+                regularAfterMonths: (before.regularAfterMonths as number | null) ?? null,
+              }
+            : {}),
         },
       });
       message = "Package restored.";
