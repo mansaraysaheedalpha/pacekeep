@@ -171,7 +171,7 @@ export async function receiveWebsiteLead(
     if (!m) ownerId = null;
   }
 
-  let outcome: { leadId: string; duplicateOf?: string; company: string };
+  let outcome: { leadId: string; duplicateOf?: string; company: string; ownerId: string | null };
   try {
     outcome = await prisma.$transaction(async (tx) => {
       // Claim the external id first: a concurrent retry fails here (P2002)
@@ -190,7 +190,7 @@ export async function receiveWebsiteLead(
             { company: { equals: e.company, mode: "insensitive" } },
           ],
         },
-        select: { id: true, company: true, email: true },
+        select: { id: true, company: true, email: true, ownerId: true },
         orderBy: { updatedAt: "desc" },
         take: 20,
       });
@@ -210,7 +210,9 @@ export async function receiveWebsiteLead(
         });
         await tx.lead.update({ where: { id: dup.id }, data: { updatedAt: new Date() } });
         await tx.inboundLead.update({ where: { id: mapping.id }, data: { leadId: dup.id, duplicate: true } });
-        return { leadId: dup.id, duplicateOf: dup.id, company: dup.company };
+        // Tell whoever already owns that lead; fall back to the default owner.
+        const owner = candidates.find((c) => c.id === dup.id)?.ownerId ?? ownerId;
+        return { leadId: dup.id, duplicateOf: dup.id, company: dup.company, ownerId: owner };
       }
 
       const lead = await tx.lead.create({
@@ -233,7 +235,7 @@ export async function receiveWebsiteLead(
         ],
       });
       await tx.inboundLead.update({ where: { id: mapping.id }, data: { leadId: lead.id } });
-      return { leadId: lead.id, company: e.company };
+      return { leadId: lead.id, company: e.company, ownerId };
     });
   } catch (err) {
     if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
@@ -243,7 +245,7 @@ export async function receiveWebsiteLead(
     throw err;
   }
 
-  await notifyEnquiry(workspaceId, ownerId, outcome.leadId, outcome.company, e.topic).catch((err) =>
+  await notifyEnquiry(workspaceId, outcome.ownerId, outcome.leadId, outcome.company, e.topic).catch((err) =>
     console.error("[inbound] notify failed", err),
   );
 
