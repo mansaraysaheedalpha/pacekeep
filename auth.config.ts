@@ -17,7 +17,8 @@ export const authConfig = {
       const isAuthPage = path === "/signin" || path === "/signup";
       // Client share links for proposals are public (the token is the key).
       if (path.startsWith("/p/")) return true;
-      // Inbound lead feed: authenticated by its own bearer key.
+      // Inbound lead feed (website-lead, cal-booking): authenticated by its own
+      // inbound key (bearer header, or ?key= for Cal.com webhooks).
       if (path.startsWith("/api/inbound/")) return true;
 
       if (isAuthPage) {
