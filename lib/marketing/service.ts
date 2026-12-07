@@ -157,6 +157,40 @@ export function getCampaign(workspaceId: string, id: string) {
   return prisma.campaign.findFirst({ where: { workspaceId, id } });
 }
 
+export async function deleteCampaign(ctx: CurrentSession, id: string) {
+  if (ctx.role !== "admin") return fail("Only workspace admins can delete campaigns.");
+  const { workspaceId, userId } = ctx;
+  const reason = "Campaign deleted";
+  return prisma.$transaction(async (tx) => {
+    const [campaign] = await tx.$queryRaw<{ id: string; name: string }[]>`
+      SELECT id, name FROM campaigns WHERE id = ${id} AND workspace_id = ${workspaceId} FOR UPDATE
+    `;
+    if (!campaign) return fail("Campaign not found.");
+
+    const credited = { workspaceId, attributedCampaignId: id };
+    const leads = await tx.lead.findMany({ where: credited, select: { id: true } });
+    if (leads.length) {
+      await tx.attributionChange.createMany({
+        data: leads.map((lead) => ({
+          workspaceId, leadId: lead.id, fromCampaignId: id, fromCampaignName: campaign.name,
+          toCampaignId: null, changedBy: userId, reason,
+        })),
+      });
+      await tx.lead.updateMany({
+        where: credited, data: { attributedCampaignId: null, attributionNote: reason },
+      });
+    }
+    await tx.campaign.delete({ where: { id, workspaceId } });
+    return success(null);
+  }, { isolationLevel: "Serializable" });
+}
+
+export async function deleteCampaignLink(ctx: CurrentSession, campaignId: string, id: string) {
+  if (ctx.role !== "admin") return fail("Only workspace admins can delete tracked links.");
+  const deleted = await prisma.campaignLink.deleteMany({ where: { id, campaignId, workspaceId: ctx.workspaceId } });
+  return deleted.count ? success(null) : fail("Tracked link not found.");
+}
+
 export function listCampaigns(workspaceId: string) {
   return prisma.campaign.findMany({
     where: { workspaceId }, orderBy: { name: "asc" }, select: { id: true, name: true, status: true },

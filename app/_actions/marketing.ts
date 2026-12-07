@@ -1,9 +1,30 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { z } from "zod";
 import { getCurrentSession } from "@/lib/auth/session";
 import { campaignLinkSchema, campaignSchema } from "@/lib/marketing/schemas";
-import { changeAttribution, createCampaignLink, saveCampaign } from "@/lib/marketing/service";
+import { changeAttribution, createCampaignLink, deleteCampaign, deleteCampaignLink, saveCampaign } from "@/lib/marketing/service";
+
+const removalSchema = z.object({
+  campaignId: z.string().min(1).max(100),
+  linkId: z.string().min(1).max(100).optional(),
+  confirmed: z.literal(true),
+});
+
+export async function deleteMarketingAction(raw: unknown) {
+  const session = await getCurrentSession();
+  const parsed = removalSchema.safeParse(raw);
+  if (!parsed.success) return { ok: false as const, error: "Confirm the item before deleting." };
+  const { campaignId, linkId } = parsed.data;
+  const result = linkId ? await deleteCampaignLink(session, campaignId, linkId) : await deleteCampaign(session, campaignId);
+  if (result.ok) {
+    revalidatePath("/marketing");
+    revalidatePath(`/marketing/campaigns/${campaignId}`);
+    revalidatePath("/crm/[id]", "page");
+  }
+  return result;
+}
 
 export async function saveCampaignAction(raw: unknown) {
   const session = await getCurrentSession();

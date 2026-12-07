@@ -1563,6 +1563,7 @@ model Touchpoint {
 }
 
 model AttributionChange {
+  fromCampaignName String? @map("from_campaign_name")
   id             String   @id @default(cuid())
   workspaceId    String   @map("workspace_id")
   leadId         String   @map("lead_id")
