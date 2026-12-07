@@ -476,12 +476,12 @@ export function SettingsScreen({
       </SettingsSection>
 
       {/* Company facts */}
-      <SettingsSection title="Company facts" subtitle="What your team and the AI assistant know about the business.">
+      <SettingsSection title="Company Knowledge" subtitle="Brand, service packages, audiences, plans and rules shared by your team.">
         <Link
           href="/settings/company-facts"
           className="flex items-center justify-between rounded-2xl border border-gray-200 bg-white px-4 py-3 text-sm font-medium text-gray-900 hover:border-[#2E7D45]"
         >
-          {isAdmin ? "Edit company facts" : "View company facts"}
+          Open Company Knowledge
           <span aria-hidden className="text-gray-400">›</span>
         </Link>
       </SettingsSection>

@@ -166,7 +166,7 @@ export function NewTeamTargetSheet({
         reset();
         onClose();
       }}
-      title="New target"
+      title="New project"
     >
       <form onSubmit={onSubmit} className="space-y-4">
         <div>
@@ -301,7 +301,7 @@ export function NewTeamTargetSheet({
             Cancel
           </Button>
           <Button type="submit" className="flex-1" disabled={saving}>
-            {saving ? "Creating…" : "Create target"}
+            {saving ? "Creating…" : "Create project"}
           </Button>
         </div>
       </form>

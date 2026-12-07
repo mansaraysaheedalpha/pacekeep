@@ -8,7 +8,7 @@ import { campaignLinkSchema, campaignSchema } from "@/lib/marketing/schemas";
 import { card, field, primary } from "./styles";
 
 const briefFields = [
-  ["audience", "Audience"],
+  ["audience", "Audience notes"],
   ["message", "Message"],
   ["offer", "Offer"],
   ["callToAction", "Call to action"],
@@ -22,6 +22,8 @@ export type CampaignFormValues = {
   status: (typeof CAMPAIGN_STATUSES)[number];
   ownerId: string;
   targetId?: string | null;
+  marketingPlanId?: string | null;
+  audienceIds?: string[];
   startsOn?: string;
   endsOn?: string;
   budgetAmount?: number | null;
@@ -29,12 +31,14 @@ export type CampaignFormValues = {
 } & Partial<Record<(typeof briefFields)[number][0], string | null>>;
 
 export function CampaignForm({
-  values, members, targets, currency,
+  values, members, targets, currency, plans, audiences,
 }: {
   values: CampaignFormValues;
   members: { id: string; name: string }[];
   targets: { id: string; title: string }[];
   currency: string;
+  plans: { id: string; name: string; archived: boolean }[];
+  audiences: { id: string; name: string; archived: boolean }[];
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
@@ -43,9 +47,10 @@ export function CampaignForm({
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const fields = Object.fromEntries(new FormData(event.currentTarget));
+    const form = new FormData(event.currentTarget);
+    const fields = Object.fromEntries(form);
     const budget = String(fields.budgetAmount).trim();
-    const raw = { ...fields, id: values.id, budgetAmount: budget ? Number(budget) : null };
+    const raw = { ...fields, audienceIds: form.getAll("audienceIds"), id: values.id, budgetAmount: budget ? Number(budget) : null };
     const parsed = campaignSchema.safeParse(raw);
     if (!parsed.success) {
       setMessage(parsed.error.issues[0].message);
@@ -94,12 +99,30 @@ export function CampaignForm({
         <label>Budget amount<input className={field} name="budgetAmount" type="number" min={0} max={2147483647} step={1} defaultValue={values.budgetAmount ?? ""} /></label>
         <label>Budget currency<input className={field} name="budgetCurrency" maxLength={3} placeholder={currency} defaultValue={values.budgetCurrency ?? ""} /></label>
       </div>
-      <label>Business target
+      <label>Business project
         <select className={field} name="targetId" defaultValue={values.targetId ?? ""}>
-          <option value="">No target</option>
+          <option value="">No project</option>
           {targets.map((target) => <option key={target.id} value={target.id}>{target.title}</option>)}
         </select>
       </label>
+      <label>Marketing plan
+        <select className={field} name="marketingPlanId" defaultValue={values.marketingPlanId ?? ""}>
+          <option value="">No plan</option>
+          {plans.filter((plan) => !plan.archived || plan.id === values.marketingPlanId).map((plan) => (
+            <option key={plan.id} value={plan.id}>{plan.name}{plan.archived ? " (archived)" : ""}</option>
+          ))}
+        </select>
+      </label>
+      <fieldset className="min-w-0">
+        <legend>Linked audiences</legend>
+        {audiences.length === 0 && <p className="text-gray-600">No audiences yet.</p>}
+        {audiences.filter((item) => !item.archived || values.audienceIds?.includes(item.id)).map((item) => (
+          <label key={item.id} className="mt-2 flex items-center gap-2 wrap-anywhere">
+            <input type="checkbox" name="audienceIds" value={item.id} defaultChecked={values.audienceIds?.includes(item.id)} />
+            {item.name}{item.archived ? " (archived)" : ""}
+          </label>
+        ))}
+      </fieldset>
       {briefFields.map(([name, label]) => (
         <label key={name}>{label}<textarea className={field} name={name} maxLength={2000} defaultValue={values[name] ?? ""} /></label>
       ))}

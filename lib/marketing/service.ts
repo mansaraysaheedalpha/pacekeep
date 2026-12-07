@@ -11,7 +11,7 @@ import type { z } from "zod";
 const fail = (error: string) => ({ ok: false as const, error });
 const success = <T>(data: T) => ({ ok: true as const, data });
 
-export async function saveCampaign(ctx: CurrentSession, { id, ...data }: z.output<typeof campaignSchema>) {
+export async function saveCampaign(ctx: CurrentSession, { id, audienceIds, ...data }: z.output<typeof campaignSchema>) {
   if (ctx.role !== "admin") return fail("Only workspace admins can edit campaigns.");
   const { workspaceId } = ctx;
   return prisma.$transaction(async (tx) => {
@@ -23,13 +23,29 @@ export async function saveCampaign(ctx: CurrentSession, { id, ...data }: z.outpu
     if (data.targetId && !await tx.target.findFirst({
       where: { workspaceId, id: data.targetId }, select: { id: true },
     })) return fail("Choose a target in this workspace.");
+    if (data.marketingPlanId && !await tx.marketingPlan.findFirst({
+      where: { workspaceId, id: data.marketingPlanId }, select: { id: true },
+    })) return fail("Choose a marketing plan in this workspace.");
+    if (audienceIds?.length) {
+      const count = await tx.audience.count({ where: { workspaceId, id: { in: audienceIds } } });
+      if (count !== audienceIds.length) return fail("Choose audiences in this workspace.");
+    }
 
     if (id) {
       const result = await tx.campaign.updateMany({ where: { id, workspaceId }, data });
-      return result.count ? success({ id }) : fail("Campaign not found.");
+      if (!result.count) return fail("Campaign not found.");
+      if (audienceIds) {
+        await tx.campaignAudience.deleteMany({ where: { campaignId: id, campaign: { workspaceId } } });
+        if (audienceIds.length) await tx.campaignAudience.createMany({
+          data: audienceIds.map((audienceId) => ({ campaignId: id, audienceId })),
+        });
+      }
+      return success({ id });
     }
     const campaign = await tx.campaign.create({
-      data: { ...data, workspaceId, createdBy: ctx.userId }, select: { id: true },
+      data: { ...data, workspaceId, createdBy: ctx.userId, ...(audienceIds?.length
+        ? { audiences: { create: audienceIds.map((audienceId) => ({ audienceId })) } } : {}) },
+      select: { id: true },
     });
     return success(campaign);
   });
@@ -154,7 +170,10 @@ export async function changeAttribution(ctx: CurrentSession, raw: unknown) {
 }
 
 export function getCampaign(workspaceId: string, id: string) {
-  return prisma.campaign.findFirst({ where: { workspaceId, id } });
+  return prisma.campaign.findFirst({
+    where: { workspaceId, id },
+    include: { audiences: { where: { audience: { workspaceId } }, select: { audienceId: true } } },
+  });
 }
 
 export async function deleteCampaign(ctx: CurrentSession, id: string) {
@@ -198,18 +217,22 @@ export function listCampaigns(workspaceId: string) {
 }
 
 export async function campaignFormOptions(workspaceId: string) {
-  const [members, targets, workspace] = await Promise.all([
+  const [members, targets, workspace, plans, audiences] = await Promise.all([
     prisma.workspaceMember.findMany({
       where: { workspaceId }, orderBy: { user: { name: "asc" } },
       select: { userId: true, user: { select: { name: true } } },
     }),
     prisma.target.findMany({ where: { workspaceId }, select: { id: true, title: true }, orderBy: { title: "asc" } }),
     prisma.workspace.findUnique({ where: { id: workspaceId }, select: { defaultCurrency: true } }),
+    prisma.marketingPlan.findMany({ where: { workspaceId }, orderBy: { name: "asc" }, select: { id: true, name: true, status: true } }),
+    prisma.audience.findMany({ where: { workspaceId }, orderBy: { name: "asc" }, select: { id: true, name: true, archivedAt: true } }),
   ]);
   return {
     members: members.map(({ userId, user }) => ({ id: userId, name: user.name })),
     targets,
     currency: workspace?.defaultCurrency ?? "",
+    plans: plans.map(({ id, name, status }) => ({ id, name, archived: status === "archived" })),
+    audiences: audiences.map(({ id, name, archivedAt }) => ({ id, name, archived: archivedAt !== null })),
   };
 }
 
@@ -255,7 +278,8 @@ export async function getLeadSource(workspaceId: string, id: string) {
   };
 }
 
-export async function campaignReport(workspaceId: string, window: FunnelWindow | null, campaignId?: string) {
+export async function campaignReport(workspaceId: string, window: FunnelWindow | null, scope?: string | readonly string[]) {
+  const campaignId = typeof scope === "string" || scope === undefined ? scope : { in: [...scope] };
   const dateFilter = window ?? undefined;
   const credit = { workspaceId, attributedCampaignId: campaignId };
   const enquiryCounts = prisma.touchpoint.groupBy({

@@ -41,6 +41,7 @@ export default async function MarketingPage({
         {role === "admin" && <Link href="/marketing/campaigns/new" className={primary}>Create campaign</Link>}
       </header>
       <nav aria-label="Marketing tools" className="flex flex-wrap gap-4">
+        <Link href="/marketing/strategy" className={textLink}>Strategy</Link>
         <Link href="/marketing/content" className={textLink}>Content</Link>
         <Link href="/marketing/content?tab=queue" className={textLink}>Publishing queue</Link>
         <Link href="/marketing/content?tab=calendar" className={textLink}>Calendar</Link>

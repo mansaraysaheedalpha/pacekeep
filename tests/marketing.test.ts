@@ -167,7 +167,7 @@ describe("campaign permissions and attribution", () => {
     db.workspaceMember.findUnique.mockResolvedValue({ userId: member.userId });
     db.campaign.updateMany.mockResolvedValue({ count: 0 });
     expect(await getCampaign(workspaceId, "foreign")).toBeNull();
-    expect(db.campaign.findFirst).toHaveBeenCalledWith({ where: { workspaceId, id: "foreign" } });
+    expect(db.campaign.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { workspaceId, id: "foreign" } }));
     const data = campaignSchema.parse({
       id: "foreign", name: "Campaign", status: "draft", objective: "Website leads", ownerId: member.userId, budgetAmount: null,
     });

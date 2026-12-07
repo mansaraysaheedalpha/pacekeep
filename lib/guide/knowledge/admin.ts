@@ -11,7 +11,7 @@ The Settings tab. Everyone sees it; most changes need a workspace admin.
 
 - Workspace: name and Workspace language.
 - Members: everyone in the workspace and their role (admin or member). Admins can change roles or remove members.
-- Company facts: what the team and AI know (see that topic).
+- Company Knowledge: brand, service packages, audiences, plans, positioning and rules shared with the team and AI.
 - Quote branding: logo and letterhead used on quotes, proposals, agreements and invoices.
 - Agreement templates (admins only): the clauses for client agreements; some can be locked.
 - Integrations (admins only): Website enquiries. "Generate key", then copy the key straight away ("it won't be shown again") and the Endpoint URL into the website's settings (PACEKEEP_LEADS_KEY, PACEKEEP_LEADS_URL) and redeploy it. Choose the "Default owner for new website leads" (or Unassigned, which notifies all admins). "Regenerate key" or revoke if it leaks; enquiries stop until the website has the new key. Cal.com consultation bookings connect here too once available.

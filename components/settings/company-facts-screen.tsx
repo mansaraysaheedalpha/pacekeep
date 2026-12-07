@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AlertTriangle, ArrowLeft, Check, Pencil, Plus, Trash2 } from "lucide-react";
@@ -43,7 +43,9 @@ function fmtDate(iso: string): string {
 
 type Draft = { id?: string; category: FactCategory; title: string; body: string; review: string };
 
-export function CompanyFactsScreen({ canEdit, facts }: { canEdit: boolean; facts: FactRow[] }) {
+export function CompanyFactsScreen({ canEdit, facts, sources }: {
+  canEdit: boolean; facts: FactRow[]; sources?: ReactNode;
+}) {
   const router = useRouter();
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
@@ -84,7 +86,7 @@ export function CompanyFactsScreen({ canEdit, facts }: { canEdit: boolean; facts
         reviewInDays: draft.review ? Number(draft.review) : null,
       });
       if (!res.ok) return setError(res.error);
-      showToast({ kind: "success", message: "Fact saved." });
+      showToast({ kind: "success", message: "Entry saved." });
       setDraft(null);
       router.refresh();
     } catch {
@@ -124,11 +126,10 @@ export function CompanyFactsScreen({ canEdit, facts }: { canEdit: boolean; facts
         <Link href="/settings" aria-label="Back to settings" className="grid h-9 w-9 place-items-center rounded-full hover:bg-gray-100">
           <ArrowLeft className="h-5 w-5" />
         </Link>
-        <h1 className="text-xl font-semibold text-gray-900">Company facts</h1>
+        <h1 className="text-xl font-semibold text-gray-900">Company Knowledge</h1>
       </header>
       <p className="mt-1 px-5 text-sm text-gray-600">
-        What your team and the AI assistant know about the business. Fill in what you can now and add more as the company grows.
-        Facts that change, like goals and prices, get a review date so they don&apos;t go stale.
+        What your team and the AI tools know about your business. Add review dates for information that changes.
       </p>
 
       {stale.length > 0 ? (
@@ -142,6 +143,7 @@ export function CompanyFactsScreen({ canEdit, facts }: { canEdit: boolean; facts
       ) : null}
 
       <div className="mt-4 space-y-5 px-5">
+        {sources}
         {FACT_CATEGORIES.map((c) => {
           const items = facts.filter((f) => categoryInfo(f.category).key === c.key);
           return (
@@ -163,7 +165,7 @@ export function CompanyFactsScreen({ canEdit, facts }: { canEdit: boolean; facts
                   {items.map((f) => {
                     const isStale = isFactStale(f.reviewBy);
                     return (
-                      <li key={f.id} className={`rounded-xl border bg-white px-3 py-2.5 ${isStale ? "border-amber-300" : "border-gray-200"}`}>
+                      <li key={f.id} id={`fact-${f.id}`} className={`scroll-mt-4 rounded-xl border bg-white px-3 py-2.5 wrap-anywhere ${isStale ? "border-amber-300" : "border-gray-200"}`}>
                         <div className="flex items-start gap-2">
                           <p className="min-w-0 flex-1 font-medium text-gray-900">{f.title}</p>
                           {canEdit ? (
@@ -204,7 +206,7 @@ export function CompanyFactsScreen({ canEdit, facts }: { canEdit: boolean; facts
         })}
       </div>
 
-      <Sheet open={draft !== null} onClose={() => setDraft(null)} title={draft?.id ? "Edit fact" : "New fact"}>
+      <Sheet open={draft !== null} onClose={() => setDraft(null)} title={draft?.id ? "Edit entry" : "New entry"}>
         {draft ? (
           <form onSubmit={save} className="space-y-3" noValidate>
             <div>
@@ -267,7 +269,7 @@ export function CompanyFactsScreen({ canEdit, facts }: { canEdit: boolean; facts
                 <Button
                   type="button"
                   variant="ghost"
-                  aria-label="Remove fact"
+                  aria-label="Remove entry"
                   onClick={() => {
                     const f = facts.find((x) => x.id === draft.id);
                     if (f) void remove(f);

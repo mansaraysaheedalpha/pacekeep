@@ -20,8 +20,8 @@ Every change it makes appears under its reply with an Undo button. History keeps
 
 Good asks: "What should I focus on today?", "Prepare me for a discovery meeting with [lead]", "How do I handle 'it's too expensive'?"`,
 
-  "company-facts": `# Company facts
-Settings → Company facts. This is what the team and the AI know about the business, in categories: About us, What we sell, Who we sell to, Why customers choose us, How we talk, Goals right now, Sales rules, Other.
+  "company-facts": `# Company Knowledge
+Settings → Company Knowledge shows the brand, service packages, audiences, positioning, marketing plans, and workspace rules. Marketing → Strategy lets admins manage plan and audience records. Existing customer facts are still editable in Company Knowledge.
 
 Why it matters: every message, proposal and piece of advice the AI writes is based on these facts. It only uses prices from Company facts and service packages.
 

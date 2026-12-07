@@ -53,7 +53,7 @@ Tap a lead to open its page. This is where most of the work happens.
 - Log a touchpoint: pick call, meeting, WhatsApp or email, write what happened ("What happened? What did they ask for?"), and set the Next follow-up date and Next action. Do this after every contact.
 - Move to stage: tap the new stage when the deal moves on.
 - Mark as lost: give the reason (optional, but please do).
-- Won: the page says "Deal won. Hand it over to delivery." and offers "Start delivery project", which creates a target for a team in Projects & Targets.
+- Won: the page says "Deal won. Hand it over to delivery." and offers "Start delivery project", which creates a project for a team in Projects.
 - Sections further down: People, Fit score and Deal Coach, Quotes, Proposals, Agreements, Payments, then Client (on won or signed deals) and Invoices.
 - Timeline: everything that happened, newest first, including changes the AI made.
 - AI shortcuts: "Research this lead and save a brief" and "Draft a WhatsApp message for this lead" open the assistant with that request.

@@ -47,7 +47,8 @@ Stages (each one in real use before the next):
   - Vercel previews share the production database. Production deploys apply migrations, then the separate tester runs the signed-in checklist.
   - Then tell the owner whether it is safe to merge.
 - Website prompt 1b (enquiry campaign tracking) is being built separately in the website repository. Pacekeep's feed ignores unknown fields, so either side can ship first. The full test after both are merged: open the website with ?utm_source=test&pk_c=\<a real link code>, submit an enquiry, and check that the lead's Source panel shows the campaign. Delete the test lead afterwards.
-- Next: write and build prompt 2, then prompt 3, in the same style: files to read first, rules, what to build, tests, definition of done, and what's out of scope.
+- Stage 1 prompt 2 shipped in PR #57. PR #58 added campaign and link deletion so testers can remove their own campaign fixtures through the app.
+- Stage 1 prompt 3 covers the Projects labels, dedicated Marketing Plans and Audiences, their campaign links and results, and read-only strategy records in Company Knowledge. See [the implementation brief](MARKETING_STRATEGY_SLICE.md). The separate tester runs the desktop and mobile checklist after deployment.
 - The Find prospects screen still says "Takes 1–3 minutes. Keep this screen open"; it now runs in the background.
 - New payments still default to SLE instead of the workspace currency.
 - Notifications for assigned targets ignore notification preferences.

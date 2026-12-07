@@ -22,10 +22,10 @@ export async function generateMetadata({
   params: Promise<{ id: string }>;
 }): Promise<Metadata> {
   const session = await getOptionalSession();
-  if (!session) return { title: "Target" };
+  if (!session) return { title: "Project" };
   const { id } = await params;
   const target = await getTargetById(session.workspaceId, id);
-  if (!target) return { title: "Target" };
+  if (!target) return { title: "Project" };
   // Truncate so the title bar doesn't get unwieldy.
   const t = target.title.length > 50 ? `${target.title.slice(0, 47)}…` : target.title;
   return { title: t };

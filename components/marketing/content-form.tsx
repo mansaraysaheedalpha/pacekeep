@@ -3,7 +3,9 @@
 import { useState, useTransition, type FormEvent, type ReactNode } from "react";
 import { marketingContentAction } from "@/app/_actions/marketing-content";
 
-export function ContentForm({ children, className }: { children: ReactNode; className?: string }) {
+export function ContentForm({ children, className, action = marketingContentAction, resetOnSuccess = false }: {
+  children: ReactNode; className?: string; action?: typeof marketingContentAction; resetOnSuccess?: boolean;
+}) {
   const [result, setResult] = useState<Awaited<ReturnType<typeof marketingContentAction>> | null>(null);
   const [pending, start] = useTransition();
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -13,11 +15,11 @@ export function ContentForm({ children, className }: { children: ReactNode; clas
     setResult(null);
     start(async () => {
       try {
-        const outcome = await marketingContentAction(fields);
+        const outcome = await action(fields);
         setResult(outcome);
         const newDraft = fields.get("kind") === "save" && !fields.get("contentId");
         const newPlan = fields.get("kind") === "plan" && !fields.get("publicationId");
-        if (outcome.ok && (newDraft || newPlan)) form.reset();
+        if (outcome.ok && (resetOnSuccess || newDraft || newPlan)) form.reset();
       } catch {
         setResult({ ok: false, error: "Could not save. Refresh and try again." });
       }

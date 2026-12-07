@@ -56,6 +56,8 @@ model User {
   inboundDefaultOwner  InboundSettings[]     @relation("InboundDefaultOwner")
   ownedCampaigns       Campaign[]            @relation("CampaignOwner")
   createdCampaigns     Campaign[]            @relation("CampaignCreator")
+  ownedMarketingPlans  MarketingPlan[]       @relation("MarketingPlanOwner")
+  createdMarketingPlans MarketingPlan[]      @relation("MarketingPlanCreator")
   createdCampaignLinks CampaignLink[]
   createdTouchpoints   Touchpoint[]
   attributionChanges   AttributionChange[]
@@ -64,6 +66,8 @@ model User {
 }
 
 model Workspace {
+  marketingPlans MarketingPlan[]
+  marketingAudiences Audience[]
   marketingPublishingPaused Boolean @default(false) @map("marketing_publishing_paused")
   marketingContent MarketingContent[]
   marketingPublications MarketingPublication[]
@@ -210,6 +214,7 @@ enum TargetCadence {
 }
 
 model Target {
+  marketingPlans MarketingPlanProject[]
   id              String         @id @default(cuid())
   // planId is nullable as of the v2 write path: v1 targets attach to a
   // monthly Plan; v2 targets attach to a Team plus an explicit cadence
@@ -1471,6 +1476,9 @@ enum TouchpointEvidence {
 }
 
 model Campaign {
+  marketingPlanId String? @map("marketing_plan_id")
+  marketingPlan MarketingPlan? @relation(fields: [marketingPlanId], references: [id], onDelete: SetNull)
+  audiences CampaignAudience[]
   content MarketingContent[]
   id             String         @id @default(cuid())
   workspaceId    String         @map("workspace_id")
@@ -1503,6 +1511,7 @@ model Campaign {
   changesTo     AttributionChange[] @relation("AttributionTo")
 
   @@index([workspaceId, status])
+  @@index([workspaceId, marketingPlanId])
   @@map("campaigns")
 }
 
@@ -1571,6 +1580,83 @@ model MarketingApproval {
 
   @@unique([publicationId, revision])
   @@map("marketing_approvals")
+}
+
+enum MarketingPlanStatus {
+  draft
+  active
+  completed
+  archived
+
+  @@map("marketing_plan_status")
+}
+
+model MarketingPlan {
+  id             String              @id @default(cuid())
+  workspaceId    String              @map("workspace_id")
+  name           String
+  periodStart    DateTime            @map("period_start") @db.Date
+  periodEnd      DateTime            @map("period_end") @db.Date
+  status         MarketingPlanStatus @default(draft)
+  objectives     String
+  positioning    String
+  channels       String[]
+  budgetAmount   Int?                @map("budget_amount")
+  budgetCurrency String?             @map("budget_currency")
+  ownerId        String              @map("owner_id")
+  createdBy      String?             @map("created_by")
+  createdAt      DateTime            @default(now()) @map("created_at")
+  updatedAt      DateTime            @updatedAt @map("updated_at")
+  workspace      Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  owner          User                @relation("MarketingPlanOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  creator        User?               @relation("MarketingPlanCreator", fields: [createdBy], references: [id], onDelete: SetNull)
+  campaigns      Campaign[]
+  projects       MarketingPlanProject[]
+
+  @@index([workspaceId, status])
+  @@map("marketing_plans")
+}
+
+model MarketingPlanProject {
+  planId   String        @map("plan_id")
+  targetId String        @map("target_id")
+  plan     MarketingPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+  target   Target        @relation(fields: [targetId], references: [id], onDelete: Cascade)
+
+  @@id([planId, targetId])
+  @@index([targetId])
+  @@map("marketing_plan_projects")
+}
+
+model Audience {
+  id            String             @id @default(cuid())
+  workspaceId   String             @map("workspace_id")
+  name          String
+  industries    String[]
+  businessSize  String             @map("business_size")
+  locations     String[]
+  decisionMaker String             @map("decision_maker")
+  needs         String
+  notes         String
+  archivedAt    DateTime?          @map("archived_at")
+  createdAt     DateTime           @default(now()) @map("created_at")
+  updatedAt     DateTime           @updatedAt @map("updated_at")
+  workspace     Workspace          @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  campaigns     CampaignAudience[]
+
+  @@index([workspaceId, archivedAt])
+  @@map("audiences")
+}
+
+model CampaignAudience {
+  campaignId String   @map("campaign_id")
+  audienceId String   @map("audience_id")
+  campaign   Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  audience   Audience @relation(fields: [audienceId], references: [id], onDelete: Cascade)
+
+  @@id([campaignId, audienceId])
+  @@index([audienceId])
+  @@map("campaign_audiences")
 }
 
 model CampaignLink {

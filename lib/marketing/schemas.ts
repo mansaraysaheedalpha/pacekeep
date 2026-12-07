@@ -16,6 +16,8 @@ export const campaignSchema = z.object({
   status: z.enum(CAMPAIGN_STATUSES),
   ownerId: id,
   targetId: optionalText(100),
+  marketingPlanId: optionalText(100).optional(),
+  audienceIds: z.array(id).max(100).transform((ids) => [...new Set(ids)]).optional(),
   startsOn: date,
   endsOn: date,
   budgetAmount: z.number().int().min(0).max(2_147_483_647).nullable(),

@@ -7,6 +7,11 @@ import { getCurrentSession } from "@/lib/auth/session";
 import { prisma } from "@/lib/db/prisma";
 import { FACT_CATEGORY_KEYS } from "@/lib/company-facts";
 
+function revalidateKnowledge() {
+  revalidatePath("/settings/company-facts");
+  revalidatePath("/marketing/strategy");
+}
+
 // Company facts are read by everyone in the workspace and by its AI
 // agents; only workspace admins change them.
 
@@ -54,7 +59,7 @@ export async function saveCompanyFactAction(raw: SaveCompanyFactInput): Promise<
     if (count >= 300) return { ok: false, error: "That's the limit of 300 facts. Combine or remove some first." };
     id = (await prisma.companyFact.create({ data: { ...data, workspaceId: session.workspaceId }, select: { id: true } })).id;
   }
-  revalidatePath("/settings/company-facts");
+  revalidateKnowledge();
   revalidatePath("/");
   return { ok: true, data: { id } };
 }
@@ -70,7 +75,7 @@ export async function confirmCompanyFactAction(raw: { id: string; reviewInDays: 
     data: { reviewBy: new Date(Date.now() + parsed.data.reviewInDays * DAY_MS), updatedById: session.userId },
   });
   if (res.count === 0) return { ok: false, error: "That fact no longer exists." };
-  revalidatePath("/settings/company-facts");
+  revalidateKnowledge();
   revalidatePath("/");
   return { ok: true, data: null };
 }
@@ -79,7 +84,7 @@ export async function deleteCompanyFactAction(raw: { id: string }): Promise<Resu
   const session = await requireAdmin();
   if (!session) return { ok: false, error: "Only workspace admins can edit company facts." };
   await prisma.companyFact.deleteMany({ where: { id: String(raw.id), workspaceId: session.workspaceId } });
-  revalidatePath("/settings/company-facts");
+  revalidateKnowledge();
   revalidatePath("/");
   return { ok: true, data: null };
 }

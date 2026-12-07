@@ -73,7 +73,7 @@ export function DeleteWorkspaceSheet({
         This will permanently delete{" "}
         <span className="font-semibold text-gray-900">{workspaceName}</span>{" "}
         and its <strong>{counts.targets}</strong>{" "}
-        {counts.targets === 1 ? "target" : "targets"},{" "}
+        {counts.targets === 1 ? "project" : "projects"},{" "}
         <strong>{counts.plans}</strong>{" "}
         {counts.plans === 1 ? "plan" : "plans"}, and{" "}
         <strong>{counts.codes}</strong>{" "}

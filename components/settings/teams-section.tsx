@@ -49,7 +49,7 @@ export function TeamsSection({
           </p>
           <p className="mt-0.5 text-xs text-gray-500">
             {isAdmin
-              ? "Create a team to group members and targets by function (engineering, marketing, ops…)."
+              ? "Create a team to group members and projects by function (engineering, marketing, ops…)."
               : "An admin hasn't created any teams yet."}
           </p>
         </div>
@@ -73,7 +73,7 @@ export function TeamsSection({
                     {t.memberCount === 1 ? "member" : "members"}
                     {" · "}
                     {t.targetCount}{" "}
-                    {t.targetCount === 1 ? "target" : "targets"}
+                    {t.targetCount === 1 ? "project" : "projects"}
                   </p>
                 </div>
                 <ChevronRight className="h-4 w-4 shrink-0 text-gray-400" />

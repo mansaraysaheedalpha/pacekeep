@@ -132,7 +132,7 @@ export function TeamsHome({
                       {t.memberCount === 1 ? "member" : "members"}
                       {" · "}
                       {t.targetCount}{" "}
-                      {t.targetCount === 1 ? "target" : "targets"}
+                      {t.targetCount === 1 ? "project" : "projects"}
                     </p>
                   </div>
                 </div>
