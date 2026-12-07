@@ -7,6 +7,7 @@ import { ArrowLeft, Copy, History, MessageCircle, Plus, RotateCcw, Send, Sparkle
 
 import { showToast } from "@/components/ui/toast";
 import { fetchJob, JobProgress, POLL_MS } from "@/components/ai/job-progress";
+import { splitAssistantCitations } from "@/lib/assistant/citations";
 
 // Floating "Ask" button + full-height chat for the CRM assistant.
 // The open chat lives in sessionStorage (survives moving between CRM
@@ -59,8 +60,13 @@ const LEAD_SUGGESTIONS = [
 const newId = () => crypto.randomUUID().replace(/-/g, "");
 const fresh = (): Saved => ({ id: newId(), title: "", api: [], bubbles: [] });
 
-// Light formatting for replies: **bold** and "# heading" lines become
-// bold text; everything else stays plain. React elements only, no HTML.
+function citationLinks(text: string) {
+  return splitAssistantCitations(text).map((part, index) => part.href
+    ? <Link className="text-[#2E7D45] underline wrap-anywhere" key={index} href={part.href}>{part.text}</Link>
+    : part.text);
+}
+
+// Render the assistant's headings, emphasis and internal knowledge citations.
 function RichText({ text }: { text: string }) {
   const lines = text.split("\n");
   return (
@@ -69,7 +75,7 @@ function RichText({ text }: { text: string }) {
         const heading = /^#{1,6}\s+/.test(line);
         const body = heading ? line.replace(/^#{1,6}\s+/, "") : line;
         const parts = body.split(/(\*\*[^*]+\*\*)/g).map((p, j) =>
-          p.startsWith("**") && p.endsWith("**") && p.length > 4 ? <strong key={j}>{p.slice(2, -2)}</strong> : p,
+          p.startsWith("**") && p.endsWith("**") && p.length > 4 ? <strong key={j}>{citationLinks(p.slice(2, -2))}</strong> : citationLinks(p),
         );
         return (
           <span key={i}>
