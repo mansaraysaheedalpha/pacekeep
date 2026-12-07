@@ -23,7 +23,11 @@ describe("Company Knowledge", () => {
       {
         brand: { legalName: "Test Business", tagline: null, website: null },
         packages: [{ id: "package-a", name: "Starter", description: "Initial setup" }],
-        plans: [{ id: "plan-a", name: "Launch plan", objectives: "Review enquiries monthly.", positioning: "", channels: ["website"] }],
+        plans: [{
+          id: "plan-a", name: "Launch plan", objectives: "Review enquiries monthly.", positioning: "", channels: ["website"],
+          periodStart: new Date("2026-12-01"), periodEnd: new Date("2026-12-31"),
+          budgetAmount: 5000, budgetCurrency: "USD", projects: [{ target: { title: "Launch website" } }],
+        }],
         audiences: [{ id: "audience-a", name: "Retail shops", industries: ["Retail"], businessSize: "", locations: [], decisionMaker: "", needs: "", notes: "" }],
       },
       new Date("2026-12-07"),
@@ -31,6 +35,9 @@ describe("Company Knowledge", () => {
     expect(block).toContain("## Who we sell to\n### Customer note [NEEDS REVIEW]");
     expect(block).toContain("## Active marketing plans\n### Launch plan");
     expect(block).toContain("/marketing/strategy/plan-a");
+    expect(block).toContain("Plan period: 2026-12-01 to 2026-12-31");
+    expect(block).toContain("Budget: USD 5,000");
+    expect(block).toContain("Linked projects: Launch website");
     expect(block).toContain("## Active audiences\n### Retail shops");
     expect(block).toContain("/marketing/strategy#audience-audience-a");
     expect(block).toContain("/settings/company-facts#fact-fact-a");

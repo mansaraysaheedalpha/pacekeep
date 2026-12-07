@@ -3,7 +3,11 @@ import { FACT_CATEGORIES, categoryInfo, isFactStale, knowledgeEntryHref } from "
 type KnowledgeEntry = { id: string; category: string; title: string; body: string; reviewBy: string | null };
 type Brand = { legalName: string | null; tagline: string | null; website: string | null };
 type Package = { id: string; name: string; description: string | null };
-type Plan = { id: string; name: string; objectives: string; positioning: string; channels: string[] };
+type Plan = {
+  id: string; name: string; objectives: string; positioning: string; channels: string[];
+  periodStart: Date; periodEnd: Date; budgetAmount: number | null; budgetCurrency: string | null;
+  projects: { target: { title: string } }[];
+};
 type Audience = { id: string; name: string; industries: string[]; businessSize: string; locations: string[]; decisionMaker: string; needs: string; notes: string };
 
 export function formatCompanyKnowledge(
@@ -35,6 +39,9 @@ export function formatCompanyKnowledge(
     sections.push("## Active marketing plans\n" + plans.map((plan) => [
       `### ${plan.name}`,
       `Reference: /marketing/strategy/${encodeURIComponent(plan.id)}`,
+      `Plan period: ${plan.periodStart.toISOString().slice(0, 10)} to ${plan.periodEnd.toISOString().slice(0, 10)}`,
+      `Budget: ${plan.budgetAmount !== null && plan.budgetCurrency ? `${plan.budgetCurrency} ${plan.budgetAmount.toLocaleString("en-US")}` : "Not set"}`,
+      `Linked projects: ${plan.projects.map(({ target }) => target.title).join(", ") || "None linked"}`,
       `Objectives: ${plan.objectives}`, `Positioning: ${plan.positioning}`, `Channels: ${plan.channels.join(", ")}`,
     ].join("\n")).join("\n\n"));
   }
