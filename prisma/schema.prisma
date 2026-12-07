@@ -1547,9 +1547,7 @@ model MarketingContentVersion {
 }
 
 enum MarketingAssetStatus {
-  uploading
   ready
-  failed
   deleting
 
   @@map("marketing_asset_status")
@@ -1562,7 +1560,7 @@ model MarketingAsset {
   objectKey   String               @unique @map("object_key")
   contentType String               @map("content_type")
   sizeBytes   Int                  @map("size_bytes")
-  status      MarketingAssetStatus @default(uploading)
+  status      MarketingAssetStatus @default(ready)
   uploadedBy  String               @map("uploaded_by")
   createdAt   DateTime             @default(now()) @map("created_at")
   workspace   Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
@@ -1806,4 +1804,19 @@ model AiJob {
   @@index([workspaceId, userId, createdAt])
   @@index([status, updatedAt])
   @@map("ai_jobs")
+}
+
+model MarketingAssetUpload {
+  id          String    @id
+  workspaceId String    @map("workspace_id")
+  uploadedBy  String    @map("uploaded_by")
+  objectKey   String    @unique @map("object_key")
+  name        String
+  contentType String    @map("content_type")
+  sizeBytes   Int       @map("size_bytes")
+  expiresAt   DateTime  @map("expires_at")
+  completedAt DateTime? @map("completed_at")
+
+  @@index([expiresAt, id])
+  @@map("marketing_asset_uploads")
 }

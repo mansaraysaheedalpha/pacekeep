@@ -1,6 +1,9 @@
 import "server-only";
 
-import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { ASSET_PROBE_BYTES, DOWNLOAD_URL_SECONDS, UPLOAD_URL_SECONDS } from "./constants";
+import { assetContentType, assetDisposition } from "./logic";
 
 type Storage = { client: S3Client; bucket: string };
 let storage: Storage | undefined;
@@ -21,20 +24,41 @@ export function r2Storage(): Storage | null {
   return storage;
 }
 
-export function putAsset(storage: Storage, key: string, body: Uint8Array, contentType: string) {
-  return storage.client.send(new PutObjectCommand({
-    Bucket: storage.bucket, Key: key, Body: body, ContentType: contentType, ContentLength: body.byteLength,
-  }), { abortSignal: AbortSignal.timeout(20_000) });
+export function signAssetUpload(storage: Storage, asset: { objectKey: string; contentType: string; sizeBytes: number; name: string }) {
+  return getSignedUrl(storage.client, new PutObjectCommand({
+    Bucket: storage.bucket, Key: asset.objectKey, ContentType: asset.contentType,
+    ContentLength: asset.sizeBytes, IfNoneMatch: "*",
+    ContentDisposition: assetDisposition(asset.name), CacheControl: "private, no-store",
+  }), {
+    expiresIn: UPLOAD_URL_SECONDS,
+    signableHeaders: new Set(["content-type", "content-length", "if-none-match", "content-disposition", "cache-control"]),
+  });
 }
 
-export function fetchAsset(storage: Storage, key: string) {
-  return storage.client.send(new GetObjectCommand({ Bucket: storage.bucket, Key: key }), {
-    abortSignal: AbortSignal.timeout(20_000),
-  });
+export async function verifyAssetUpload(storage: Storage, asset: { objectKey: string; sizeBytes: number; contentType: string }) {
+  const input = { Bucket: storage.bucket, Key: asset.objectKey };
+  const options = { abortSignal: AbortSignal.timeout(15_000) };
+  const metadata = await storage.client.send(new HeadObjectCommand(input), options);
+  if (metadata.ContentLength !== asset.sizeBytes || metadata.ContentType !== asset.contentType || metadata.ContentEncoding || !metadata.ETag) return false;
+  const probeSize = Math.min(ASSET_PROBE_BYTES, asset.sizeBytes);
+  const probe = await storage.client.send(new GetObjectCommand({
+    ...input, Range: `bytes=0-${probeSize - 1}`, IfMatch: metadata.ETag,
+  }), options);
+  if (!probe.Body || probe.ContentLength !== probeSize) {
+    await probe.Body?.transformToWebStream().cancel();
+    return false;
+  }
+  return assetContentType(await probe.Body.transformToByteArray()) === asset.contentType;
+}
+
+export function signAssetDownload(storage: Storage, key: string) {
+  return getSignedUrl(storage.client, new GetObjectCommand({
+    Bucket: storage.bucket, Key: key,
+  }), { expiresIn: DOWNLOAD_URL_SECONDS });
 }
 
 export function removeAsset(storage: Storage, key: string) {
   return storage.client.send(new DeleteObjectCommand({ Bucket: storage.bucket, Key: key }), {
-    abortSignal: AbortSignal.timeout(20_000),
+    abortSignal: AbortSignal.timeout(10_000),
   });
 }

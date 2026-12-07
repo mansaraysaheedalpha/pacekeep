@@ -12,14 +12,14 @@ export default async function MarketingAssetsPage() {
   const session = await getCurrentSession();
   const assets = await listAssets(session);
   const configured = r2Storage() !== null;
-  const statusLabels = { uploading: "Upload in progress", ready: "Ready", failed: "Upload failed", deleting: "Deletion pending" };
+  const statusLabels = { ready: "Ready", deleting: "Deletion pending" };
   return (
     <main id="main" className="mx-auto min-h-screen w-full min-w-0 max-w-screen-sm space-y-4 bg-gray-50 px-5 py-6">
       <Link href="/marketing" className={textLink}>← Marketing</Link>
       <h1 className="text-2xl font-semibold">Assets</h1>
       <section className={`${card} space-y-2`}>
         <h2 className="font-semibold">Upload a private asset</h2>
-        {configured ? <AssetUpload /> : <p className="text-sm text-gray-600">Asset storage is unavailable in this deployment.</p>}
+        {configured ? <AssetUpload workspaceId={session.workspaceId} /> : <p className="text-sm text-gray-600">Asset storage is unavailable in this deployment.</p>}
       </section>
       {assets.length === 0 && <p className="text-sm text-gray-600">No assets yet.</p>}
       <ul className="space-y-2">
