@@ -6,6 +6,7 @@ import { campaignFormOptions, campaignLinks, campaignReport, getCampaign } from 
 import { fullUrl } from "@/lib/marketing/logic";
 import { CampaignForm, CampaignLinkForm, CopyCampaignLink } from "@/components/marketing/campaign-forms";
 import { CampaignMetrics } from "@/components/marketing/results";
+import { DeleteMarketingButton } from "@/components/marketing/delete-marketing-button";
 import { card, textLink } from "@/components/marketing/styles";
 import { STAGE_LABEL } from "@/lib/crm/constants";
 
@@ -29,7 +30,12 @@ export default async function CampaignPage({
   if (active === "brief") {
     const options = await campaignFormOptions(session.workspaceId);
     if (session.role === "admin") {
-      content = <CampaignForm key={id} values={{ ...campaign, startsOn: day(campaign.startsOn), endsOn: day(campaign.endsOn) }} {...options} />;
+      content = (
+        <>
+          <CampaignForm key={id} values={{ ...campaign, startsOn: day(campaign.startsOn), endsOn: day(campaign.endsOn) }} {...options} />
+          <DeleteMarketingButton campaignId={id} />
+        </>
+      );
     } else {
       const details = [
         ["Objective", campaign.objective],
@@ -65,6 +71,7 @@ export default async function CampaignPage({
             <h2 className="font-semibold">{link.label}</h2>
             <p className="text-sm capitalize text-gray-500">{link.channel} · {link._count.touchpoints} {link._count.touchpoints === 1 ? "enquiry" : "enquiries"}</p>
             <CopyCampaignLink url={fullUrl(link)} />
+            {session.role === "admin" && <div className="mt-3"><DeleteMarketingButton campaignId={id} linkId={link.id} /></div>}
           </article>
         ))}
       </div>

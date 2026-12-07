@@ -11,15 +11,17 @@ export const metadata: Metadata = { title: "Marketing" };
 export default async function MarketingPage({
   searchParams,
 }: {
-  searchParams: Promise<{ period?: string; campaign?: string }>;
+  searchParams: Promise<{ period?: string; campaign?: string; archived?: string }>;
 }) {
   const { workspaceId, role } = await getCurrentSession();
-  const { period: requestedPeriod, campaign: requestedCampaign } = await searchParams;
+  const { period: requestedPeriod, campaign: requestedCampaign, archived } = await searchParams;
   const period = requestedPeriod && Object.hasOwn(FUNNEL_PERIODS, requestedPeriod)
     ? requestedPeriod as FunnelPeriod
     : "month";
   const campaigns = await listCampaigns(workspaceId);
-  const selected = campaigns.find(({ id }) => id === requestedCampaign);
+  const includeArchived = archived === "yes";
+  const filterCampaigns = campaigns.filter(({ status }) => includeArchived || status !== "archived");
+  const selected = filterCampaigns.find(({ id }) => id === requestedCampaign);
   const overviewResults = campaignReport(workspaceId, null);
   const [report, overview] = await Promise.all([
     period === "all" && !selected ? overviewResults : campaignReport(workspaceId, funnelWindow(period), selected?.id),
@@ -55,8 +57,12 @@ export default async function MarketingPage({
           <label className="min-w-32 flex-1">Campaign
             <select name="campaign" className={field} defaultValue={selected?.id ?? ""}>
               <option value="">All campaigns</option>
-              {campaigns.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+              {filterCampaigns.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
             </select>
+          </label>
+          <label className="flex w-full items-center gap-2">
+            <input type="checkbox" name="archived" value="yes" defaultChecked={includeArchived} />
+            Include archived campaigns
           </label>
           <button type="submit" className={primary}>Apply</button>
         </form>

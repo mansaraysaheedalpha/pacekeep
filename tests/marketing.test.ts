@@ -4,25 +4,26 @@ import { parseWebsiteLead } from "@/lib/inbound/logic";
 import { receiveWebsiteLead } from "@/lib/inbound/service";
 import { fullUrl, funnelWindow, resolveTouch, summarizeFunnel } from "@/lib/marketing/logic";
 import {
-  campaignReport, changeAttribution, createCampaignLink, getCampaign, lockQualifiedAttribution, saveCampaign,
+  campaignReport, changeAttribution, createCampaignLink, deleteCampaign, deleteCampaignLink, getCampaign, lockQualifiedAttribution, saveCampaign,
 } from "@/lib/marketing/service";
 import { campaignLinkSchema, campaignSchema } from "@/lib/marketing/schemas";
 
 vi.mock("server-only", () => ({}));
 const db = vi.hoisted(() => ({
   $transaction: vi.fn(),
+  $queryRaw: vi.fn(),
   inboundKey: { update: vi.fn() },
   inboundLead: { findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
   inboundSettings: { findUnique: vi.fn() },
   workspaceMember: { findMany: vi.fn(), findUnique: vi.fn() },
   lead: { findFirst: vi.fn(), findMany: vi.fn(), create: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
   leadActivity: { create: vi.fn(), createMany: vi.fn() },
-  campaign: { findFirst: vi.fn(), create: vi.fn(), updateMany: vi.fn() },
-  campaignLink: { findFirst: vi.fn(), create: vi.fn() },
+  campaign: { findFirst: vi.fn(), create: vi.fn(), updateMany: vi.fn(), delete: vi.fn() },
+  campaignLink: { findFirst: vi.fn(), create: vi.fn(), deleteMany: vi.fn() },
   target: { findFirst: vi.fn() },
   touchpoint: { create: vi.fn(), groupBy: vi.fn() },
   payment: { findMany: vi.fn() },
-  attributionChange: { create: vi.fn() },
+  attributionChange: { create: vi.fn(), createMany: vi.fn() },
 }));
 vi.mock("@/lib/db/prisma", () => ({ prisma: db }));
 
@@ -127,6 +128,40 @@ describe("website enquiries", () => {
 });
 
 describe("campaign permissions and attribution", () => {
+  it("lets admins clear credit and audit every affected lead before deleting a campaign", async () => {
+    expect(await deleteCampaign(member, "campaign-a")).toMatchObject({ ok: false });
+    expect(db.$transaction).not.toHaveBeenCalled();
+    db.$queryRaw.mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: "campaign-a", name: "Campaign A" }]);
+    expect(await deleteCampaign(admin, "foreign")).toMatchObject({ ok: false });
+    expect(db.campaign.delete).not.toHaveBeenCalled();
+
+    db.lead.findMany.mockResolvedValue([{ id: "lead-a" }, { id: "lead-b" }]);
+    expect(await deleteCampaign(admin, "campaign-a")).toEqual({ ok: true, data: null });
+    expect(db.$queryRaw).toHaveBeenLastCalledWith(expect.anything(), "campaign-a", workspaceId);
+    const where = { workspaceId, attributedCampaignId: "campaign-a" };
+    expect(db.lead.findMany).toHaveBeenCalledWith({ where, select: { id: true } });
+    expect(db.lead.updateMany).toHaveBeenCalledWith({ where, data: { attributedCampaignId: null, attributionNote: "Campaign deleted" } });
+    expect(db.attributionChange.createMany).toHaveBeenCalledWith({
+      data: ["lead-a", "lead-b"].map((leadId) => ({
+        workspaceId, leadId, fromCampaignId: "campaign-a", fromCampaignName: "Campaign A",
+        toCampaignId: null, changedBy: admin.userId, reason: "Campaign deleted",
+      })),
+    });
+    expect(db.campaign.delete).toHaveBeenCalledWith({ where: { id: "campaign-a", workspaceId } });
+  });
+
+  it("restricts link deletion to admins and checks both the workspace and parent campaign", async () => {
+    expect(await deleteCampaignLink(member, "campaign-a", "link-a")).toMatchObject({ ok: false });
+    expect(db.campaignLink.deleteMany).not.toHaveBeenCalled();
+    db.campaignLink.deleteMany.mockResolvedValueOnce({ count: 0 }).mockResolvedValueOnce({ count: 1 });
+    expect(await deleteCampaignLink(admin, "foreign", "link-a")).toMatchObject({ ok: false });
+    expect(await deleteCampaignLink(admin, "campaign-a", "link-a")).toMatchObject({ ok: true });
+    expect(db.campaignLink.deleteMany).toHaveBeenLastCalledWith({
+      where: { id: "link-a", campaignId: "campaign-a", workspaceId },
+    });
+    expect(db.lead.updateMany).not.toHaveBeenCalled();
+  });
+
   it("scopes campaign reads and writes, and restricts edits to admins", async () => {
     db.campaign.findFirst.mockResolvedValue(null);
     db.workspaceMember.findUnique.mockResolvedValue({ userId: member.userId });
