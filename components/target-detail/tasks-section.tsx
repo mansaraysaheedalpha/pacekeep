@@ -97,8 +97,8 @@ export function TasksSection({
           </p>
           <p className="mt-0.5 text-xs text-gray-500">
             {readOnly
-              ? "This target has no tasks."
-              : "Break the target into small steps you can assign and tick off."}
+              ? "This project has no tasks."
+              : "Break the project into small steps you can assign and tick off."}
           </p>
         </div>
       ) : (

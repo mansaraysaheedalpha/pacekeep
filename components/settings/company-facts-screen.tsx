@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AlertTriangle, ArrowLeft, Check, Pencil, Plus, Trash2 } from "lucide-react";
@@ -16,7 +16,7 @@ import {
   deleteCompanyFactAction,
   saveCompanyFactAction,
 } from "@/app/_actions/company-facts";
-import { FACT_CATEGORIES, categoryInfo, isFactStale, type FactCategory } from "@/lib/company-facts";
+import { FACT_CATEGORIES, STRATEGY_CATEGORIES, categoryInfo, isFactStale, type FactCategory } from "@/lib/company-facts";
 
 export type FactRow = {
   id: string;
@@ -43,13 +43,16 @@ function fmtDate(iso: string): string {
 
 type Draft = { id?: string; category: FactCategory; title: string; body: string; review: string };
 
-export function CompanyFactsScreen({ canEdit, facts }: { canEdit: boolean; facts: FactRow[] }) {
+export function CompanyFactsScreen({ canEdit, facts, strategy = false, sources }: {
+  canEdit: boolean; facts: FactRow[]; strategy?: boolean; sources?: ReactNode;
+}) {
   const router = useRouter();
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const stale = facts.filter((f) => isFactStale(f.reviewBy));
+  const categories = strategy ? STRATEGY_CATEGORIES.map(categoryInfo) : FACT_CATEGORIES;
 
   function openNew(category: FactCategory) {
     const d = categoryInfo(category).reviewDays;
@@ -84,7 +87,7 @@ export function CompanyFactsScreen({ canEdit, facts }: { canEdit: boolean; facts
         reviewInDays: draft.review ? Number(draft.review) : null,
       });
       if (!res.ok) return setError(res.error);
-      showToast({ kind: "success", message: "Fact saved." });
+      showToast({ kind: "success", message: "Entry saved." });
       setDraft(null);
       router.refresh();
     } catch {
@@ -121,14 +124,13 @@ export function CompanyFactsScreen({ canEdit, facts }: { canEdit: boolean; facts
   return (
     <main className="mx-auto w-full min-h-screen max-w-screen-sm bg-gray-50 pb-24">
       <header className="flex items-center gap-2 px-4 pt-5">
-        <Link href="/settings" aria-label="Back to settings" className="grid h-9 w-9 place-items-center rounded-full hover:bg-gray-100">
+        <Link href={strategy ? "/marketing" : "/settings"} aria-label={strategy ? "Back to Marketing" : "Back to settings"} className="grid h-9 w-9 place-items-center rounded-full hover:bg-gray-100">
           <ArrowLeft className="h-5 w-5" />
         </Link>
-        <h1 className="text-xl font-semibold text-gray-900">Company facts</h1>
+        <h1 className="text-xl font-semibold text-gray-900">{strategy ? "Marketing strategy" : "Company Knowledge"}</h1>
       </header>
       <p className="mt-1 px-5 text-sm text-gray-600">
-        What your team and the AI assistant know about the business. Fill in what you can now and add more as the company grows.
-        Facts that change, like goals and prices, get a review date so they don&apos;t go stale.
+        {strategy ? "Plan what to promote, who to reach, and how to measure progress." : "What your team and the AI tools know about your business. Add review dates for information that changes."}
       </p>
 
       {stale.length > 0 ? (
@@ -142,7 +144,8 @@ export function CompanyFactsScreen({ canEdit, facts }: { canEdit: boolean; facts
       ) : null}
 
       <div className="mt-4 space-y-5 px-5">
-        {FACT_CATEGORIES.map((c) => {
+        {sources}
+        {categories.map((c) => {
           const items = facts.filter((f) => categoryInfo(f.category).key === c.key);
           return (
             <section key={c.key} aria-labelledby={`cat-${c.key}`}>
@@ -163,7 +166,7 @@ export function CompanyFactsScreen({ canEdit, facts }: { canEdit: boolean; facts
                   {items.map((f) => {
                     const isStale = isFactStale(f.reviewBy);
                     return (
-                      <li key={f.id} className={`rounded-xl border bg-white px-3 py-2.5 ${isStale ? "border-amber-300" : "border-gray-200"}`}>
+                      <li key={f.id} id={`fact-${f.id}`} className={`scroll-mt-4 rounded-xl border bg-white px-3 py-2.5 wrap-anywhere ${isStale ? "border-amber-300" : "border-gray-200"}`}>
                         <div className="flex items-start gap-2">
                           <p className="min-w-0 flex-1 font-medium text-gray-900">{f.title}</p>
                           {canEdit ? (
@@ -204,7 +207,7 @@ export function CompanyFactsScreen({ canEdit, facts }: { canEdit: boolean; facts
         })}
       </div>
 
-      <Sheet open={draft !== null} onClose={() => setDraft(null)} title={draft?.id ? "Edit fact" : "New fact"}>
+      <Sheet open={draft !== null} onClose={() => setDraft(null)} title={draft?.id ? "Edit entry" : "New entry"}>
         {draft ? (
           <form onSubmit={save} className="space-y-3" noValidate>
             <div>
@@ -215,7 +218,7 @@ export function CompanyFactsScreen({ canEdit, facts }: { canEdit: boolean; facts
                 onChange={(e) => setDraft({ ...draft, category: e.target.value as FactCategory })}
                 className="mt-1 h-11 w-full rounded-md border border-gray-300 bg-white px-3 text-base"
               >
-                {FACT_CATEGORIES.map((c) => (
+                {categories.map((c) => (
                   <option key={c.key} value={c.key}>
                     {c.label}
                   </option>
@@ -229,7 +232,7 @@ export function CompanyFactsScreen({ canEdit, facts }: { canEdit: boolean; facts
                 value={draft.title}
                 maxLength={120}
                 onChange={(e) => setDraft({ ...draft, title: e.target.value })}
-                placeholder="e.g. Website package"
+                placeholder={draft.category === "marketing_plan" ? "e.g. First quarter marketing plan" : draft.category === "customers" ? "e.g. Small retail businesses" : "e.g. Website package"}
                 className="mt-1"
               />
             </div>
@@ -267,7 +270,7 @@ export function CompanyFactsScreen({ canEdit, facts }: { canEdit: boolean; facts
                 <Button
                   type="button"
                   variant="ghost"
-                  aria-label="Remove fact"
+                  aria-label="Remove entry"
                   onClick={() => {
                     const f = facts.find((x) => x.id === draft.id);
                     if (f) void remove(f);

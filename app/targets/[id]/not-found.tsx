@@ -3,9 +3,9 @@ import Link from "next/link";
 export default function TargetNotFound() {
   return (
     <main className="flex min-h-screen flex-col items-center justify-center bg-gray-50 px-6 text-center">
-      <h1 className="text-xl font-semibold text-gray-900">Target not found</h1>
+      <h1 className="text-xl font-semibold text-gray-900">Project not found</h1>
       <p className="mt-2 max-w-sm text-sm text-gray-600">
-        This target doesn&apos;t exist, or it belongs to a different workspace.
+        This project doesn&apos;t exist, or it belongs to a different workspace.
       </p>
       <Link
         href="/projects"

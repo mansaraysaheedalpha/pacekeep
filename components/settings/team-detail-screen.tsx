@@ -256,7 +256,7 @@ export function TeamDetailScreen({
                 {members.length}{" "}
                 {members.length === 1 ? "member" : "members"} ·{" "}
                 {team.targetCount}{" "}
-                {team.targetCount === 1 ? "target" : "targets"}
+                {team.targetCount === 1 ? "project" : "projects"}
                 {isArchived ? (
                   <span className="ml-2 inline-flex items-center rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-600">
                     Archived
@@ -285,7 +285,7 @@ export function TeamDetailScreen({
       <section className="mt-5 px-5">
         <div className="mb-2 flex items-center justify-between">
           <h3 className="text-xs font-semibold uppercase tracking-wide text-gray-500">
-            Targets
+            Projects
           </h3>
           {team.targetCount > recentTargets.length ? (
             <span className="text-xs text-gray-500">
@@ -297,12 +297,12 @@ export function TeamDetailScreen({
           <div className="rounded-2xl border border-dashed border-gray-200 bg-white px-4 py-6 text-center">
             <Target className="mx-auto h-5 w-5 text-gray-400" />
             <p className="mt-2 text-sm font-medium text-gray-900">
-              No targets yet
+              No projects yet
             </p>
             <p className="mt-0.5 text-xs text-gray-500">
               {myCapabilities.canManage && !isArchived
                 ? "Create the first one — set a cadence and a date window."
-                : "An admin hasn't created any targets for this team yet."}
+                : "An admin hasn't created any projects for this team yet."}
             </p>
           </div>
         ) : (
@@ -339,7 +339,7 @@ export function TeamDetailScreen({
           <div className="mt-3">
             <Button size="md" onClick={() => setNewTargetOpen(true)}>
               <Plus className="mr-1 h-4 w-4" />
-              New target
+              New project
             </Button>
           </div>
         ) : null}
@@ -426,7 +426,7 @@ export function TeamDetailScreen({
               </span>
             </span>
             <span className="text-xs text-rose-500">
-              Existing targets stay
+              Existing projects stay
             </span>
           </button>
         </section>
@@ -499,8 +499,7 @@ export function TeamDetailScreen({
               <span className="font-semibold text-gray-900">
                 {firstName(removeConfirmFor.name)}
               </span>{" "}
-              from this team? They&apos;ll keep their workspace membership and
-              any targets they own.
+              from this team? They&apos;ll keep their workspace membership.
             </p>
             <div className="mt-4 flex gap-2">
               <Button
@@ -530,7 +529,7 @@ export function TeamDetailScreen({
       >
         <p className="text-sm text-gray-600">
           The team moves to the archived list under Workspace settings. Existing
-          targets attached to it stay where they are but can no longer be
+          projects attached to it stay where they are but can no longer be
           reassigned to this team.
         </p>
         <div className="mt-4 flex gap-2">

@@ -4,6 +4,7 @@ import Anthropic from "@anthropic-ai/sdk";
 
 import { getOptionalSession } from "@/lib/auth/session";
 import { prisma } from "@/lib/db/prisma";
+import { companyFactsBlock } from "@/lib/assistant/facts";
 import { KNOWLEDGE } from "@/lib/guide/knowledge";
 import { curriculum, isKnownTopic, nextTopic } from "@/lib/guide/logic";
 import { TOPICS, TOOL_LABEL } from "@/lib/guide/topics";
@@ -125,9 +126,10 @@ export async function POST(req: Request) {
   const trimmed = trimHistory(messages);
 
   const where = { workspaceId: session.workspaceId, userId: session.userId };
-  const [user, rows] = await Promise.all([
+  const [user, rows, knowledge] = await Promise.all([
     prisma.user.findUnique({ where: { id: session.userId }, select: { name: true } }),
     prisma.guideProgress.findMany({ where, select: { topicId: true } }),
+    companyFactsBlock(session.workspaceId),
   ]);
   const done = new Set(rows.map((r) => r.topicId));
 
@@ -145,6 +147,7 @@ export async function POST(req: Request) {
     { type: "text", text: BASE_PROMPT },
     { type: "text", text: `Curriculum (in teaching order):\n${manifest}`, cache_control: { type: "ephemeral" } },
     { type: "text", text: learnerState() },
+    { type: "text", text: knowledge },
   ];
 
   const client = new Anthropic({ maxRetries: 1 });

@@ -552,7 +552,7 @@ export function TargetDetailScreen({
       <Sheet
         open={optionsOpen}
         onClose={() => setOptionsOpen(false)}
-        title="Target options"
+        title="Project options"
       >
         <ul className="space-y-1">
           <li>
@@ -564,7 +564,7 @@ export function TargetDetailScreen({
               }}
               className="flex w-full items-center rounded-lg px-3 py-3 text-left text-sm font-medium text-rose-700 hover:bg-rose-50"
             >
-              Delete target
+              Delete project
             </button>
           </li>
         </ul>
@@ -573,10 +573,10 @@ export function TargetDetailScreen({
       <Sheet
         open={confirmDeleteOpen}
         onClose={() => setConfirmDeleteOpen(false)}
-        title="Delete target?"
+        title="Delete project?"
       >
         <p className="text-sm text-gray-600">
-          This removes the target and its activity history. It can&apos;t be undone.
+          This removes the project and its activity history. It can&apos;t be undone.
         </p>
         <div className="mt-4 flex gap-2">
           <Button

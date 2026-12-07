@@ -8,7 +8,7 @@ import { prisma } from "@/lib/db/prisma";
 import { lockQualifiedAttribution } from "@/lib/marketing/service";
 import { todayUtc } from "@/lib/date";
 import { isStale, LEAD_STAGES, OPEN_STAGES } from "@/lib/crm/constants";
-import { categoryInfo, FACT_CATEGORY_KEYS, isFactStale } from "@/lib/company-facts";
+import { categoryInfo, FACT_CATEGORY_KEYS, isFactStale, knowledgeEntryHref } from "@/lib/company-facts";
 import { whatsappChatUrl } from "@/lib/crm/constants";
 import { computeInsights } from "@/lib/crm/insights";
 import { workspaceCurrency } from "@/lib/workspace-currency-service";
@@ -1418,6 +1418,7 @@ ${i.brief}`, payload: { ...BY, type: "brief" },
     return {
       result: facts.map((f) => ({
         id: f.id, category: f.category, title: f.title, body: f.body,
+        reference: knowledgeEntryHref(f.id),
         review_by: f.reviewBy?.toISOString().slice(0, 10) ?? null, needs_review: isFactStale(f.reviewBy),
       })),
     };

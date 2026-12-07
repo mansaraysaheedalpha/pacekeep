@@ -95,7 +95,7 @@ export function NoTeamsHome({
         </h2>
         <p className="mt-2 max-w-xs text-sm text-gray-600">
           {isAdmin
-            ? "Start by creating a team — Engineering, Marketing, Ops, anything. Targets and tasks live inside teams."
+            ? "Start by creating a team — Engineering, Marketing, Ops, anything. Projects and tasks live inside teams."
             : "An admin hasn't set up any teams yet. Once they do, you'll see your work here."}
         </p>
         {isAdmin ? (

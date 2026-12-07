@@ -40,7 +40,7 @@ export default async function CampaignPage({
       const details = [
         ["Objective", campaign.objective],
         ["Owner", options.members.find((member) => member.id === campaign.ownerId)?.name],
-        ["Business target", options.targets.find((target) => target.id === campaign.targetId)?.title],
+        ["Business project", options.targets.find((target) => target.id === campaign.targetId)?.title],
         ["Start date", day(campaign.startsOn)],
         ["End date", day(campaign.endsOn)],
         ["Budget", campaign.budgetAmount === null ? null : `${campaign.budgetCurrency} ${campaign.budgetAmount.toLocaleString()}`],

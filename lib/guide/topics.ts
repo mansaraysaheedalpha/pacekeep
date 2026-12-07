@@ -21,7 +21,7 @@ export const TOOL_LABEL: Record<GuideTool, string> = {
   sales: "Sales CRM basics",
   "sales-ai": "The AI helpers",
   deals: "Closing deals",
-  projects: "Projects & Targets",
+  projects: "Projects",
   admin: "Settings & admin",
 };
 
@@ -35,7 +35,7 @@ export const TOPICS: GuideTopic[] = [
   { id: "website-enquiries", title: "Website enquiries", tool: "sales", summary: "Leads from the website form, and what to do when one arrives.", prerequisites: ["lead-page"] },
   { id: "people-payments", title: "People and payments", tool: "sales", summary: "Who decides, who influences, and recording money received.", prerequisites: ["lead-page"] },
   { id: "assistant", title: "The sales assistant (Ask)", tool: "sales-ai", summary: "What the AI can do, what it never does, and Undo.", prerequisites: ["lead-page"] },
-  { id: "company-facts", title: "Company facts", tool: "sales-ai", summary: "What the AI knows about us, and why keeping it current matters.", prerequisites: ["assistant"] },
+  { id: "company-facts", title: "Company Knowledge", tool: "sales-ai", summary: "What the AI knows about us, and why keeping it current matters.", prerequisites: ["assistant"] },
   { id: "research", title: "Researching leads and finding prospects", tool: "sales-ai", summary: "Research briefs and Sales → Find prospects.", prerequisites: ["assistant"] },
   { id: "fit-coach", title: "Fit score and Deal Coach", tool: "sales-ai", summary: "Which leads to chase first, and help with objections.", prerequisites: ["lead-page"] },
   { id: "insights", title: "Insights and the analyst", tool: "sales-ai", summary: "Pipeline numbers, forecasts, lost reasons and Ask the analyst.", prerequisites: ["pipeline"] },
@@ -45,7 +45,7 @@ export const TOPICS: GuideTopic[] = [
   { id: "agreements", title: "Agreements", tool: "deals", summary: "From accepted proposal to signed agreement.", prerequisites: ["proposals"] },
   { id: "clients-care-plans", title: "Clients and care plans", tool: "deals", summary: "Set up client, care plans, logging updates and the monthly allowance.", prerequisites: ["agreements"] },
   { id: "invoices-clients", title: "Invoices and payments", tool: "deals", summary: "Deposit, balance and care invoices: draft, Issue, Record payment, Void.", prerequisites: ["clients-care-plans"] },
-  { id: "projects-targets", title: "Teams, targets and tasks", tool: "projects", summary: "How work is organised in Projects & Targets.", prerequisites: ["welcome"] },
+  { id: "projects-targets", title: "Teams, projects and tasks", tool: "projects", summary: "How teams organise goals and delivery work.", prerequisites: ["welcome"] },
   { id: "my-tasks-progress", title: "My tasks and Progress", tool: "projects", summary: "Your own list, statuses, blocked work and completion.", prerequisites: ["projects-targets"] },
   { id: "notifications-profile", title: "Notifications and your profile", tool: "admin", summary: "Reminders, push alerts, digests and joining workspaces.", prerequisites: ["today"] },
   { id: "settings", title: "Settings for admins", tool: "admin", summary: "Members, join codes, facts, letterhead, templates, teams.", prerequisites: ["company-facts"] },

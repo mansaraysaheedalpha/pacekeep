@@ -153,7 +153,7 @@ export async function updateTargetAction(
     return {
       ok: false,
       fieldErrors: {
-        form: "Target not found, or destination team is invalid or archived.",
+        form: "Project not found, or destination team is invalid or archived.",
       },
     };
   }
@@ -187,7 +187,7 @@ export async function updateTargetStatusAction(
     ),
   );
   if (!result.ok) return { ok: false, fieldErrors: { form: READ_ONLY_ERR } };
-  if (!result.value.value) return { ok: false, fieldErrors: { form: "Target not found." } };
+  if (!result.value.value) return { ok: false, fieldErrors: { form: "Project not found." } };
 
   const { target, notifications } = result.value.value;
   revalidateTarget(target.id, target.planId);
@@ -224,7 +224,7 @@ export async function deleteTargetAction(
   );
   if (!result.ok) return { ok: false, fieldErrors: { form: READ_ONLY_ERR } };
   if (!result.value.value) {
-    return { ok: false, fieldErrors: { form: "Target not found." } };
+    return { ok: false, fieldErrors: { form: "Project not found." } };
   }
 
   revalidatePath("/");

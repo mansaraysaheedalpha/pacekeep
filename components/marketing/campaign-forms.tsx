@@ -94,9 +94,9 @@ export function CampaignForm({
         <label>Budget amount<input className={field} name="budgetAmount" type="number" min={0} max={2147483647} step={1} defaultValue={values.budgetAmount ?? ""} /></label>
         <label>Budget currency<input className={field} name="budgetCurrency" maxLength={3} placeholder={currency} defaultValue={values.budgetCurrency ?? ""} /></label>
       </div>
-      <label>Business target
+      <label>Business project
         <select className={field} name="targetId" defaultValue={values.targetId ?? ""}>
-          <option value="">No target</option>
+          <option value="">No project</option>
           {targets.map((target) => <option key={target.id} value={target.id}>{target.title}</option>)}
         </select>
       </label>

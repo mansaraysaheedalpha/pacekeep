@@ -366,7 +366,7 @@ export function TaskRow({
         title="Delete task?"
       >
         <p className="text-sm text-gray-600">
-          This removes the task and its activity. The parent target stays.
+          This removes the task and its activity. The parent project stays.
         </p>
         <div className="mt-4 flex gap-2">
           <Button

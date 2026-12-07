@@ -4,7 +4,7 @@
 export const START: Record<string, string> = {
   welcome: `# What Pacekeep is
 Pacekeep is the company's own app. It holds two tools:
-- Projects & Targets: teams, their targets (goals for a week, month, quarter or year) and the tasks that get them done.
+- Projects: teams, their projects (goals or client work) and the tasks that get them done.
 - Sales CRM ("Sales"): every business we are trying to sell to (a "lead"), where each one stands, what was said, and what happens next. It has AI helpers built in.
 
 Getting around:
@@ -24,7 +24,7 @@ From top to bottom:
 - Tool buttons: Projects and Sales CRM. A red number means something is waiting there (overdue tasks, or follow-ups due).
 - Your day: one list, most urgent first. It shows price changes waiting for an admin's approval (admins only), your overdue tasks, overdue follow-ups, blocked tasks, tasks and follow-ups due today, leads "going cold" (quiet for too long), overdue invoices, and client care plans with a founding rate ending, a renewal coming up, or this month's updates used up. Tap a row to open it.
 - Shortcuts above the list: "+ Leads" (Quick add) and "My tasks".
-- A yellow banner if Company facts need a review.
+- A yellow banner if Company Knowledge needs a review.
 - Announcements from admins and team admins.
 - "This week": tasks done, quotes sent, deals won.
 - Admins also see a Company strip: completion, overdue, blocked, won this week, open quotes, follow-ups due.
@@ -37,7 +37,7 @@ The app (and the AI) are only as good as what you put in. Five habits:
 2. Always set the next follow-up. Every open lead should have a date and a next action. That's what feeds "Your day" on Today and stops leads going cold.
 3. Research before outreach. Before the first message, press "Research this lead" (or ask the assistant). Know what they do and which of our services fits.
 4. Sell outcomes, not features. Talk about the problem you solve for them (more bookings, less downtime, fewer lost records), then the package.
-5. Keep Company facts current. The AI writes from them. Wrong facts mean wrong messages. Tell an admin when something changes.
+5. Keep Company Knowledge current. The AI uses these entries. Tell an admin when something changes.
 
 Also: move the stage as soon as it changes, record why a deal was lost (it teaches the team), and remember the AI drafts while you decide and send.`,
 };

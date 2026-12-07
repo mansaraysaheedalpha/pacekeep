@@ -69,8 +69,8 @@ export function ToolCards({ projects, sales, className }: ToolStats & { classNam
               <FolderKanban className="h-6 w-6" />
             </span>
             <div className="min-w-0 flex-1">
-              <h2 className="text-lg font-semibold text-gray-900">Projects &amp; Targets</h2>
-              <p className="text-sm text-gray-500">Plans, targets, tasks and team progress</p>
+              <h2 className="text-lg font-semibold text-gray-900">Projects</h2>
+              <p className="text-sm text-gray-500">Plans, projects, tasks and team progress</p>
             </div>
             <ChevronRight className="h-5 w-5 text-gray-400" />
           </div>
