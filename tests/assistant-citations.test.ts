@@ -13,6 +13,28 @@ describe("assistant knowledge citations", () => {
     ]);
   });
 
+  it("links the bare plan path in the observed QA reply and preserves punctuation", () => {
+    const path = "/marketing/strategy/cmxdd7b4h000jjp07u16em4wd";
+    const prefix = "From the **ZZ Citation Plan** (Active marketing plans, Reference: ";
+    const suffix = "):\n\n- **Dates:** 1 Dec 2026 to 31 Dec 2026\n- **Budget:** USD 5,000\n- **Linked projects:** None linked";
+    expect(splitAssistantCitations(prefix + path + suffix)).toEqual([
+      { text: prefix }, { text: path, href: path }, { text: suffix },
+    ]);
+    expect(splitAssistantCitations("/settings/company-facts#brand.")).toEqual([
+      { text: "/settings/company-facts#brand", href: "/settings/company-facts#brand" }, { text: "." },
+    ]);
+  });
+
+  it.each([
+    "https://example.org/marketing/strategy/plan-a",
+    "//example.org/marketing/strategy/plan-a",
+    "/marketing/strategy/plan-a/extra",
+    "/marketing/strategy/plan-a?next=https://example.org",
+  ])("leaves unrelated bare URLs as text (%s)", (href) => {
+    const text = `Reference: ${href}`;
+    expect(splitAssistantCitations(text)).toEqual([{ text }]);
+  });
+
   it.each(["//example.org", "https://example.org", "javascript:alert(1)", "/marketing/strategy/../settings"])(
     "keeps unsupported destinations as plain text (%s)",
     (href) => {

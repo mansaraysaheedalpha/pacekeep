@@ -3,12 +3,15 @@ const knowledgePath = /^\/(?:marketing\/strategy(?:\/[\w-]+|#audience-[\w-]+)|se
 export function splitAssistantCitations(text: string): { text: string; href?: string }[] {
   const parts: { text: string; href?: string }[] = [];
   let position = 0;
-  for (const match of text.matchAll(/\[([^\]\r\n]+)\]\(([^\s()]+)\)/g)) {
-    const [raw, label, href] = match;
+  const references = /\[([^\]\r\n]+)\]\(([^\s()]+)\)|(^|[\s(])(\/[^\s()[\]{}<>"',;]+)/g;
+  for (const match of text.matchAll(references)) {
+    const [raw, label, markdownHref, prefix, barePath] = match;
+    const href = markdownHref ?? barePath.replace(/[.:!?]+$/, "");
     if (!knowledgePath.test(href)) continue;
-    if (match.index > position) parts.push({ text: text.slice(position, match.index) });
-    parts.push({ text: label, href });
-    position = match.index + raw.length;
+    const start = match.index + (prefix?.length ?? 0);
+    if (start > position) parts.push({ text: text.slice(position, start) });
+    parts.push({ text: label ?? href, href });
+    position = start + (markdownHref ? raw.length : href.length);
   }
   if (position < text.length) parts.push({ text: text.slice(position) });
   return parts;
