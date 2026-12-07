@@ -33,7 +33,7 @@ export default async function MarketingPage({
   ];
 
   return (
-    <main id="main" className="mx-auto min-h-screen max-w-screen-sm space-y-5 bg-gray-50 px-5 py-6">
+    <main id="main" className="mx-auto min-h-screen w-full min-w-0 max-w-screen-sm space-y-5 bg-gray-50 px-5 py-6">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-semibold text-gray-900">Marketing</h1>
         {role === "admin" && <Link href="/marketing/campaigns/new" className={primary}>Create campaign</Link>}
@@ -88,7 +88,7 @@ export default async function MarketingPage({
         {active.length === 0 && <p className="text-sm text-gray-500">There are no active campaigns yet.</p>}
         {active.map(({ id, name }) => (
           <article key={id} className={card}>
-            <Link href={`/marketing/campaigns/${id}`} className={textLink}>{name}</Link>
+            <Link href={`/marketing/campaigns/${id}`} className={`${textLink} wrap-anywhere`}>{name}</Link>
             <CampaignMetrics totals={overview.forCampaign(id)} />
           </article>
         ))}
@@ -100,7 +100,7 @@ export default async function MarketingPage({
           <ul className="mt-2 divide-y divide-gray-100">
             {other.map(({ id, name, status }) => (
               <li key={id} className="flex items-center justify-between gap-3 py-2">
-                <Link href={`/marketing/campaigns/${id}`} className={textLink}>{name}</Link>
+                <Link href={`/marketing/campaigns/${id}`} className={`${textLink} min-w-0 wrap-anywhere`}>{name}</Link>
                 <span className="text-xs capitalize text-gray-500">{status}</span>
               </li>
             ))}
