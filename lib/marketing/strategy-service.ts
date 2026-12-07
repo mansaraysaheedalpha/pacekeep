@@ -75,7 +75,7 @@ export function strategyRecords(workspaceId: string, activeOnly = false) {
   return Promise.all([
     prisma.marketingPlan.findMany({
       where: { workspaceId, ...(activeOnly ? { status: "active" } : {}) }, orderBy: { name: "asc" },
-      include: { projects: { where: { target: { workspaceId } }, select: { targetId: true } } },
+      include: { projects: { where: { target: { workspaceId } }, select: { target: { select: { title: true } } } } },
     }),
     prisma.audience.findMany({
       where: { workspaceId, ...(activeOnly ? { archivedAt: null } : {}) }, orderBy: { name: "asc" },
