@@ -66,6 +66,7 @@ model User {
 }
 
 model Workspace {
+  marketingAssets MarketingAsset[]
   marketingPlans MarketingPlan[]
   marketingAudiences Audience[]
   marketingPublishingPaused Boolean @default(false) @map("marketing_publishing_paused")
@@ -1531,6 +1532,7 @@ model MarketingContent {
 }
 
 model MarketingContentVersion {
+  assets MarketingVersionAsset[]
   id        String   @id @default(cuid())
   contentId String   @map("content_id")
   number    Int
@@ -1542,6 +1544,43 @@ model MarketingContentVersion {
 
   @@unique([contentId, number])
   @@map("marketing_content_versions")
+}
+
+enum MarketingAssetStatus {
+  uploading
+  ready
+  failed
+  deleting
+
+  @@map("marketing_asset_status")
+}
+
+model MarketingAsset {
+  id          String               @id
+  workspaceId String               @map("workspace_id")
+  name        String
+  objectKey   String               @unique @map("object_key")
+  contentType String               @map("content_type")
+  sizeBytes   Int                  @map("size_bytes")
+  status      MarketingAssetStatus @default(uploading)
+  uploadedBy  String               @map("uploaded_by")
+  createdAt   DateTime             @default(now()) @map("created_at")
+  workspace   Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  versions    MarketingVersionAsset[]
+
+  @@index([workspaceId, createdAt])
+  @@map("marketing_assets")
+}
+
+model MarketingVersionAsset {
+  versionId String                  @map("version_id")
+  assetId   String                  @map("asset_id")
+  version   MarketingContentVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  asset     MarketingAsset          @relation(fields: [assetId], references: [id], onDelete: NoAction)
+
+  @@id([versionId, assetId])
+  @@index([assetId])
+  @@map("marketing_version_assets")
 }
 
 model MarketingPublication {

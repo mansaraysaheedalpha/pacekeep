@@ -9,6 +9,7 @@ const db = vi.hoisted(() => ({
   workspaceMember: { findUnique: vi.fn() },
   marketingContent: { findFirst: vi.fn() },
   marketingContentVersion: { create: vi.fn() },
+  marketingAsset: { count: vi.fn() },
 }));
 vi.mock("@/lib/db/prisma", () => ({ prisma: db }));
 
@@ -46,7 +47,7 @@ describe("marketing content commands", () => {
   });
 
   it("creates a new version and invalidates unpublished approvals only in the workspace", async () => {
-    db.marketingContent.findFirst.mockResolvedValue({ campaignId: null, versions: [{ title: "Old", body: "Old", number: 1 }] });
+    db.marketingContent.findFirst.mockResolvedValue({ campaignId: null, versions: [{ title: "Old", body: "Old", number: 1, assets: [] }] });
     db.marketingContentVersion.create.mockResolvedValue({ id: "version-2" });
     expect(await runContentCommand(member, {
       kind: "save", contentId: "content", campaignId: "", title: "New", body: "New",
@@ -54,6 +55,27 @@ describe("marketing content commands", () => {
     expect(db.marketingContent.findFirst).toHaveBeenCalledWith(expect.objectContaining({
       where: { id: "content", workspaceId: "workspace-a", authorId: "member" },
     }));
+    expect(db.marketingPublication.updateMany).toHaveBeenCalledWith({
+      where: { workspaceId: "workspace-a", contentId: "content", publishedAt: null },
+      data: { versionId: "version-2", revision: { increment: 1 }, submitted: false },
+    });
+  });
+
+  it("validates attachment workspace and invalidates approval for an attachment-only edit", async () => {
+    const assetId = "3dd7efb2-4a8a-4c32-ae92-0d18e3c9fed9";
+    const edit = { kind: "save", contentId: "content", campaignId: "", title: "Copy", body: "Copy", assetIds: [assetId] };
+    db.marketingAsset.count.mockResolvedValueOnce(0).mockResolvedValueOnce(1);
+    db.marketingContent.findFirst.mockResolvedValue({ campaignId: null, versions: [{ title: "Copy", body: "Copy", number: 1, assets: [] }] });
+    db.marketingContentVersion.create.mockResolvedValue({ id: "version-2" });
+    expect(await runContentCommand(member, edit)).toMatchObject({ ok: false });
+    expect(db.marketingContentVersion.create).not.toHaveBeenCalled();
+    expect(await runContentCommand(member, edit)).toMatchObject({ ok: true });
+    expect(db.marketingAsset.count).toHaveBeenCalledWith({ where: {
+      workspaceId: "workspace-a", status: "ready", id: { in: [assetId] },
+    } });
+    expect(db.marketingContentVersion.create).toHaveBeenCalledWith({ data: {
+      contentId: "content", number: 2, title: "Copy", body: "Copy", assets: { create: [{ assetId }] },
+    } });
     expect(db.marketingPublication.updateMany).toHaveBeenCalledWith({
       where: { workspaceId: "workspace-a", contentId: "content", publishedAt: null },
       data: { versionId: "version-2", revision: { increment: 1 }, submitted: false },

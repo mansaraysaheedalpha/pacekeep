@@ -7,7 +7,9 @@ import { runContentCommand } from "@/lib/marketing/content-service";
 type Result = { ok: true; data: null } | { ok: false; error: string };
 
 export async function marketingContentAction(fields: FormData): Promise<Result> {
-  const result = await runContentCommand(await getCurrentSession(), Object.fromEntries(fields));
+  const result = await runContentCommand(await getCurrentSession(), {
+    ...Object.fromEntries(fields), assetIds: fields.getAll("assetIds"),
+  });
   if (result.ok) revalidatePath("/marketing/content");
   return result;
 }
