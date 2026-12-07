@@ -9,13 +9,14 @@
 ## Scope
 
 - Use Projects in the interface for team goals and delivery work. Preserve routes, IDs, and existing data.
-- Add Marketing Strategy with plan and audience entries. Use the existing workspace knowledge records and reuse customer entries as audiences.
-- Present Company Knowledge in Settings with the active service packages, brand, audiences, positioning, and rules. Keep the existing editor and workspace admin permissions.
+- Add workspace-scoped Marketing Plans and Audiences with dedicated forms. Plans link to projects and campaigns, and campaigns can link to multiple audiences.
+- Use the existing campaign funnel for plan results and keep cash grouped by currency. Archiving preserves campaign links. Deleting a plan or audience unlinks it from campaigns.
+- Present Company Knowledge in Settings with service packages, brand, positioning, rules, and read-only views of plans and audiences. Keep existing customer facts in the Company Knowledge editor. Admins manage strategy records in Marketing.
 - Share workspace entries and their references with the existing AI tools. Cite internal references when used in internal answers.
 
 ## Verification
 
-Cover the strategy categories, shared references, and existing company entry compatibility. Run the TypeScript check, tests and production build. The click-only tester checklist covers desktop and mobile, uses the dedicated test workspace, and cleans up its own ZZ entries.
+Cover permissions, tenant isolation, linking, archiving, deletion, and currency totals. Generate the additive migration against `origin/main` and run the TypeScript check, tests and production build. The click-only tester checklist covers desktop and mobile and cleans up ZZ test records.
 
 ## Out of scope
 

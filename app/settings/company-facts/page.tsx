@@ -4,14 +4,16 @@ import { getCurrentSession } from "@/lib/auth/session";
 import Link from "next/link";
 import { CompanyFactsScreen } from "@/components/settings/company-facts-screen";
 import { companyKnowledgeSources, listKnowledgeEntries } from "@/lib/company-knowledge/service";
+import { strategyRecords } from "@/lib/marketing/strategy-service";
 
 export const metadata: Metadata = { title: "Company Knowledge" };
 
 export default async function CompanyFactsPage() {
   const session = await getCurrentSession();
-  const [facts, { brand, packages }] = await Promise.all([
+  const [facts, { brand, packages }, [plans, audiences]] = await Promise.all([
     listKnowledgeEntries(session.workspaceId),
     companyKnowledgeSources(session.workspaceId),
+    strategyRecords(session.workspaceId),
   ]);
   return (
     <CompanyFactsScreen
@@ -25,6 +27,29 @@ export default async function CompanyFactsPage() {
             {brand?.tagline && <p>{brand.tagline}</p>}
             {brand?.website && <p>{brand.website}</p>}
             {session.role === "admin" && <Link className="text-[#2E7D45] hover:underline" href="/settings/branding">Edit branding</Link>}
+          </section>
+          <section className="space-y-2 rounded-xl border border-gray-200 bg-white p-3 text-sm wrap-anywhere">
+            <h2 className="font-semibold">Marketing plans</h2>
+            {plans.length === 0 && <p className="text-gray-600">No marketing plans.</p>}
+            <ul className="space-y-2">{plans.map((plan) => (
+              <li key={plan.id}>
+                <Link className="font-medium text-[#2E7D45] hover:underline" href={`/marketing/strategy/${plan.id}`}>{plan.name}</Link>
+                <p className="capitalize text-gray-600">{plan.status}</p>
+                <p className="whitespace-pre-wrap">{plan.objectives}</p>
+              </li>
+            ))}</ul>
+          </section>
+          <section className="space-y-2 rounded-xl border border-gray-200 bg-white p-3 text-sm wrap-anywhere">
+            <h2 className="font-semibold">Audiences</h2>
+            {audiences.length === 0 && <p className="text-gray-600">No audiences.</p>}
+            <ul className="space-y-2">{audiences.map((audience) => (
+              <li key={audience.id}>
+                <Link className="font-medium text-[#2E7D45] hover:underline" href={`/marketing/strategy#audience-${audience.id}`}>{audience.name}</Link>
+                {audience.archivedAt && <span className="ml-2 text-gray-600">Archived</span>}
+                <p className="whitespace-pre-wrap">{audience.needs}</p>
+              </li>
+            ))}</ul>
+            <Link className="text-[#2E7D45] hover:underline" href="/marketing/strategy">Open Marketing Strategy</Link>
           </section>
           <section className="space-y-2 rounded-xl border border-gray-200 bg-white p-3 text-sm wrap-anywhere">
             <h2 className="font-semibold">Service packages</h2>

@@ -32,7 +32,7 @@ export default async function CampaignPage({
     if (session.role === "admin") {
       content = (
         <>
-          <CampaignForm key={id} values={{ ...campaign, startsOn: day(campaign.startsOn), endsOn: day(campaign.endsOn) }} {...options} />
+          <CampaignForm key={id} values={{ ...campaign, audienceIds: campaign.audiences.map(({ audienceId }) => audienceId), startsOn: day(campaign.startsOn), endsOn: day(campaign.endsOn) }} {...options} />
           <DeleteMarketingButton campaignId={id} />
         </>
       );
@@ -41,6 +41,8 @@ export default async function CampaignPage({
         ["Objective", campaign.objective],
         ["Owner", options.members.find((member) => member.id === campaign.ownerId)?.name],
         ["Business project", options.targets.find((target) => target.id === campaign.targetId)?.title],
+        ["Marketing plan", options.plans.find((plan) => plan.id === campaign.marketingPlanId)?.name],
+        ["Linked audiences", options.audiences.filter((item) => campaign.audiences.some(({ audienceId }) => audienceId === item.id)).map((item) => item.name).join(", ")],
         ["Start date", day(campaign.startsOn)],
         ["End date", day(campaign.endsOn)],
         ["Budget", campaign.budgetAmount === null ? null : `${campaign.budgetCurrency} ${campaign.budgetAmount.toLocaleString()}`],

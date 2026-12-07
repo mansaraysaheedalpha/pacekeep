@@ -1,11 +1,10 @@
 import "server-only";
 
 import { prisma } from "@/lib/db/prisma";
-import type { FactCategory } from "@/lib/company-facts";
 
-export async function listKnowledgeEntries(workspaceId: string, categories?: readonly FactCategory[]) {
+export async function listKnowledgeEntries(workspaceId: string) {
   const facts = await prisma.companyFact.findMany({
-    where: { workspaceId, ...(categories ? { category: { in: [...categories] } } : {}) },
+    where: { workspaceId },
     select: { id: true, category: true, title: true, body: true, reviewBy: true, updatedAt: true, updatedBy: { select: { name: true } } },
     orderBy: { createdAt: "asc" },
   });

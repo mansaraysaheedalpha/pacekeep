@@ -16,7 +16,7 @@ import {
   deleteCompanyFactAction,
   saveCompanyFactAction,
 } from "@/app/_actions/company-facts";
-import { FACT_CATEGORIES, STRATEGY_CATEGORIES, categoryInfo, isFactStale, type FactCategory } from "@/lib/company-facts";
+import { FACT_CATEGORIES, categoryInfo, isFactStale, type FactCategory } from "@/lib/company-facts";
 
 export type FactRow = {
   id: string;
@@ -43,8 +43,8 @@ function fmtDate(iso: string): string {
 
 type Draft = { id?: string; category: FactCategory; title: string; body: string; review: string };
 
-export function CompanyFactsScreen({ canEdit, facts, strategy = false, sources }: {
-  canEdit: boolean; facts: FactRow[]; strategy?: boolean; sources?: ReactNode;
+export function CompanyFactsScreen({ canEdit, facts, sources }: {
+  canEdit: boolean; facts: FactRow[]; sources?: ReactNode;
 }) {
   const router = useRouter();
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -52,7 +52,6 @@ export function CompanyFactsScreen({ canEdit, facts, strategy = false, sources }
   const [error, setError] = useState<string | null>(null);
 
   const stale = facts.filter((f) => isFactStale(f.reviewBy));
-  const categories = strategy ? STRATEGY_CATEGORIES.map(categoryInfo) : FACT_CATEGORIES;
 
   function openNew(category: FactCategory) {
     const d = categoryInfo(category).reviewDays;
@@ -124,13 +123,13 @@ export function CompanyFactsScreen({ canEdit, facts, strategy = false, sources }
   return (
     <main className="mx-auto w-full min-h-screen max-w-screen-sm bg-gray-50 pb-24">
       <header className="flex items-center gap-2 px-4 pt-5">
-        <Link href={strategy ? "/marketing" : "/settings"} aria-label={strategy ? "Back to Marketing" : "Back to settings"} className="grid h-9 w-9 place-items-center rounded-full hover:bg-gray-100">
+        <Link href="/settings" aria-label="Back to settings" className="grid h-9 w-9 place-items-center rounded-full hover:bg-gray-100">
           <ArrowLeft className="h-5 w-5" />
         </Link>
-        <h1 className="text-xl font-semibold text-gray-900">{strategy ? "Marketing strategy" : "Company Knowledge"}</h1>
+        <h1 className="text-xl font-semibold text-gray-900">Company Knowledge</h1>
       </header>
       <p className="mt-1 px-5 text-sm text-gray-600">
-        {strategy ? "Plan what to promote, who to reach, and how to measure progress." : "What your team and the AI tools know about your business. Add review dates for information that changes."}
+        What your team and the AI tools know about your business. Add review dates for information that changes.
       </p>
 
       {stale.length > 0 ? (
@@ -145,7 +144,7 @@ export function CompanyFactsScreen({ canEdit, facts, strategy = false, sources }
 
       <div className="mt-4 space-y-5 px-5">
         {sources}
-        {categories.map((c) => {
+        {FACT_CATEGORIES.map((c) => {
           const items = facts.filter((f) => categoryInfo(f.category).key === c.key);
           return (
             <section key={c.key} aria-labelledby={`cat-${c.key}`}>
@@ -218,7 +217,7 @@ export function CompanyFactsScreen({ canEdit, facts, strategy = false, sources }
                 onChange={(e) => setDraft({ ...draft, category: e.target.value as FactCategory })}
                 className="mt-1 h-11 w-full rounded-md border border-gray-300 bg-white px-3 text-base"
               >
-                {categories.map((c) => (
+                {FACT_CATEGORIES.map((c) => (
                   <option key={c.key} value={c.key}>
                     {c.label}
                   </option>
@@ -232,7 +231,7 @@ export function CompanyFactsScreen({ canEdit, facts, strategy = false, sources }
                 value={draft.title}
                 maxLength={120}
                 onChange={(e) => setDraft({ ...draft, title: e.target.value })}
-                placeholder={draft.category === "marketing_plan" ? "e.g. First quarter marketing plan" : draft.category === "customers" ? "e.g. Small retail businesses" : "e.g. Website package"}
+                placeholder="e.g. Website package"
                 className="mt-1"
               />
             </div>

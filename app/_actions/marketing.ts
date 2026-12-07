@@ -33,6 +33,7 @@ export async function saveCampaignAction(raw: unknown) {
   const result = await saveCampaign(session, parsed.data);
   if (result.ok) {
     revalidatePath("/marketing");
+    revalidatePath("/marketing/strategy/[id]", "page");
     revalidatePath(`/marketing/campaigns/${result.data.id}`);
   }
   return result;
