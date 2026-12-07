@@ -14,6 +14,13 @@ function client() {
   });
 }
 
+function mockStorage() {
+  const s3 = client();
+  const send = vi.fn<(command: HeadObjectCommand | GetObjectCommand) => Promise<unknown>>();
+  Object.defineProperty(s3, "send", { value: send });
+  return { storage: { client: s3, bucket }, send };
+}
+
 describe("R2 asset requests", () => {
   it("signs the browser's exact type, length and write-once headers", async () => {
     const url = new URL(await signAssetUpload({ client: client(), bucket }, asset));
@@ -35,19 +42,19 @@ describe("R2 asset requests", () => {
     { ContentLength: 9, ContentType: "image/png" },
     { ContentLength: 8, ContentType: "image/jpeg" },
   ])("rejects mismatched storage metadata (%o)", async (metadata) => {
-    const s3 = client();
-    const send = vi.spyOn(s3, "send").mockImplementationOnce(async () => ({ ...metadata, ETag: "etag" }));
-    expect(await verifyAssetUpload({ client: s3, bucket }, asset)).toBe(false);
+    const { storage, send } = mockStorage();
+    send.mockResolvedValueOnce({ ...metadata, ETag: "etag" });
+    expect(await verifyAssetUpload(storage, asset)).toBe(false);
     expect(send).toHaveBeenCalledTimes(1);
     expect(send.mock.calls[0][0]).toBeInstanceOf(HeadObjectCommand);
   });
 
   it.each([[png, true], [new Uint8Array(8), false]])("compares bounded object bytes against the declared type", async (bytes, expected) => {
-    const s3 = client();
-    const send = vi.spyOn(s3, "send")
+    const { storage, send } = mockStorage();
+    send
       .mockImplementationOnce(async () => ({ ContentLength: 8, ContentType: "image/png", ETag: "etag" }))
       .mockImplementationOnce(async () => ({ ContentLength: 8, Body: { transformToByteArray: async () => bytes } }));
-    expect(await verifyAssetUpload({ client: s3, bucket }, asset)).toBe(expected);
+    expect(await verifyAssetUpload(storage, asset)).toBe(expected);
     const probe = send.mock.calls[1][0];
     expect(probe).toBeInstanceOf(GetObjectCommand);
     expect(probe.input).toMatchObject({ Range: "bytes=0-7", IfMatch: "etag" });
