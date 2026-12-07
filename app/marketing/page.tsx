@@ -38,6 +38,11 @@ export default async function MarketingPage({
         <h1 className="text-2xl font-semibold text-gray-900">Marketing</h1>
         {role === "admin" && <Link href="/marketing/campaigns/new" className={primary}>Create campaign</Link>}
       </header>
+      <nav aria-label="Marketing tools" className="flex flex-wrap gap-4">
+        <Link href="/marketing/content" className={textLink}>Content</Link>
+        <Link href="/marketing/content?tab=queue" className={textLink}>Publishing queue</Link>
+        <Link href="/marketing/content?tab=calendar" className={textLink}>Calendar</Link>
+      </nav>
 
       <section aria-labelledby="funnel-heading" className={card}>
         <h2 id="funnel-heading" className="text-lg font-semibold">Campaign funnel</h2>

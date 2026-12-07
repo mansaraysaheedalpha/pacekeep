@@ -1,0 +1,244 @@
+import Link from "next/link";
+import { getCurrentSession } from "@/lib/auth/session";
+import { matchesApprovedTarget } from "@/lib/marketing/content-approval";
+import { contentWorkspaceView } from "@/lib/marketing/content-service";
+import { ContentForm } from "@/components/marketing/content-form";
+import { card, field, primary, textLink } from "@/components/marketing/styles";
+
+type View = Awaited<ReturnType<typeof contentWorkspaceView>>;
+type Publication = View["publications"][number];
+const tabs = { content: "Content", queue: "Publishing queue", calendar: "Calendar", settings: "Publishing settings" } as const;
+const dateField = (value: Date) => value.toISOString().slice(0, 16);
+const dateLabel = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" });
+
+function Hidden({ values }: { values: Record<string, string | number> }) {
+  return Object.entries(values).map(([name, value]) => <input key={name} type="hidden" name={name} value={value} />);
+}
+
+function ContentFields({ item, campaigns }: { item?: View["content"][number]; campaigns: View["campaigns"] }) {
+  const latest = item?.versions[0];
+  return (
+    <ContentForm>
+      <Hidden values={{ kind: "save", contentId: item?.id ?? "" }} />
+      <label className="block">Title<input className={field} name="title" required maxLength={160} defaultValue={latest?.title} /></label>
+      <label className="block">Content<textarea className={field} name="body" rows={5} required maxLength={10000} defaultValue={latest?.body} /></label>
+      <label className="block">Campaign
+        <select className={field} name="campaignId" defaultValue={item?.campaignId ?? ""}>
+          <option value="">No campaign</option>
+          {campaigns.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+        </select>
+      </label>
+      <button className={primary}>{item ? "Save version" : "Create draft"}</button>
+    </ContentForm>
+  );
+}
+
+function PlanFields({ contentId, publication }: { contentId: string; publication?: Publication }) {
+  return (
+    <ContentForm>
+      <Hidden values={{ kind: "plan", contentId, publicationId: publication?.id ?? "" }} />
+      <label className="block">Destination account
+        <input className={field} name="destinationAccountId" placeholder="Platform and account name" required maxLength={160} defaultValue={publication?.destinationAccountId} />
+      </label>
+      <label className="block">Scheduled date and time (UTC)
+        <input className={field} name="scheduledAt" type="datetime-local" required defaultValue={publication && dateField(publication.scheduledAt)} />
+      </label>
+      <button className={primary}>{publication ? "Save schedule" : "Add publication"}</button>
+    </ContentForm>
+  );
+}
+
+function PublicationCard({ publication: p, versionNumbers, canEdit, admin, canPublish, paused }: {
+  publication: Publication; versionNumbers: Map<string, number>;
+  canEdit: boolean; admin: boolean; canPublish: boolean; paused: boolean;
+}) {
+  const decision = p.decisions.find((item) => item.revision === p.revision);
+  const approved = !!decision?.approved && matchesApprovedTarget(decision, p);
+  const awaitingReview = p.submitted && !decision;
+  const status = p.publishedAt ? "Published" : approved ? "Approved" : awaitingReview ? "Awaiting approval" : decision ? "Declined" : "Needs submission";
+  return (
+    <article className={`${card} min-w-0 space-y-3 wrap-anywhere`}>
+      <header>
+        <h2 className="font-semibold">{p.version.title}</h2>
+        <p className="text-sm text-gray-600">{p.destinationAccountId} · {dateLabel.format(p.scheduledAt)} UTC</p>
+        <p className="text-sm font-medium">{status} · Version {p.version.number}</p>
+      </header>
+      <div className="whitespace-pre-wrap text-sm">{p.version.body}</div>
+      {p.publishedAt && p.publishedUrl && (
+        <p className="text-sm"><a className={textLink} href={p.publishedUrl} target="_blank" rel="noreferrer">View published post</a> · {dateLabel.format(p.publishedAt)} UTC</p>
+      )}
+      {canEdit && !p.publishedAt && (
+        <>
+          <details>
+            <summary className="cursor-pointer font-medium">Edit account or schedule</summary>
+            <PlanFields key={p.revision} contentId={p.contentId} publication={p} />
+          </details>
+          {!approved && !awaitingReview && (
+            <ContentForm>
+              <Hidden values={{ kind: "submit", publicationId: p.id }} />
+              <button className={primary}>Submit for approval</button>
+            </ContentForm>
+          )}
+        </>
+      )}
+      {admin && awaitingReview && (
+        <ContentForm>
+          <Hidden values={{ kind: "decide", publicationId: p.id, revision: p.revision }} />
+          <div className="flex flex-wrap gap-2">
+            <button className={primary} name="decision" value="approve">Approve</button>
+            <button className="rounded-lg border px-3 py-2 text-sm font-medium" name="decision" value="decline">Decline</button>
+          </div>
+        </ContentForm>
+      )}
+      {approved && canPublish && !p.publishedAt && (
+        paused ? <p className="text-sm text-gray-600">Publishing is paused.</p> : (
+          <ContentForm>
+            <Hidden values={{ kind: "record", publicationId: p.id, revision: p.revision }} />
+            <label className="block">Public post link<input className={field} type="url" name="url" required /></label>
+            <button className={primary}>Record published post</button>
+          </ContentForm>
+        )
+      )}
+      {p.decisions.length > 0 && (
+        <details>
+          <summary className="cursor-pointer font-medium">Approval history</summary>
+          <ul className="mt-2 space-y-1 text-sm">
+            {p.decisions.map((entry) => (
+              <li key={entry.id}>{entry.approved ? "Approved" : "Declined"} on {dateLabel.format(entry.decidedAt)} UTC · Version {versionNumbers.get(entry.versionId)} · {entry.destinationAccountId} · Scheduled {dateLabel.format(entry.scheduledAt)} UTC</li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </article>
+  );
+}
+
+export default async function MarketingContentPage({ searchParams }: {
+  searchParams: Promise<{ tab?: string; month?: string }>;
+}) {
+  const session = await getCurrentSession();
+  const admin = session.role === "admin";
+  const { tab, month } = await searchParams;
+  const active = tab === "queue" || tab === "calendar" || (tab === "settings" && admin) ? tab : "content";
+  const view = await contentWorkspaceView(session);
+  const owned = new Set(view.content.filter((item) => item.authorId === session.userId).map((item) => item.id));
+  const selectedMonth = month && /^\d{4}-(0[1-9]|1[0-2])$/.test(month) ? month : new Date().toISOString().slice(0, 7);
+  const monthDate = new Date(selectedMonth + "-01T00:00:00Z");
+  const monthLabel = new Intl.DateTimeFormat("en", { month: "long", year: "numeric", timeZone: "UTC" }).format(monthDate);
+  const versionNumbers = new Map(view.content.flatMap((item) => item.versions.map((version) => [version.id, version.number] as const)));
+  const days = new Map<string, Publication[]>();
+  for (const publication of view.publications) {
+    const day = publication.scheduledAt.toISOString().slice(0, 10);
+    if (!day.startsWith(selectedMonth)) continue;
+    const scheduled = days.get(day);
+    if (scheduled) scheduled.push(publication);
+    else days.set(day, [publication]);
+  }
+  const monthLink = (offset: number) => {
+    const target = new Date(monthDate);
+    target.setUTCMonth(target.getUTCMonth() + offset);
+    return `/marketing/content?tab=calendar&month=${target.toISOString().slice(0, 7)}`;
+  };
+  const publicationCard = (p: Publication) => <PublicationCard key={p.id} publication={p} versionNumbers={versionNumbers} canEdit={admin || owned.has(p.contentId)} admin={admin} canPublish={view.canPublish} paused={view.paused} />;
+
+  return (
+    <main id="main" className="mx-auto min-h-screen w-full min-w-0 max-w-screen-sm space-y-4 bg-gray-50 px-5 py-6">
+      <Link className={textLink} href="/marketing">← Marketing</Link>
+      <h1 className="text-2xl font-semibold">{tabs[active]}</h1>
+      <nav aria-label="Content tools" className="flex flex-wrap gap-4 border-b pb-3">
+        {Object.entries(tabs).filter(([key]) => key !== "settings" || admin).map(([key, label]) => (
+          <Link key={key} className={textLink} href={`/marketing/content?tab=${key}`} aria-current={key === active ? "page" : undefined}>{label}</Link>
+        ))}
+      </nav>
+
+      {active === "content" && (
+        <>
+          <details className={card}>
+            <summary className="cursor-pointer font-semibold">New content item</summary>
+            <ContentFields campaigns={view.campaigns} />
+          </details>
+          {view.content.length === 0 && <p className="text-sm text-gray-600">No content items yet.</p>}
+          {view.content.map((item) => {
+            const version = item.versions[0];
+            const canEdit = admin || owned.has(item.id);
+            return (
+              <section key={item.id} className={`${card} space-y-3 wrap-anywhere`}>
+                <h2 className="font-semibold">{version.title}</h2>
+                <p className="text-sm text-gray-600">Version {version.number}</p>
+                <p className="whitespace-pre-wrap text-sm">{version.body}</p>
+                {canEdit && (
+                  <>
+                    <details><summary className="cursor-pointer font-medium">Edit content</summary><ContentFields key={version.id} item={item} campaigns={view.campaigns} /></details>
+                    <details><summary className="cursor-pointer font-medium">Plan a publication</summary><PlanFields contentId={item.id} /></details>
+                  </>
+                )}
+                {item.versions.length > 1 && (
+                  <details><summary className="cursor-pointer font-medium">Version history</summary>
+                    <ul className="mt-2 space-y-2 text-sm">{item.versions.map((saved) => (
+                      <li key={saved.id}><strong>Version {saved.number} · {saved.title}</strong><p className="whitespace-pre-wrap">{saved.body}</p></li>
+                    ))}</ul>
+                  </details>
+                )}
+                {admin && <details><summary className="cursor-pointer text-sm font-medium text-red-700">Delete content item</summary>
+                  <ContentForm>
+                    <Hidden values={{ kind: "delete", contentId: item.id }} />
+                    <label className="block text-sm"><input type="checkbox" name="confirm" value="yes" required /> Delete this item, its versions, planned publications and approval history</label>
+                    <button className="rounded-lg bg-red-700 px-3 py-2 text-sm font-medium text-white">Delete item</button>
+                  </ContentForm>
+                </details>}
+              </section>
+            );
+          })}
+        </>
+      )}
+
+      {active === "queue" && (
+        <>
+          {view.paused && <p role="status" className="rounded-lg bg-amber-100 p-3 text-sm">Publishing is paused for this workspace.</p>}
+          {view.publications.length === 0 && <p className="text-sm text-gray-600">Plan a publication from a content item to get started.</p>}
+          {view.publications.map(publicationCard)}
+        </>
+      )}
+
+      {active === "calendar" && (
+        <>
+          <div className={`${card} flex flex-wrap items-center justify-between gap-2`}>
+            <Link className={textLink} href={monthLink(-1)}>Previous month</Link>
+            <h2 className="font-semibold">{monthLabel} (UTC)</h2>
+            <Link className={textLink} href={monthLink(1)}>Next month</Link>
+          </div>
+          {days.size === 0 && <p className="text-sm text-gray-600">No publications scheduled this month.</p>}
+          {[...days].map(([day, items]) => (
+            <section key={day} className="space-y-2">
+              <h2 className="font-semibold">{day}</h2>
+              {items.map(publicationCard)}
+            </section>
+          ))}
+        </>
+      )}
+
+      {active === "settings" && (
+        <>
+          <section className={card}>
+            <h2 className="font-semibold">Workspace publishing</h2>
+            <p className="mb-2 text-sm text-gray-600">{view.paused ? "Paused" : "Enabled"}</p>
+            <ContentForm>
+              <Hidden values={{ kind: "pause", paused: view.paused ? "no" : "yes" }} />
+              <button className={primary}>{view.paused ? "Resume publishing" : "Pause publishing"}</button>
+            </ContentForm>
+          </section>
+          <section className={`${card} space-y-3`}>
+            <h2 className="font-semibold">Publishing permission</h2>
+            {view.members.map((member) => (
+              <ContentForm key={member.userId}>
+                <Hidden values={{ kind: "permission", userId: member.userId, allowed: member.canPublishMarketing ? "no" : "yes" }} />
+                <p className="text-sm font-semibold">{member.user.name}</p>
+                <button className={primary}>{member.canPublishMarketing ? "Remove publishing permission" : "Allow publishing"}</button>
+              </ContentForm>
+            ))}
+          </section>
+        </>
+      )}
+    </main>
+  );
+}
