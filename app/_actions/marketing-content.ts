@@ -1,0 +1,13 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { getCurrentSession } from "@/lib/auth/session";
+import { runContentCommand } from "@/lib/marketing/content-service";
+
+type Result = { ok: true; data: null } | { ok: false; error: string };
+
+export async function marketingContentAction(fields: FormData): Promise<Result> {
+  const result = await runContentCommand(await getCurrentSession(), Object.fromEntries(fields));
+  if (result.ok) revalidatePath("/marketing/content");
+  return result;
+}
