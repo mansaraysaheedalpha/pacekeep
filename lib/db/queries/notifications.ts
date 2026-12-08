@@ -93,6 +93,7 @@ export type PreferencesPatch = Partial<{
   notifyTargetDueSoon: boolean;
   notifyTargetOverdue: boolean;
   notifyTargetCompletedByOther: boolean;
+  notifyCreativeBriefStatus: boolean;
   notifyPlanActivity: boolean;
   notifyTeamDigest: boolean;
   notifyWorkspaceDigestRollup: boolean;

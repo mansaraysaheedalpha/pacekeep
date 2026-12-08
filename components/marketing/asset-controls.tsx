@@ -7,7 +7,7 @@ import { field, primary } from "./styles";
 
 type Upload = Extract<Awaited<ReturnType<typeof prepareMarketingAssetUploadAction>>, { ok: true }>["data"];
 
-export function AssetUpload({ workspaceId }: { workspaceId: string }) {
+export function AssetUpload({ workspaceId, onUploaded }: { workspaceId: string; onUploaded?: (id: string) => Promise<string | null> }) {
   const [file, setFile] = useState<File>();
   const [phase, setPhase] = useState<"idle" | "preparing" | "uploading" | "verifying">("idle");
   const [progress, setProgress] = useState(0);
@@ -69,6 +69,10 @@ export function AssetUpload({ workspaceId }: { workspaceId: string }) {
       form.reset();
       prepared.current = null;
       setFile(undefined);
+      if (onUploaded) {
+        const attachError = await onUploaded(result.data.id);
+        if (attachError) setError("File uploaded. Choose it from existing assets to try attaching again.");
+      }
     } catch {
       setError("Upload failed. Try again.");
     } finally {

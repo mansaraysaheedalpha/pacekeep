@@ -4,16 +4,19 @@ import { getCurrentSession } from "@/lib/auth/session";
 import Link from "next/link";
 import { CompanyFactsScreen } from "@/components/settings/company-facts-screen";
 import { companyKnowledgeSources, listKnowledgeEntries } from "@/lib/company-knowledge/service";
+import { BrandSummary } from "@/components/marketing/brand-summary";
+import { getBrandKit } from "@/lib/marketing/brand-service";
 import { strategyRecords } from "@/lib/marketing/strategy-service";
 
 export const metadata: Metadata = { title: "Company Knowledge" };
 
 export default async function CompanyFactsPage() {
   const session = await getCurrentSession();
-  const [facts, { brand, packages }, [plans, audiences]] = await Promise.all([
+  const [facts, { brand, packages }, [plans, audiences], kit] = await Promise.all([
     listKnowledgeEntries(session.workspaceId),
     companyKnowledgeSources(session.workspaceId),
     strategyRecords(session.workspaceId),
+    getBrandKit(session.workspaceId),
   ]);
   return (
     <CompanyFactsScreen
@@ -23,6 +26,8 @@ export default async function CompanyFactsPage() {
         <>
           <section id="brand" className="space-y-1 rounded-xl border border-gray-200 bg-white p-3 text-sm wrap-anywhere">
             <h2 className="font-semibold">Brand</h2>
+            <BrandSummary kit={kit} />
+            <Link className="underline" href="/marketing/brand">Open Marketing Brand</Link>
             {brand?.legalName && <p>{brand.legalName}</p>}
             {brand?.tagline && <p>{brand.tagline}</p>}
             {brand?.website && <p>{brand.website}</p>}

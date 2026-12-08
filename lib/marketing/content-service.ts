@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { CurrentSession } from "@/lib/auth/session";
 import { prisma } from "@/lib/db/prisma";
 import { matchesApprovedTarget } from "./content-approval";
+import { appendContentVersion } from "./content-version";
 import { sameAssetSet } from "./assets/logic";
 
 const id = z.string().min(1).max(100);
@@ -91,13 +92,7 @@ export async function runContentCommand(ctx: CurrentSession, input: unknown) {
           await tx.marketingContent.update({ where: { id: contentId, workspaceId }, data: { campaignId } });
         }
         if (latest.title !== title || latest.body !== body || !sameAssetSet(currentAssets, nextAssets)) {
-          const version = await tx.marketingContentVersion.create({
-            data: { contentId, number: latest.number + 1, title, body, ...withAssets(nextAssets) },
-          });
-          await tx.marketingPublication.updateMany({
-            where: { workspaceId, contentId, publishedAt: null },
-            data: { versionId: version.id, revision: { increment: 1 }, submitted: false },
-          });
+          await appendContentVersion(tx, workspaceId, contentId, { number: latest.number, title, body }, nextAssets);
         }
         return success;
       }

@@ -21,6 +21,7 @@ export default async function PreferencesPage() {
         notifyTargetDueSoon: prefs.notifyTargetDueSoon,
         notifyTargetOverdue: prefs.notifyTargetOverdue,
         notifyTargetCompletedByOther: prefs.notifyTargetCompletedByOther,
+        notifyCreativeBriefStatus: prefs.notifyCreativeBriefStatus,
         notifyPlanActivity: prefs.notifyPlanActivity,
         notifyTeamDigest: prefs.notifyTeamDigest,
         notifyWorkspaceDigestRollup: prefs.notifyWorkspaceDigestRollup,

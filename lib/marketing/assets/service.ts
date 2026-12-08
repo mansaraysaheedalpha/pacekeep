@@ -14,10 +14,10 @@ export async function listAssets(ctx: CurrentSession) {
   const assets = await prisma.marketingAsset.findMany({
     where: { workspaceId: ctx.workspaceId, ...(ctx.role === "admin" ? {} : { status: "ready" as const }) },
     orderBy: { createdAt: "desc" },
-    select: { id: true, name: true, status: true, sizeBytes: true, _count: { select: { versions: true } } },
+    select: { id: true, name: true, status: true, sizeBytes: true, _count: { select: { versions: true, brandFiles: true, briefAssets: true } } },
   });
   return assets.map(({ _count, ...asset }) => ({
-    ...asset, used: _count.versions > 0, canDelete: ctx.role === "admin" && _count.versions === 0,
+    ...asset, used: (_count.versions + _count.brandFiles + _count.briefAssets) > 0, canDelete: ctx.role === "admin" && (_count.versions + _count.brandFiles + _count.briefAssets) === 0,
   }));
 }
 
@@ -111,10 +111,10 @@ export async function deleteAsset(ctx: CurrentSession, id: string) {
   const where = { id, workspaceId: ctx.workspaceId };
   const claim = await prisma.$transaction(async (tx) => {
     const asset = await tx.marketingAsset.findFirst({
-      where, select: { objectKey: true, _count: { select: { versions: true } } },
+      where, select: { objectKey: true, _count: { select: { versions: true, brandFiles: true, briefAssets: true } } },
     });
     if (!asset) return fail(404, "Asset not found.");
-    if (asset._count.versions) return fail(409, "This asset is linked to a saved content version.");
+    if (asset._count.versions || asset._count.brandFiles || asset._count.briefAssets) return fail(409, "Remove this asset from saved content, the brand kit or a creative brief before deleting it.");
     await tx.marketingAsset.update({ where, data: { status: "deleting" } });
     return success(asset.objectKey);
   }, { isolationLevel: "Serializable" });

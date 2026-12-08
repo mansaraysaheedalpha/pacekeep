@@ -19,6 +19,7 @@ type Prefs = {
   notifyTargetDueSoon: boolean;
   notifyTargetOverdue: boolean;
   notifyTargetCompletedByOther: boolean;
+  notifyCreativeBriefStatus: boolean;
   notifyPlanActivity: boolean;
   notifyTeamDigest: boolean;
   notifyWorkspaceDigestRollup: boolean;
@@ -34,6 +35,7 @@ type PerKindKey = Exclude<keyof Prefs, "pushEnabled" | "hasPushSubscription">;
 // the existing copy semantics. Plan-activity rows have no source
 // anymore (plans retired) so the toggle is hidden too.
 const PER_KIND_ROWS: { key: PerKindKey; label: string; hint?: string }[] = [
+  { key: "notifyCreativeBriefStatus", label: "A creative brief I own or am assigned changes status" },
   { key: "notifyTargetAssigned", label: "A task is assigned to me" },
   { key: "notifyTargetDueSoon", label: "One of my tasks is due tomorrow" },
   { key: "notifyTargetOverdue", label: "One of my tasks becomes overdue" },

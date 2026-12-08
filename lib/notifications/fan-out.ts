@@ -62,7 +62,9 @@ function prefEnabled(
     case "target_completed_by_other":
     case "task_completed_by_other":
       return Boolean(prefs.notifyTargetCompletedByOther);
-    case "plan_activity":
+    case "creative_brief_status":
+       return Boolean(prefs.notifyCreativeBriefStatus);
+     case "plan_activity":
       return Boolean(prefs.notifyPlanActivity);
     case "team_digest":
       return Boolean(prefs.notifyTeamDigest);

@@ -1,5 +1,7 @@
 import "server-only";
 
+import { reviewSalesDraft, unsupportedSalesDraft } from "@/lib/marketing/sales-draft-review";
+
 import type Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import { failedToolResult, withVerifyHint } from "@/lib/assistant/accuracy";
@@ -1154,6 +1156,10 @@ const HANDLERS: Record<string, (ctx: ToolCtx, input: unknown) => Promise<ToolOut
       exchange_rate: z.number().positive().max(1e7).nullish(),
       sections: sectionsInput.nullish(),
     }).parse(raw);
+    const sections = cleanSections(i.sections);
+    const review = await reviewSalesDraft(ctx.workspaceId, Object.values(sections));
+    if ("error" in review) return { result: review };
+    if (review.problems.length) return { result: unsupportedSalesDraft(review.problems) };
     const c = svcCtx(ctx);
     const created = await proposals.createProposal(c, i.lead_id, { currency: i.currency ?? undefined, validDays: i.valid_days ?? undefined });
     if (!created.ok) return { result: { error: created.error } };
@@ -1163,14 +1169,13 @@ const HANDLERS: Record<string, (ctx: ToolCtx, input: unknown) => Promise<ToolOut
       const r = await proposals.addItem(c, id, pkg, i.exchange_rate ?? null);
       if (!r.ok) problems.push(`${pkg}: ${r.error}`);
     }
-    const sections = cleanSections(i.sections);
     if (Object.keys(sections).length) {
       const r = await proposals.updateProposal(c, id, { sections });
       if (!r.ok) problems.push(`sections: ${r.error}`);
     }
     const label = `Drafted proposal ${created.data.label}`;
     return {
-      result: { ok: true, ...(await proposalSummary(ctx.workspaceId, id)), problems },
+      result: { ok: true, ...(await proposalSummary(ctx.workspaceId, id)), problems, brand: review.brand },
       actions: [{ label, href: proposalHref(id), undoId: created.data.undoId }],
     };
   },
@@ -1204,6 +1209,9 @@ const HANDLERS: Record<string, (ctx: ToolCtx, input: unknown) => Promise<ToolOut
     const lbl = proposalLabel(current.number, current.version);
 
     const sections = cleanSections(i.sections);
+    const review = await reviewSalesDraft(ctx.workspaceId, Object.values(sections));
+    if ("error" in review) return { result: review };
+    if (review.problems.length) return { result: unsupportedSalesDraft(review.problems) };
     const patch: { sections?: Sections; validUntil?: string } = {};
     if (Object.keys(sections).length) patch.sections = { ...((current.sections ?? {}) as Sections), ...sections };
     if (i.valid_until) patch.validUntil = i.valid_until;
@@ -1401,10 +1409,13 @@ ${i.brief}`, payload: { ...BY, type: "brief" },
       select: { id: true, company: true, phone: true },
     });
     if (!lead) return { result: { error: "Lead not found." } };
+    const review = await reviewSalesDraft(ctx.workspaceId, [i.message]);
+    if ("error" in review) return { result: review };
+    if (review.problems.length) return { result: unsupportedSalesDraft(review.problems) };
     const base = lead.phone ? whatsappChatUrl(lead.phone) : null;
     const href = `${base ?? "https://wa.me/"}?text=${encodeURIComponent(i.message)}`;
     return {
-      result: { ok: true, has_phone: Boolean(base), note: base ? "Button ready." : "No phone on this lead: WhatsApp will ask the user to pick the contact." },
+      result: { ok: true, brand: review.brand, has_phone: Boolean(base), note: base ? "Button ready." : "No phone on this lead: WhatsApp will ask the user to pick the contact." },
       actions: [{ label: `Open in WhatsApp · ${lead.company}`, href, kind: "whatsapp", leadId: lead.id, text: i.message }],
     };
   },

@@ -1,4 +1,4 @@
-const knowledgePath = /^\/(?:marketing\/strategy(?:\/[\w-]+|#audience-[\w-]+)|settings\/company-facts#(?:brand|(?:fact|package)-[\w-]+))$/;
+const knowledgePath = /^\/(?:marketing\/brand|marketing\/strategy(?:\/[\w-]+|#audience-[\w-]+)|settings\/company-facts#(?:brand|(?:fact|package)-[\w-]+))$/;
 
 export function splitAssistantCitations(text: string): { text: string; href?: string }[] {
   const parts: { text: string; href?: string }[] = [];
