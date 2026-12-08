@@ -56,7 +56,7 @@ describe("marketing content commands", () => {
       where: { id: "content", workspaceId: "workspace-a", authorId: "member" },
     }));
     expect(db.marketingPublication.updateMany).toHaveBeenCalledWith({
-      where: { workspaceId: "workspace-a", contentId: "content", publishedAt: null },
+      where: { workspaceId: "workspace-a", contentId: "content", publishedAt: null, metaAttempt: null },
       data: { versionId: "version-2", revision: { increment: 1 }, submitted: false },
     });
   });
@@ -77,7 +77,7 @@ describe("marketing content commands", () => {
       contentId: "content", number: 2, title: "Copy", body: "Copy", assets: { create: [{ assetId }] },
     } });
     expect(db.marketingPublication.updateMany).toHaveBeenCalledWith({
-      where: { workspaceId: "workspace-a", contentId: "content", publishedAt: null },
+      where: { workspaceId: "workspace-a", contentId: "content", publishedAt: null, metaAttempt: null },
       data: { versionId: "version-2", revision: { increment: 1 }, submitted: false },
     });
   });

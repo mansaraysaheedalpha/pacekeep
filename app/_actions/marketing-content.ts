@@ -10,6 +10,6 @@ export async function marketingContentAction(fields: FormData): Promise<Result> 
   const result = await runContentCommand(await getCurrentSession(), {
     ...Object.fromEntries(fields), assetIds: fields.getAll("assetIds"),
   });
-  if (result.ok) revalidatePath("/marketing/content");
+  if (result.ok || fields.get("kind") === "publishMeta") revalidatePath("/marketing/content");
   return result;
 }

@@ -89,7 +89,7 @@ describe("Marketing brand kits and creative briefs", () => {
       contentId: "content-a", number: 2, title: "ZZ Draft", body: "Copy", assets: { create: [{ assetId }] },
     } });
     expect(db.marketingPublication.updateMany).toHaveBeenCalledWith({
-      where: { workspaceId: admin.workspaceId, contentId: "content-a", publishedAt: null },
+      where: { workspaceId: admin.workspaceId, contentId: "content-a", publishedAt: null, metaAttempt: null },
       data: { versionId: "version-two", revision: { increment: 1 }, submitted: false },
     });
     expect(db.notification.createMany).toHaveBeenCalledWith({ data: [expect.objectContaining({ workspaceId: admin.workspaceId, userId: "user-b", kind: "creative_brief_status" })] });

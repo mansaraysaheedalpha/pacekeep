@@ -4,9 +4,11 @@ import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import type { CurrentSession } from "@/lib/auth/session";
 import { prisma } from "@/lib/db/prisma";
-import { matchesApprovedTarget } from "./content-approval";
+import { hasExactPublicationApproval, matchesApprovedTarget } from "./content-approval";
 import { appendContentVersion } from "./content-version";
 import { sameAssetSet } from "./assets/logic";
+import { metaDestination, metaDestinationPrefix } from "./meta/accounts";
+import { publishToMeta } from "./meta/publish";
 
 const id = z.string().min(1).max(100);
 const optionalId = z.union([id, z.literal("")]).transform((value) => value || null);
@@ -16,7 +18,11 @@ const postUrl = z.url({ protocol: /^https$/ }).max(2000).refine((value) => {
   const url = new URL(value);
   return !url.username && !url.password;
 }, "Enter a public HTTPS link.");
-const slot = { destinationAccountId: z.string().trim().min(1).max(160), scheduledAt: schedule };
+const slot = {
+  destinationAccountId: z.string().trim().max(160),
+  connectedAccountId: optionalId.optional(),
+  scheduledAt: schedule,
+};
 const command = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("save"), contentId: optionalId, campaignId: optionalId,
@@ -27,6 +33,10 @@ const command = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("submit"), publicationId: id }),
   z.object({ kind: z.literal("decide"), publicationId: id, revision: z.coerce.number().int().positive(), decision: z.enum(["approve", "decline"]) }),
   z.object({ kind: z.literal("record"), publicationId: id, revision: z.coerce.number().int().positive(), url: postUrl }),
+  z.object({ kind: z.literal("publishMeta"), publicationId: id, revision: z.coerce.number().int().positive() }),
+  z.object({ kind: z.literal("resolveMeta"), publicationId: id, revision: z.coerce.number().int().positive(),
+    resolution: z.enum(["found", "absent"]), url: z.union([postUrl, z.literal("")]), confirm: z.literal("yes"),
+  }),
   z.object({ kind: z.literal("pause"), paused: z.enum(["yes", "no"]) }),
   z.object({ kind: z.literal("permission"), userId: id, allowed: z.enum(["yes", "no"]) }),
   z.object({ kind: z.literal("delete"), contentId: id, confirm: z.literal("yes") }),
@@ -35,7 +45,7 @@ const command = z.discriminatedUnion("kind", [
 const failure = (error: string) => ({ ok: false as const, error });
 const success = { ok: true as const, data: null };
 const inaccessible = () => failure("This item is unavailable or you don’t have permission.");
-const adminCommands = new Set(["decide", "pause", "permission", "delete"]);
+const adminCommands = new Set(["decide", "pause", "permission", "delete", "resolveMeta"]);
 
 function contentOwnedBy(ctx: CurrentSession) {
   return { workspaceId: ctx.workspaceId, ...(ctx.role === "admin" ? {} : { authorId: ctx.userId }) };
@@ -47,6 +57,7 @@ export async function runContentCommand(ctx: CurrentSession, input: unknown) {
   const data = parsed.data;
   const { userId, workspaceId } = ctx;
   if (adminCommands.has(data.kind) && ctx.role !== "admin") return inaccessible();
+  if (data.kind === "publishMeta") return publishToMeta(ctx, data.publicationId, data.revision);
 
   try {
     return await prisma.$transaction(async (tx) => {
@@ -61,7 +72,9 @@ export async function runContentCommand(ctx: CurrentSession, input: unknown) {
         return changed.count ? success : inaccessible();
       }
       if (data.kind === "delete") {
-        const removed = await tx.marketingContent.deleteMany({ where: { id: data.contentId, workspaceId } });
+        const removed = await tx.marketingContent.deleteMany({ where: {
+          id: data.contentId, workspaceId, publications: { none: { publishedAt: null, metaAttempt: { isNot: null } } },
+        } });
         return removed.count ? success : inaccessible();
       }
       if (data.kind === "save") {
@@ -97,7 +110,17 @@ export async function runContentCommand(ctx: CurrentSession, input: unknown) {
         return success;
       }
       if (data.kind === "plan") {
-        const { contentId, publicationId, destinationAccountId, scheduledAt } = data;
+        const { contentId, publicationId, connectedAccountId, scheduledAt } = data;
+        let destinationAccountId = data.destinationAccountId;
+        if (connectedAccountId) {
+          const account = await tx.marketingMetaAccount.findFirst({
+            where: { id: connectedAccountId, workspaceId, encryptedToken: { not: null } }, select: { id: true },
+          });
+          if (!account) return inaccessible();
+          destinationAccountId = metaDestination(account.id);
+        } else if (!destinationAccountId || destinationAccountId.startsWith(metaDestinationPrefix)) {
+          return failure("Enter a manual destination or choose a connected account.");
+        }
         const content = await tx.marketingContent.findFirst({
           where: { ...contentOwnedBy(ctx), id: contentId },
           include: { versions: { orderBy: { number: "desc" }, take: 1, select: { id: true } } },
@@ -109,7 +132,7 @@ export async function runContentCommand(ctx: CurrentSession, input: unknown) {
           return success;
         }
         const publication = await tx.marketingPublication.findFirst({
-          where: { id: publicationId, workspaceId, contentId, publishedAt: null },
+          where: { id: publicationId, workspaceId, contentId, publishedAt: null, metaAttempt: null },
         });
         if (!publication) return inaccessible();
         if (!matchesApprovedTarget(publication, target)) {
@@ -125,11 +148,47 @@ export async function runContentCommand(ctx: CurrentSession, input: unknown) {
           id: data.publicationId, workspaceId,
           content: data.kind === "submit" ? contentOwnedBy(ctx) : { workspaceId },
         },
-        include: { decisions: { orderBy: { revision: "desc" }, take: 1 } },
+        include: { decisions: { orderBy: { revision: "desc" }, take: 1 }, metaAttempt: true },
       });
       if (!publication) return inaccessible();
       const decision = publication.decisions[0];
       const currentDecision = decision?.revision === publication.revision ? decision : null;
+      if (data.kind === "resolveMeta") {
+        const attempt = publication.metaAttempt;
+        if (publication.publishedAt || !attempt || attempt.remotePostId || attempt.revision !== data.revision
+          || publication.revision !== data.revision || Date.now() - attempt.startedAt.getTime() < 600_000) {
+          return failure("Wait ten minutes from the attempt and refresh the queue before confirming its outcome.");
+        }
+        const account = await tx.marketingMetaAccount.findFirst({
+          where: { id: publication.destinationAccountId.slice(metaDestinationPrefix.length), workspaceId },
+          select: { platform: true },
+        });
+        if (!account || !publication.destinationAccountId.startsWith(metaDestinationPrefix)) return inaccessible();
+        if (data.resolution === "found") {
+          if (!data.url) return failure("Enter the public post link.");
+          const host = new URL(data.url).hostname;
+          const platformDomain = account.platform === "facebook" ? "facebook.com" : "instagram.com";
+          if (host !== platformDomain && !host.endsWith("." + platformDomain)) {
+            return failure("Enter a link from the approved platform.");
+          }
+          await tx.marketingPublication.update({
+            where: { id: publication.id, workspaceId },
+            data: { publishedUrl: data.url, publishedAt: new Date(), publishedBy: attempt.publisherId },
+          });
+        } else {
+          const latest = await tx.marketingContentVersion.findFirst({
+            where: { contentId: publication.contentId, content: { workspaceId } },
+            orderBy: { number: "desc" }, select: { id: true },
+          });
+          if (!latest) return inaccessible();
+          await tx.marketingMetaPublicationAttempt.deleteMany({ where: { publicationId: publication.id, publication: { workspaceId } } });
+          await tx.marketingPublication.update({
+            where: { id: publication.id, workspaceId },
+            data: { versionId: latest.id, revision: { increment: 1 }, submitted: false },
+          });
+        }
+        return success;
+      }
       if (data.kind === "record") {
         const membership = await tx.workspaceMember.findUnique({
           where: { workspaceId_userId: { workspaceId, userId } },
@@ -140,7 +199,10 @@ export async function runContentCommand(ctx: CurrentSession, input: unknown) {
           return publication.publishedUrl === data.url ? success : failure("This publication already has a recorded link.");
         }
         if (membership.workspace.marketingPublishingPaused) return failure("Publishing is paused for this workspace.");
-        if (data.revision !== publication.revision || !currentDecision?.approved || !matchesApprovedTarget(currentDecision, publication)) {
+        if (publication.destinationAccountId.startsWith(metaDestinationPrefix)) {
+          return failure("Use connected publishing for this destination.");
+        }
+        if (!hasExactPublicationApproval(data.revision, currentDecision, publication)) {
           return failure("The current version, account and schedule need approval.");
         }
         await tx.marketingPublication.update({
@@ -184,14 +246,17 @@ export async function contentWorkspaceView(ctx: CurrentSession) {
     where: { asset: { workspaceId, status: "ready" as const } },
     select: { asset: { select: { id: true, name: true } } },
   };
-  const [content, publications, campaigns, settings, members, assets] = await prisma.$transaction([
+  const [content, publications, campaigns, settings, members, assets, metaAccounts] = await prisma.$transaction([
     prisma.marketingContent.findMany({
       where: { workspaceId }, orderBy: { createdAt: "desc" },
       include: { versions: { orderBy: { number: "desc" }, include: { assets: versionAssets } } },
     }),
     prisma.marketingPublication.findMany({
       where: { workspaceId, content: { workspaceId } }, orderBy: [{ scheduledAt: "asc" }, { id: "asc" }],
-      include: { version: { include: { assets: versionAssets } }, decisions: { orderBy: { revision: "desc" } } },
+      include: {
+        version: { include: { assets: versionAssets } }, decisions: { orderBy: { revision: "desc" } },
+        metaAttempt: { select: { remotePostId: true, startedAt: true } },
+      },
     }),
     prisma.campaign.findMany({ where: { workspaceId }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
     prisma.workspaceMember.findUnique({
@@ -205,9 +270,15 @@ export async function contentWorkspaceView(ctx: CurrentSession) {
     prisma.marketingAsset.findMany({
       where: { workspaceId, status: "ready" }, orderBy: { name: "asc" }, select: { id: true, name: true },
     }),
+    prisma.marketingMetaAccount.findMany({
+      where: { workspaceId }, orderBy: { label: "asc" },
+      select: { id: true, platform: true, label: true, encryptedToken: true },
+    }),
   ], { isolationLevel: "RepeatableRead" });
   return {
-    content, publications, campaigns, members, assets, canPublish: settings?.canPublishMarketing ?? false,
+    content, publications, campaigns, members, assets,
+    metaAccounts: metaAccounts.map(({ encryptedToken, ...account }) => ({ ...account, connected: !!encryptedToken })),
+    canPublish: settings?.canPublishMarketing ?? false,
     paused: settings?.workspace.marketingPublishingPaused ?? false,
   };
 }

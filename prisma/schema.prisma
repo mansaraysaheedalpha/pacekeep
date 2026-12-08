@@ -74,6 +74,7 @@ model Workspace {
   marketingPublishingPaused Boolean @default(false) @map("marketing_publishing_paused")
   marketingContent MarketingContent[]
   marketingPublications MarketingPublication[]
+  marketingMetaAccounts MarketingMetaAccount[]
   id              String   @id @default(cuid())
   name            String
   slug            String   @unique
@@ -1602,6 +1603,7 @@ model MarketingPublication {
   publishedUrl         String?  @map("published_url")
   publishedAt          DateTime? @map("published_at")
   publishedBy          String?  @map("published_by")
+  metaAttempt          MarketingMetaPublicationAttempt?
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   content MarketingContent @relation(fields: [contentId], references: [id], onDelete: Cascade)
   version MarketingContentVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
@@ -1610,6 +1612,38 @@ model MarketingPublication {
   @@index([workspaceId, scheduledAt])
   @@index([contentId])
   @@map("marketing_publications")
+}
+
+enum MarketingMetaPlatform {
+  facebook
+  instagram
+
+  @@map("marketing_meta_platform")
+}
+
+model MarketingMetaAccount {
+  id            String                @id @default(cuid())
+  workspaceId   String                @map("workspace_id")
+  platform      MarketingMetaPlatform
+  remoteId      String                @map("remote_id")
+  label         String
+  encryptedToken String?              @map("encrypted_token")
+  updatedAt     DateTime              @updatedAt @map("updated_at")
+  workspace     Workspace             @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, platform, remoteId])
+  @@map("marketing_meta_accounts")
+}
+
+model MarketingMetaPublicationAttempt {
+  publicationId String   @id @map("publication_id")
+  revision      Int
+  startedAt     DateTime @default(now()) @map("started_at")
+  publisherId   String   @map("publisher_id")
+  remotePostId  String?  @map("remote_post_id")
+  publication   MarketingPublication @relation(fields: [publicationId], references: [id], onDelete: Cascade)
+
+  @@map("marketing_meta_publication_attempts")
 }
 
 model MarketingApproval {

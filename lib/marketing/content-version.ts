@@ -8,7 +8,7 @@ export async function appendContentVersion(tx: Prisma.TransactionClient, workspa
       ...(assetIds.length ? { assets: { create: assetIds.map((assetId) => ({ assetId })) } } : {}) },
   });
   await tx.marketingPublication.updateMany({
-    where: { workspaceId, contentId, publishedAt: null },
+    where: { workspaceId, contentId, publishedAt: null, metaAttempt: null },
     data: { versionId: next.id, revision: { increment: 1 }, submitted: false },
   });
   return next;

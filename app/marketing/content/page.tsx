@@ -3,6 +3,7 @@ import Link from "next/link";
 import { getCurrentSession } from "@/lib/auth/session";
 import { matchesApprovedTarget } from "@/lib/marketing/content-approval";
 import { contentWorkspaceView } from "@/lib/marketing/content-service";
+import { metaDestination, metaDestinationPrefix } from "@/lib/marketing/meta/accounts";
 import { ContentForm } from "@/components/marketing/content-form";
 import { card, field, primary, textLink } from "@/components/marketing/styles";
 
@@ -55,12 +56,30 @@ function VersionAssets({ assets }: { assets: { asset: { id: string; name: string
   );
 }
 
-function PlanFields({ contentId, publication }: { contentId: string; publication?: Publication }) {
+function destinationLabel(value: string, accounts: View["metaAccounts"]) {
+  const account = accounts.find(({ id }) => metaDestination(id) === value);
+  if (account) return `${account.platform === "facebook" ? "Facebook" : "Instagram"} · ${account.label}`;
+  return value.startsWith(metaDestinationPrefix) ? "Meta account unavailable" : value;
+}
+
+function PlanFields({ contentId, publication, accounts }: {
+  contentId: string; publication?: Publication; accounts: View["metaAccounts"];
+}) {
+  const destination = publication?.destinationAccountId ?? "";
+  const connectedId = destination.startsWith(metaDestinationPrefix) ? destination.slice(metaDestinationPrefix.length) : "";
   return (
     <ContentForm>
       <Hidden values={{ kind: "plan", contentId, publicationId: publication?.id ?? "" }} />
-      <label className="block">Destination account
-        <input className={field} name="destinationAccountId" placeholder="Platform and account name" required maxLength={160} defaultValue={publication?.destinationAccountId} />
+      <label className="block">Connected account
+        <select className={field} name="connectedAccountId" defaultValue={connectedId}>
+          <option value="">Manual publication</option>
+          {accounts.filter(({ connected, id }) => connected || id === connectedId).map(({ id }) => (
+            <option key={id} value={id}>{destinationLabel(metaDestination(id), accounts)}</option>
+          ))}
+        </select>
+      </label>
+      <label className="block">Manual destination
+        <input className={field} name="destinationAccountId" placeholder="Platform and account name" maxLength={160} defaultValue={connectedId ? "" : destination} />
       </label>
       <label className="block">Scheduled date and time (UTC)
         <input className={field} name="scheduledAt" type="datetime-local" required defaultValue={publication && dateField(publication.scheduledAt)} />
@@ -70,19 +89,23 @@ function PlanFields({ contentId, publication }: { contentId: string; publication
   );
 }
 
-function PublicationCard({ publication: p, versionNumbers, canEdit, admin, canPublish, paused }: {
+function PublicationCard({ publication: p, versionNumbers, canEdit, admin, canPublish, paused, accounts }: {
   publication: Publication; versionNumbers: Map<string, number>;
   canEdit: boolean; admin: boolean; canPublish: boolean; paused: boolean;
+  accounts: View["metaAccounts"];
 }) {
   const decision = p.decisions.find((item) => item.revision === p.revision);
   const approved = !!decision?.approved && matchesApprovedTarget(decision, p);
   const awaitingReview = p.submitted && !decision;
-  const status = p.publishedAt ? "Published" : approved ? "Approved" : awaitingReview ? "Awaiting approval" : decision ? "Declined" : "Needs submission";
+  const connected = p.destinationAccountId.startsWith(metaDestinationPrefix);
+  const account = accounts.find(({ id }) => metaDestination(id) === p.destinationAccountId);
+  const status = p.publishedAt ? "Published" : p.metaAttempt?.remotePostId ? "Published · Link pending"
+    : p.metaAttempt ? "Check destination" : approved ? "Approved" : awaitingReview ? "Awaiting approval" : decision ? "Declined" : "Needs submission";
   return (
     <article className={`${card} min-w-0 space-y-3 wrap-anywhere`}>
       <header>
         <h2 className="font-semibold">{p.version.title}</h2>
-        <p className="text-sm text-gray-600">{p.destinationAccountId} · {dateLabel.format(p.scheduledAt)} UTC</p>
+        <p className="text-sm text-gray-600">{destinationLabel(p.destinationAccountId, accounts)} · {dateLabel.format(p.scheduledAt)} UTC</p>
         <p className="text-sm font-medium">{status} · Version {p.version.number}</p>
       </header>
       <div className="whitespace-pre-wrap text-sm">{p.version.body}</div>
@@ -90,11 +113,27 @@ function PublicationCard({ publication: p, versionNumbers, canEdit, admin, canPu
       {p.publishedAt && p.publishedUrl && (
         <p className="text-sm"><a className={textLink} href={p.publishedUrl} target="_blank" rel="noreferrer">View published post</a> · {dateLabel.format(p.publishedAt)} UTC</p>
       )}
-      {canEdit && !p.publishedAt && (
+      {admin && !p.publishedAt && p.metaAttempt && !p.metaAttempt.remotePostId
+        && Date.now() - p.metaAttempt.startedAt.getTime() >= 600_000 && (
+          <ContentForm>
+            <Hidden values={{ kind: "resolveMeta", publicationId: p.id, revision: p.revision }} />
+            <label className="block">What did you find on the approved account?
+              <select className={field} name="resolution" required defaultValue="">
+                <option value="" disabled>Choose an outcome</option>
+                <option value="found">The post is there</option>
+                <option value="absent">The post is absent. Require new approval.</option>
+              </select>
+            </label>
+            <label className="block">Public link if the post is there<input className={field} type="url" name="url" /></label>
+            <label className="block"><input type="checkbox" name="confirm" value="yes" required /> I checked the approved account for this post.</label>
+            <button className={primary}>Record checked outcome</button>
+          </ContentForm>
+      )}
+      {canEdit && !p.publishedAt && !p.metaAttempt && (
         <>
           <details>
             <summary className="cursor-pointer font-medium">Edit account or schedule</summary>
-            <PlanFields key={p.revision} contentId={p.contentId} publication={p} />
+            <PlanFields key={p.revision} contentId={p.contentId} publication={p} accounts={accounts} />
           </details>
           {!approved && !awaitingReview && (
             <ContentForm>
@@ -114,7 +153,16 @@ function PublicationCard({ publication: p, versionNumbers, canEdit, admin, canPu
         </ContentForm>
       )}
       {approved && canPublish && !p.publishedAt && (
-        paused ? <p className="text-sm text-gray-600">Publishing is paused.</p> : (
+        paused ? <p className="text-sm text-gray-600">Publishing is paused.</p> : connected ? (
+          p.metaAttempt && !p.metaAttempt.remotePostId ? <p className="text-sm">Check the destination for this post before taking any further action.</p>
+            : !account?.connected ? <p className="text-sm">Reconnect this account in Social accounts.</p>
+            : p.scheduledAt > new Date() ? <p className="text-sm">Publishing opens at the approved time.</p> : (
+              <ContentForm>
+                <Hidden values={{ kind: "publishMeta", publicationId: p.id, revision: p.revision }} />
+                <button className={primary}>{p.metaAttempt ? "Refresh post link" : "Publish to Meta"}</button>
+              </ContentForm>
+            )
+        ) : (
           <ContentForm>
             <Hidden values={{ kind: "record", publicationId: p.id, revision: p.revision }} />
             <label className="block">Public post link<input className={field} type="url" name="url" required /></label>
@@ -127,7 +175,7 @@ function PublicationCard({ publication: p, versionNumbers, canEdit, admin, canPu
           <summary className="cursor-pointer font-medium">Approval history</summary>
           <ul className="mt-2 space-y-1 text-sm">
             {p.decisions.map((entry) => (
-              <li key={entry.id}>{entry.approved ? "Approved" : "Declined"} on {dateLabel.format(entry.decidedAt)} UTC · Version {versionNumbers.get(entry.versionId)} · {entry.destinationAccountId} · Scheduled {dateLabel.format(entry.scheduledAt)} UTC</li>
+              <li key={entry.id}>{entry.approved ? "Approved" : "Declined"} on {dateLabel.format(entry.decidedAt)} UTC · Version {versionNumbers.get(entry.versionId)} · {destinationLabel(entry.destinationAccountId, accounts)} · Scheduled {dateLabel.format(entry.scheduledAt)} UTC</li>
             ))}
           </ul>
         </details>
@@ -162,7 +210,7 @@ export default async function MarketingContentPage({ searchParams }: {
     target.setUTCMonth(target.getUTCMonth() + offset);
     return `/marketing/content?tab=calendar&month=${target.toISOString().slice(0, 7)}`;
   };
-  const publicationCard = (p: Publication) => <PublicationCard key={p.id} publication={p} versionNumbers={versionNumbers} canEdit={admin || owned.has(p.contentId)} admin={admin} canPublish={view.canPublish} paused={view.paused} />;
+  const publicationCard = (p: Publication) => <PublicationCard key={p.id} publication={p} versionNumbers={versionNumbers} canEdit={admin || owned.has(p.contentId)} admin={admin} canPublish={view.canPublish} paused={view.paused} accounts={view.metaAccounts} />;
 
   return (
     <main id="main" className="mx-auto min-h-screen w-full min-w-0 max-w-screen-sm space-y-4 bg-gray-50 px-5 py-6">
@@ -170,6 +218,7 @@ export default async function MarketingContentPage({ searchParams }: {
       <h1 className="text-2xl font-semibold">{tabs[active]}</h1>
       <nav aria-label="Content tools" className="flex flex-wrap gap-4 border-b pb-3">
         <Link href="/marketing/content/briefs" className={textLink}>Creative briefs</Link>
+        <Link href="/marketing/social" className={textLink}>Social accounts</Link>
         {Object.entries(tabs).filter(([key]) => key !== "settings" || admin).map(([key, label]) => (
           <Link key={key} className={textLink} href={`/marketing/content?tab=${key}`} aria-current={key === active ? "page" : undefined}>{label}</Link>
         ))}
@@ -195,7 +244,7 @@ export default async function MarketingContentPage({ searchParams }: {
                 {canEdit && (
                   <>
                     <details><summary className="cursor-pointer font-medium">Edit content</summary><ContentFields key={version.id} item={item} campaigns={view.campaigns} assets={view.assets} /></details>
-                    <details><summary className="cursor-pointer font-medium">Plan a publication</summary><PlanFields contentId={item.id} /></details>
+                    <details><summary className="cursor-pointer font-medium">Plan a publication</summary><PlanFields contentId={item.id} accounts={view.metaAccounts} /></details>
                   </>
                 )}
                 {item.versions.length > 1 && (
