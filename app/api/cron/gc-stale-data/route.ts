@@ -1,5 +1,5 @@
 // Vercel Cron entry point — garbage-collects rows that are bounded by
-// the application contract but unbounded by the schema. Two tables today:
+// the application contract but unbounded by the schema and abandoned R2 uploads:
 //
 //   • applied_mutations — L2 idempotency cache. Every queued mutation
 //     writes one row. TTL 30 days: deliberately generous, because the
@@ -23,6 +23,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { timingSafeEqual } from "crypto";
 
+import { cleanExpiredAssetUploads } from "@/lib/marketing/assets/cleanup";
 import { prisma } from "@/lib/db/prisma";
 
 export const runtime = "nodejs";
@@ -60,17 +61,18 @@ export async function GET(req: NextRequest) {
     now - PASSWORD_RESET_TOKEN_TTL_DAYS * MS_PER_DAY,
   );
 
-  // Two deleteManys. Both are isolated — if one throws (e.g. a
+  // The cleanup operations are isolated — if one throws (e.g. a
   // long-running open transaction blocks the delete), the other still
   // runs. Promise.allSettled to surface partial outcomes; the response
-  // reports per-table counts and any error code.
-  const [applied, tokens] = await Promise.allSettled([
+  // reports counts and any error code.
+  const [applied, tokens, assets] = await Promise.allSettled([
     prisma.appliedMutation.deleteMany({
       where: { createdAt: { lt: appliedMutationsCutoff } },
     }),
     prisma.passwordResetToken.deleteMany({
       where: { createdAt: { lt: passwordResetCutoff } },
     }),
+    cleanExpiredAssetUploads(now),
   ]);
 
   return NextResponse.json({
@@ -83,6 +85,7 @@ export async function GET(req: NextRequest) {
             ttlDays: APPLIED_MUTATIONS_TTL_DAYS,
           }
         : { error: String(applied.reason) },
+    assetUploads: assets.status === "fulfilled" ? assets.value : { error: "Asset cleanup did not finish." },
     passwordResetTokens:
       tokens.status === "fulfilled"
         ? {

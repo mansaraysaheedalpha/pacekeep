@@ -15,7 +15,9 @@ function Hidden({ values }: { values: Record<string, string | number> }) {
   return Object.entries(values).map(([name, value]) => <input key={name} type="hidden" name={name} value={value} />);
 }
 
-function ContentFields({ item, campaigns }: { item?: View["content"][number]; campaigns: View["campaigns"] }) {
+function ContentFields({ item, campaigns, assets }: {
+  item?: View["content"][number]; campaigns: View["campaigns"]; assets: View["assets"];
+}) {
   const latest = item?.versions[0];
   return (
     <ContentForm>
@@ -28,8 +30,27 @@ function ContentFields({ item, campaigns }: { item?: View["content"][number]; ca
           {campaigns.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
         </select>
       </label>
+      <fieldset className="min-w-0">
+        <legend>Assets on this version</legend>
+        {assets.length === 0 && <p className="text-sm text-gray-600">No assets available. <Link className={textLink} href="/marketing/assets">Open Assets</Link></p>}
+        {assets.map((asset) => (
+          <label className="mt-1 flex items-center gap-2 wrap-anywhere" key={asset.id}>
+            <input type="checkbox" name="assetIds" value={asset.id} defaultChecked={latest?.assets.some((link) => link.asset.id === asset.id)} />
+            {asset.name}
+          </label>
+        ))}
+      </fieldset>
       <button className={primary}>{item ? "Save version" : "Create draft"}</button>
     </ContentForm>
+  );
+}
+
+function VersionAssets({ assets }: { assets: { asset: { id: string; name: string } }[] }) {
+  if (assets.length === 0) return null;
+  return (
+    <ul className="space-y-1 text-sm">
+      {assets.map(({ asset }) => <li key={asset.id}><a className={textLink} href={`/api/marketing/assets/${asset.id}`}>{asset.name}</a></li>)}
+    </ul>
   );
 }
 
@@ -64,6 +85,7 @@ function PublicationCard({ publication: p, versionNumbers, canEdit, admin, canPu
         <p className="text-sm font-medium">{status} · Version {p.version.number}</p>
       </header>
       <div className="whitespace-pre-wrap text-sm">{p.version.body}</div>
+      <VersionAssets assets={p.version.assets} />
       {p.publishedAt && p.publishedUrl && (
         <p className="text-sm"><a className={textLink} href={p.publishedUrl} target="_blank" rel="noreferrer">View published post</a> · {dateLabel.format(p.publishedAt)} UTC</p>
       )}
@@ -155,7 +177,7 @@ export default async function MarketingContentPage({ searchParams }: {
         <>
           <details className={card}>
             <summary className="cursor-pointer font-semibold">New content item</summary>
-            <ContentFields campaigns={view.campaigns} />
+            <ContentFields campaigns={view.campaigns} assets={view.assets} />
           </details>
           {view.content.length === 0 && <p className="text-sm text-gray-600">No content items yet.</p>}
           {view.content.map((item) => {
@@ -166,16 +188,17 @@ export default async function MarketingContentPage({ searchParams }: {
                 <h2 className="font-semibold">{version.title}</h2>
                 <p className="text-sm text-gray-600">Version {version.number}</p>
                 <p className="whitespace-pre-wrap text-sm">{version.body}</p>
+                <VersionAssets assets={version.assets} />
                 {canEdit && (
                   <>
-                    <details><summary className="cursor-pointer font-medium">Edit content</summary><ContentFields key={version.id} item={item} campaigns={view.campaigns} /></details>
+                    <details><summary className="cursor-pointer font-medium">Edit content</summary><ContentFields key={version.id} item={item} campaigns={view.campaigns} assets={view.assets} /></details>
                     <details><summary className="cursor-pointer font-medium">Plan a publication</summary><PlanFields contentId={item.id} /></details>
                   </>
                 )}
                 {item.versions.length > 1 && (
                   <details><summary className="cursor-pointer font-medium">Version history</summary>
                     <ul className="mt-2 space-y-2 text-sm">{item.versions.map((saved) => (
-                      <li key={saved.id}><strong>Version {saved.number} · {saved.title}</strong><p className="whitespace-pre-wrap">{saved.body}</p></li>
+                      <li key={saved.id}><strong>Version {saved.number} · {saved.title}</strong><p className="whitespace-pre-wrap">{saved.body}</p><VersionAssets assets={saved.assets} /></li>
                     ))}</ul>
                   </details>
                 )}

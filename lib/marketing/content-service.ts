@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { CurrentSession } from "@/lib/auth/session";
 import { prisma } from "@/lib/db/prisma";
 import { matchesApprovedTarget } from "./content-approval";
+import { sameAssetSet } from "./assets/logic";
 
 const id = z.string().min(1).max(100);
 const optionalId = z.union([id, z.literal("")]).transform((value) => value || null);
@@ -19,6 +20,7 @@ const command = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("save"), contentId: optionalId, campaignId: optionalId,
     title: z.string().trim().min(1).max(160), body: z.string().trim().min(1).max(10_000),
+    assetIds: z.array(z.uuid()).max(25).transform((ids) => [...new Set(ids)]).optional(),
   }),
   z.object({ kind: z.literal("plan"), contentId: id, publicationId: optionalId, ...slot }),
   z.object({ kind: z.literal("submit"), publicationId: id }),
@@ -62,24 +64,36 @@ export async function runContentCommand(ctx: CurrentSession, input: unknown) {
         return removed.count ? success : inaccessible();
       }
       if (data.kind === "save") {
-        const { contentId, campaignId, title, body } = data;
+        const { contentId, campaignId, title, body, assetIds } = data;
         if (campaignId && !await tx.campaign.findFirst({ where: { id: campaignId, workspaceId }, select: { id: true } })) return inaccessible();
+        if (assetIds?.length) {
+          const count = await tx.marketingAsset.count({ where: { workspaceId, status: "ready", id: { in: assetIds } } });
+          if (count !== assetIds.length) return failure("Choose assets that are ready in this workspace.");
+        }
+        const withAssets = (ids: string[]) => ids.length ? { assets: { create: ids.map((assetId) => ({ assetId })) } } : {};
         if (!contentId) {
           await tx.marketingContent.create({
-            data: { workspaceId, campaignId, authorId: userId, versions: { create: { number: 1, title, body } } },
+            data: { workspaceId, campaignId, authorId: userId, versions: { create: { number: 1, title, body, ...withAssets(assetIds ?? []) } } },
           });
           return success;
         }
         const content = await tx.marketingContent.findFirst({
-          where: { ...contentOwnedBy(ctx), id: contentId }, include: { versions: { orderBy: { number: "desc" }, take: 1 } },
+          where: { ...contentOwnedBy(ctx), id: contentId },
+          include: { versions: { orderBy: { number: "desc" }, take: 1, include: {
+            assets: { where: { asset: { workspaceId } }, select: { assetId: true } },
+          } } },
         });
         if (!content) return inaccessible();
         const latest = content.versions[0];
+        const currentAssets = latest.assets.map(({ assetId }) => assetId);
+        const nextAssets = assetIds ?? currentAssets;
         if (content.campaignId !== campaignId) {
           await tx.marketingContent.update({ where: { id: contentId, workspaceId }, data: { campaignId } });
         }
-        if (latest.title !== title || latest.body !== body) {
-          const version = await tx.marketingContentVersion.create({ data: { contentId, number: latest.number + 1, title, body } });
+        if (latest.title !== title || latest.body !== body || !sameAssetSet(currentAssets, nextAssets)) {
+          const version = await tx.marketingContentVersion.create({
+            data: { contentId, number: latest.number + 1, title, body, ...withAssets(nextAssets) },
+          });
           await tx.marketingPublication.updateMany({
             where: { workspaceId, contentId, publishedAt: null },
             data: { versionId: version.id, revision: { increment: 1 }, submitted: false },
@@ -171,14 +185,18 @@ export async function runContentCommand(ctx: CurrentSession, input: unknown) {
 
 export async function contentWorkspaceView(ctx: CurrentSession) {
   const { workspaceId, userId, role } = ctx;
-  const [content, publications, campaigns, settings, members] = await prisma.$transaction([
+  const versionAssets = {
+    where: { asset: { workspaceId, status: "ready" as const } },
+    select: { asset: { select: { id: true, name: true } } },
+  };
+  const [content, publications, campaigns, settings, members, assets] = await prisma.$transaction([
     prisma.marketingContent.findMany({
       where: { workspaceId }, orderBy: { createdAt: "desc" },
-      include: { versions: { orderBy: { number: "desc" } } },
+      include: { versions: { orderBy: { number: "desc" }, include: { assets: versionAssets } } },
     }),
     prisma.marketingPublication.findMany({
       where: { workspaceId, content: { workspaceId } }, orderBy: [{ scheduledAt: "asc" }, { id: "asc" }],
-      include: { version: true, decisions: { orderBy: { revision: "desc" } } },
+      include: { version: { include: { assets: versionAssets } }, decisions: { orderBy: { revision: "desc" } } },
     }),
     prisma.campaign.findMany({ where: { workspaceId }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
     prisma.workspaceMember.findUnique({
@@ -189,9 +207,12 @@ export async function contentWorkspaceView(ctx: CurrentSession) {
       where: { workspaceId, ...(role === "admin" ? {} : { userId }) }, orderBy: { user: { name: "asc" } },
       select: { userId: true, canPublishMarketing: true, user: { select: { name: true } } },
     }),
+    prisma.marketingAsset.findMany({
+      where: { workspaceId, status: "ready" }, orderBy: { name: "asc" }, select: { id: true, name: true },
+    }),
   ], { isolationLevel: "RepeatableRead" });
   return {
-    content, publications, campaigns, members, canPublish: settings?.canPublishMarketing ?? false,
+    content, publications, campaigns, members, assets, canPublish: settings?.canPublishMarketing ?? false,
     paused: settings?.workspace.marketingPublishingPaused ?? false,
   };
 }

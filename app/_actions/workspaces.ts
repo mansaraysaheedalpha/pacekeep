@@ -293,6 +293,10 @@ export async function deleteWorkspaceAction(
     };
   }
 
+  // Asset objects live outside Postgres. Keep their metadata until they are removed.
+  if (await prisma.marketingAsset.count({ where: { workspaceId: session.workspaceId } })) {
+    return { ok: false, fieldErrors: { form: "Remove the workspace’s Marketing assets before deleting it." } };
+  }
   await deleteWorkspace(session.workspaceId);
 
   // Move the user to another workspace they belong to, if any. Otherwise sign out.
