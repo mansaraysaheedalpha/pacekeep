@@ -30,7 +30,7 @@ export default async function MarketingAssetsPage() {
             <div className="flex flex-wrap items-center gap-3">
               {configured && asset.status === "ready" && <a href={`/api/marketing/assets/${asset.id}`} className={textLink}>Download</a>}
               {configured && asset.canDelete && <AssetDelete id={asset.id} name={asset.name} />}
-              {asset.used && <p className="text-sm text-gray-600">Used in a saved content version.</p>}
+              {asset.used && <p className="text-sm text-gray-600">Used in saved content, a brand kit or a creative brief.</p>}
             </div>
           </li>
         ))}

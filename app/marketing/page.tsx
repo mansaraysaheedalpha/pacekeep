@@ -43,6 +43,7 @@ export default async function MarketingPage({
       <nav aria-label="Marketing tools" className="flex flex-wrap gap-4">
         <Link href="/marketing/strategy" className={textLink}>Strategy</Link>
         <Link href="/marketing/content" className={textLink}>Content</Link>
+        <Link href="/marketing/brand" className={textLink}>Brand</Link>
         <Link href="/marketing/assets" className={textLink}>Assets</Link>
         <Link href="/marketing/content?tab=queue" className={textLink}>Publishing queue</Link>
         <Link href="/marketing/content?tab=calendar" className={textLink}>Calendar</Link>

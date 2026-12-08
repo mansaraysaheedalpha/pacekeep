@@ -1,3 +1,4 @@
+import { ContentDraftAssistant } from "@/components/marketing/content-draft-assistant";
 import Link from "next/link";
 import { getCurrentSession } from "@/lib/auth/session";
 import { matchesApprovedTarget } from "@/lib/marketing/content-approval";
@@ -168,11 +169,13 @@ export default async function MarketingContentPage({ searchParams }: {
       <Link className={textLink} href="/marketing">← Marketing</Link>
       <h1 className="text-2xl font-semibold">{tabs[active]}</h1>
       <nav aria-label="Content tools" className="flex flex-wrap gap-4 border-b pb-3">
+        <Link href="/marketing/content/briefs" className={textLink}>Creative briefs</Link>
         {Object.entries(tabs).filter(([key]) => key !== "settings" || admin).map(([key, label]) => (
           <Link key={key} className={textLink} href={`/marketing/content?tab=${key}`} aria-current={key === active ? "page" : undefined}>{label}</Link>
         ))}
       </nav>
 
+      {active === "content" && admin && <ContentDraftAssistant />}
       {active === "content" && (
         <>
           <details className={card}>

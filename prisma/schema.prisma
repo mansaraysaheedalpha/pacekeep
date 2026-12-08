@@ -67,6 +67,8 @@ model User {
 
 model Workspace {
   marketingAssets MarketingAsset[]
+  marketingBrandKit MarketingBrandKit?
+  creativeBriefs CreativeBrief[]
   marketingPlans MarketingPlan[]
   marketingAudiences Audience[]
   marketingPublishingPaused Boolean @default(false) @map("marketing_publishing_paused")
@@ -294,6 +296,7 @@ enum NotificationKind {
   target_overdue
   target_completed_by_other
   plan_activity
+  creative_brief_status
   // v2: per-task counterparts. The associated task id now uses the
   // dedicated taskId FK column on Notification (added in migration
   // 20260525040000). Payload still carries actorName / titles for
@@ -364,6 +367,7 @@ model NotificationPreferences {
   notifyTargetOverdue          Boolean   @default(true) @map("notify_target_overdue")
   notifyTargetCompletedByOther Boolean   @default(false) @map("notify_target_completed_by_other")
   notifyPlanActivity           Boolean   @default(false) @map("notify_plan_activity")
+  notifyCreativeBriefStatus Boolean @default(false) @map("notify_creative_brief_status")
   // v2: opt out of the weekly per-team digest. Default on because
   // it's the primary signal for team admins about their team's state.
   notifyTeamDigest             Boolean   @default(true) @map("notify_team_digest")
@@ -1477,6 +1481,7 @@ enum TouchpointEvidence {
 }
 
 model Campaign {
+  creativeBriefs CreativeBrief[]
   marketingPlanId String? @map("marketing_plan_id")
   marketingPlan MarketingPlan? @relation(fields: [marketingPlanId], references: [id], onDelete: SetNull)
   audiences CampaignAudience[]
@@ -1517,6 +1522,7 @@ model Campaign {
 }
 
 model MarketingContent {
+  creativeBriefs CreativeBrief[]
   id          String   @id @default(cuid())
   workspaceId String   @map("workspace_id")
   campaignId  String?  @map("campaign_id")
@@ -1554,6 +1560,9 @@ enum MarketingAssetStatus {
 }
 
 model MarketingAsset {
+  brandFiles MarketingBrandFile[]
+  briefAssets CreativeBriefAsset[]
+  acceptedBriefs CreativeBrief[]
   id          String               @id
   workspaceId String               @map("workspace_id")
   name        String
@@ -1666,6 +1675,7 @@ model MarketingPlanProject {
 }
 
 model Audience {
+  creativeBriefs CreativeBrief[]
   id            String             @id @default(cuid())
   workspaceId   String             @map("workspace_id")
   name          String
@@ -1827,4 +1837,105 @@ model MarketingAssetDeletion {
 
   @@index([retryAt, objectKey])
   @@map("marketing_asset_deletions")
+}
+
+enum MarketingBrandFileRole {
+  primary
+  secondary
+  icon
+  light
+  dark
+  other
+}
+
+model MarketingBrandKit {
+  workspaceId String @id @map("workspace_id")
+  rules Json
+  updatedAt DateTime @updatedAt @map("updated_at")
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  files MarketingBrandFile[]
+
+  @@map("marketing_brand_kits")
+}
+
+model MarketingBrandFile {
+  id String @id @default(cuid())
+  workspaceId String @map("workspace_id")
+  assetId String @map("asset_id")
+  role MarketingBrandFileRole
+  usage String
+  kit MarketingBrandKit @relation(fields: [workspaceId], references: [workspaceId], onDelete: Cascade)
+  asset MarketingAsset @relation(fields: [assetId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId])
+  @@index([assetId])
+  @@map("marketing_brand_files")
+}
+
+enum CreativeBriefStatus {
+  draft
+  ready
+  in_progress
+  delivered
+  accepted
+  changes_requested
+}
+
+model CreativeBrief {
+  id String @id @default(cuid())
+  workspaceId String @map("workspace_id")
+  title String
+  campaignId String? @map("campaign_id")
+  audienceId String? @map("audience_id")
+  contentId String? @map("content_id")
+  objective String
+  keyMessage String @map("key_message")
+  platform String
+  format String
+  specs Json
+  logoRequired Boolean @map("logo_required")
+  callToAction String @map("call_to_action")
+  link String?
+  referenceUrls String[] @map("reference_urls")
+  brandSnapshot Json? @map("brand_snapshot")
+  deadline DateTime @db.Date
+  ownerId String @map("owner_id")
+  assigneeId String? @map("assignee_id")
+  status CreativeBriefStatus @default(draft)
+  acceptedAssetId String? @map("accepted_asset_id")
+  acceptedAt DateTime? @map("accepted_at")
+  deliveryRound Int @default(1) @map("delivery_round")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  campaign Campaign? @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  audience Audience? @relation(fields: [audienceId], references: [id], onDelete: SetNull)
+  content MarketingContent? @relation(fields: [contentId], references: [id], onDelete: SetNull)
+  acceptedAsset MarketingAsset? @relation(fields: [acceptedAssetId], references: [id], onDelete: SetNull)
+  assets CreativeBriefAsset[]
+
+  @@index([workspaceId, status, deadline])
+  @@index([campaignId])
+  @@index([audienceId])
+  @@index([contentId])
+  @@index([acceptedAssetId])
+  @@map("creative_briefs")
+}
+
+enum CreativeBriefAssetKind {
+  reference
+  deliverable
+}
+
+model CreativeBriefAsset {
+  briefId String @map("brief_id")
+  assetId String @map("asset_id")
+  kind CreativeBriefAssetKind
+  round Int @default(0)
+  brief CreativeBrief @relation(fields: [briefId], references: [id], onDelete: Cascade)
+  asset MarketingAsset @relation(fields: [assetId], references: [id], onDelete: Cascade)
+
+  @@id([briefId, assetId, kind, round])
+  @@index([assetId])
+  @@map("creative_brief_assets")
 }

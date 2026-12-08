@@ -146,7 +146,9 @@ export function describeNotification(row: NotificationLikeRow): {
         title: "Overdue",
         body: `“${targetTitle}” is overdue`,
       };
-    case "plan_activity":
+    case "creative_brief_status":
+       return { title: "Creative brief updated", body: [str(row.payload, "title"), str(row.payload, "status")].filter(Boolean).join(" · ") };
+     case "plan_activity":
       return {
         title: "Plan activity",
         body: `${actor} updated “${targetTitle}”`,
@@ -267,6 +269,7 @@ export const NOTIFICATION_TONE: Record<
   target_completed_by_other: "success",
   target_due_soon: "warn",
   target_overdue: "danger",
+  creative_brief_status: "neutral",
   plan_activity: "neutral",
   // Task counterparts inherit the same tone semantics as their target
   // siblings — see fan-out.ts.

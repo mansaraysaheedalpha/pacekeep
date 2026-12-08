@@ -335,6 +335,7 @@ export const updatePreferencesSchema = z.object({
   notifyTargetDueSoon: z.boolean().optional(),
   notifyTargetOverdue: z.boolean().optional(),
   notifyTargetCompletedByOther: z.boolean().optional(),
+  notifyCreativeBriefStatus: z.boolean().optional(),
   notifyPlanActivity: z.boolean().optional(),
   notifyTeamDigest: z.boolean().optional(),
   notifyWorkspaceDigestRollup: z.boolean().optional(),
