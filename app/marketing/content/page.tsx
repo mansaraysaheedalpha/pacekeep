@@ -99,7 +99,8 @@ function PublicationCard({ publication: p, versionNumbers, canEdit, admin, canPu
   const awaitingReview = p.submitted && !decision;
   const connected = p.destinationAccountId.startsWith(metaDestinationPrefix);
   const account = accounts.find(({ id }) => metaDestination(id) === p.destinationAccountId);
-  const status = p.publishedAt ? "Published" : p.metaAttempt?.remotePostId ? "Published · Link pending"
+  const status = p.metaAttempt?.remotePostId && !p.publishedUrl ? "Published · Link pending" : p.publishedAt ? "Published"
+    : p.metaAttempt?.canResumePreparation ? "Instagram image processing"
     : p.metaAttempt ? "Check destination" : approved ? "Approved" : awaitingReview ? "Awaiting approval" : decision ? "Declined" : "Needs submission";
   return (
     <article className={`${card} min-w-0 space-y-3 wrap-anywhere`}>
@@ -113,7 +114,13 @@ function PublicationCard({ publication: p, versionNumbers, canEdit, admin, canPu
       {p.publishedAt && p.publishedUrl && (
         <p className="text-sm"><a className={textLink} href={p.publishedUrl} target="_blank" rel="noreferrer">View published post</a> · {dateLabel.format(p.publishedAt)} UTC</p>
       )}
-      {admin && !p.publishedAt && p.metaAttempt && !p.metaAttempt.remotePostId
+      {p.publishedAt && !p.publishedUrl && p.metaAttempt?.remotePostId && canPublish && !paused && account?.connected && (
+        <ContentForm>
+          <Hidden values={{ kind: "publishMeta", publicationId: p.id, revision: p.revision }} />
+          <button className={primary}>Refresh post link</button>
+        </ContentForm>
+      )}
+      {admin && !p.publishedAt && p.metaAttempt && !p.metaAttempt.remotePostId && !p.metaAttempt.canResumePreparation
         && Date.now() - p.metaAttempt.startedAt.getTime() >= 600_000 && (
           <ContentForm>
             <Hidden values={{ kind: "resolveMeta", publicationId: p.id, revision: p.revision }} />
@@ -128,6 +135,16 @@ function PublicationCard({ publication: p, versionNumbers, canEdit, admin, canPu
             <label className="block"><input type="checkbox" name="confirm" value="yes" required /> I checked the approved account for this post.</label>
             <button className={primary}>Record checked outcome</button>
           </ContentForm>
+      )}
+      {admin && !p.publishedAt && p.metaAttempt?.canResumePreparation && (
+        <details>
+          <summary className="cursor-pointer font-medium">Cancel Instagram image preparation</summary>
+          <ContentForm>
+            <Hidden values={{ kind: "resolveMeta", publicationId: p.id, revision: p.revision, resolution: "cancelPreparation", url: "" }} />
+            <label className="block"><input type="checkbox" name="confirm" value="yes" required /> Cancel this preparation and require a new approval.</label>
+            <button className={primary}>Cancel preparation</button>
+          </ContentForm>
+        </details>
       )}
       {canEdit && !p.publishedAt && !p.metaAttempt && (
         <>
@@ -154,12 +171,13 @@ function PublicationCard({ publication: p, versionNumbers, canEdit, admin, canPu
       )}
       {approved && canPublish && !p.publishedAt && (
         paused ? <p className="text-sm text-gray-600">Publishing is paused.</p> : connected ? (
-          p.metaAttempt && !p.metaAttempt.remotePostId ? <p className="text-sm">Check the destination for this post before taking any further action.</p>
+          p.metaAttempt && !p.metaAttempt.remotePostId && !p.metaAttempt.canResumePreparation ? <p className="text-sm">Check the destination for this post before taking any further action.</p>
             : !account?.connected ? <p className="text-sm">Reconnect this account in Social accounts.</p>
             : p.scheduledAt > new Date() ? <p className="text-sm">Publishing opens at the approved time.</p> : (
               <ContentForm>
                 <Hidden values={{ kind: "publishMeta", publicationId: p.id, revision: p.revision }} />
-                <button className={primary}>{p.metaAttempt ? "Refresh post link" : "Publish to Meta"}</button>
+                <button className={primary}>{p.metaAttempt?.canResumePreparation ? "Check Instagram image"
+                  : p.metaAttempt ? "Refresh post link" : "Publish to Meta"}</button>
               </ContentForm>
             )
         ) : (

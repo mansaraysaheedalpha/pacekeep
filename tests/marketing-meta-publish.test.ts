@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { MetaRequestError, getMetaPostUrl, publishFacebookText } from "@/lib/marketing/meta/client";
+import { MetaRequestError, createInstagramImage, getInstagramContainerStatus, getMetaPostUrl, publishFacebookText, publishInstagramImage } from "@/lib/marketing/meta/client";
 import { publishToMeta } from "@/lib/marketing/meta/publish";
 
 vi.mock("server-only", () => ({}));
@@ -7,16 +7,22 @@ vi.mock("@/lib/marketing/meta/client", () => ({
   MetaRequestError: class extends Error { constructor(public outcome: string) { super(outcome); } },
   publishFacebookText: vi.fn(),
   getMetaPostUrl: vi.fn(),
+  createInstagramImage: vi.fn(),
+  getInstagramContainerStatus: vi.fn(),
+  publishInstagramImage: vi.fn(),
 }));
 vi.mock("@/lib/marketing/meta/credentials", () => ({ openMetaCredential: () => "token", metaAccountContext: vi.fn() }));
+vi.mock("@/lib/marketing/assets/r2", () => ({
+  r2Storage: () => ({}), signAssetDownload: async () => "https://example.org/test.jpg",
+}));
 
 const db = vi.hoisted(() => ({
   $transaction: vi.fn(),
   workspaceMember: { findUnique: vi.fn() },
-  marketingPublication: { findFirst: vi.fn(), updateMany: vi.fn() },
+  marketingPublication: { findFirst: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
   marketingContentVersion: { findFirst: vi.fn() },
   marketingMetaAccount: { findFirst: vi.fn() },
-  marketingMetaPublicationAttempt: { create: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() },
+  marketingMetaPublicationAttempt: { create: vi.fn(), update: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() },
 }));
 vi.mock("@/lib/db/prisma", () => ({ prisma: db }));
 
@@ -51,6 +57,7 @@ describe("connected Meta publishing", () => {
     expect(db.marketingMetaPublicationAttempt.create).toHaveBeenCalledBefore(vi.mocked(publishFacebookText));
     expect(publishFacebookText).toHaveBeenCalledWith("123", "token", "ZZ Post");
     expect(db.marketingMetaPublicationAttempt.updateMany).toHaveBeenCalledBefore(vi.mocked(getMetaPostUrl));
+    expect(db.marketingPublication.update).toHaveBeenCalledBefore(vi.mocked(getMetaPostUrl));
   });
 
   it("blocks an inaccessible account, an unapproved revision and a paused workspace", async () => {
@@ -81,5 +88,26 @@ describe("connected Meta publishing", () => {
     expect(await publishToMeta(ctx, "publication", 2)).toMatchObject({ ok: true });
     expect(getMetaPostUrl).toHaveBeenCalledWith("facebook", "123_456", "token");
     expect(publishFacebookText).not.toHaveBeenCalled();
+  });
+
+  it("keeps a slow Instagram image container and reuses it when publishing", async () => {
+    const image = { contentType: "image/jpeg", status: "ready", workspaceId: ctx.workspaceId, sizeBytes: 100, objectKey: "image" };
+    const instagram = { ...publication, version: { ...publication.version, assets: [{ asset: image }] } };
+    db.marketingPublication.findFirst.mockResolvedValueOnce(instagram).mockResolvedValueOnce({
+      ...instagram, metaAttempt: { canResumePreparation: true, startedAt: new Date(0), remoteContainerId: "789", publisherId: "preparer" },
+    });
+    db.marketingMetaAccount.findFirst.mockResolvedValue({ id: "account", platform: "instagram", remoteId: "123", encryptedToken: "ciphertext" });
+    vi.mocked(createInstagramImage).mockResolvedValue("789");
+    vi.mocked(getInstagramContainerStatus).mockResolvedValueOnce("IN_PROGRESS").mockResolvedValueOnce("FINISHED");
+    vi.mocked(publishInstagramImage).mockResolvedValue("456");
+    expect(await publishToMeta(ctx, "publication", 2)).toMatchObject({ ok: false, error: expect.stringContaining("still processing") });
+    expect(publishInstagramImage).not.toHaveBeenCalled();
+    expect(db.marketingMetaPublicationAttempt.deleteMany).not.toHaveBeenCalled();
+    expect(await publishToMeta(ctx, "publication", 2)).toMatchObject({ ok: true });
+    expect(createInstagramImage).toHaveBeenCalledTimes(1);
+    expect(publishInstagramImage).toHaveBeenCalledWith("123", "token", "789");
+    expect(db.marketingPublication.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ publishedBy: ctx.userId }),
+    }));
   });
 });

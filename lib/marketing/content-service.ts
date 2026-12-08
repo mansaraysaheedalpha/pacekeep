@@ -15,6 +15,7 @@ const optionalId = z.union([id, z.literal("")]).transform((value) => value || nu
 const schedule = z.string().regex(/^\d{4}-\d\d-\d\dT\d\d:\d\d$/)
   .transform((value) => value + ":00Z").pipe(z.iso.datetime()).transform((value) => new Date(value));
 const postUrl = z.url({ protocol: /^https$/ }).max(2000).refine((value) => {
+  if (!URL.canParse(value)) return false;
   const url = new URL(value);
   return !url.username && !url.password;
 }, "Enter a public HTTPS link.");
@@ -35,7 +36,7 @@ const command = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("record"), publicationId: id, revision: z.coerce.number().int().positive(), url: postUrl }),
   z.object({ kind: z.literal("publishMeta"), publicationId: id, revision: z.coerce.number().int().positive() }),
   z.object({ kind: z.literal("resolveMeta"), publicationId: id, revision: z.coerce.number().int().positive(),
-    resolution: z.enum(["found", "absent"]), url: z.union([postUrl, z.literal("")]), confirm: z.literal("yes"),
+    resolution: z.enum(["found", "absent", "cancelPreparation"]), url: z.union([postUrl, z.literal("")]), confirm: z.literal("yes"),
   }),
   z.object({ kind: z.literal("pause"), paused: z.enum(["yes", "no"]) }),
   z.object({ kind: z.literal("permission"), userId: id, allowed: z.enum(["yes", "no"]) }),
@@ -156,7 +157,9 @@ export async function runContentCommand(ctx: CurrentSession, input: unknown) {
       if (data.kind === "resolveMeta") {
         const attempt = publication.metaAttempt;
         if (publication.publishedAt || !attempt || attempt.remotePostId || attempt.revision !== data.revision
-          || publication.revision !== data.revision || Date.now() - attempt.startedAt.getTime() < 600_000) {
+          || publication.revision !== data.revision) return inaccessible();
+        if (data.resolution === "cancelPreparation" ? !attempt.canResumePreparation
+          : attempt.canResumePreparation || Date.now() - attempt.startedAt.getTime() < 600_000) {
           return failure("Wait ten minutes from the attempt and refresh the queue before confirming its outcome.");
         }
         const account = await tx.marketingMetaAccount.findFirst({
@@ -255,7 +258,7 @@ export async function contentWorkspaceView(ctx: CurrentSession) {
       where: { workspaceId, content: { workspaceId } }, orderBy: [{ scheduledAt: "asc" }, { id: "asc" }],
       include: {
         version: { include: { assets: versionAssets } }, decisions: { orderBy: { revision: "desc" } },
-        metaAttempt: { select: { remotePostId: true, startedAt: true } },
+        metaAttempt: { select: { remotePostId: true, startedAt: true, canResumePreparation: true } },
       },
     }),
     prisma.campaign.findMany({ where: { workspaceId }, orderBy: { name: "asc" }, select: { id: true, name: true } }),

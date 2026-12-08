@@ -21,6 +21,8 @@ CREATE TABLE "marketing_meta_publication_attempts" (
     "started_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "publisher_id" TEXT NOT NULL,
     "remote_post_id" TEXT,
+    "remote_container_id" TEXT,
+    "can_resume_preparation" BOOLEAN NOT NULL DEFAULT false,
 
     CONSTRAINT "marketing_meta_publication_attempts_pkey" PRIMARY KEY ("publication_id")
 );

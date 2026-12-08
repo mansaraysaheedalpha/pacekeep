@@ -1641,6 +1641,8 @@ model MarketingMetaPublicationAttempt {
   startedAt     DateTime @default(now()) @map("started_at")
   publisherId   String   @map("publisher_id")
   remotePostId  String?  @map("remote_post_id")
+  remoteContainerId String? @map("remote_container_id")
+  canResumePreparation Boolean @default(false) @map("can_resume_preparation")
   publication   MarketingPublication @relation(fields: [publicationId], references: [id], onDelete: Cascade)
 
   @@map("marketing_meta_publication_attempts")

@@ -8,7 +8,9 @@ const db = vi.hoisted(() => ({
   marketingApproval: { create: vi.fn() },
   workspaceMember: { findUnique: vi.fn() },
   marketingContent: { findFirst: vi.fn() },
-  marketingContentVersion: { create: vi.fn() },
+  marketingContentVersion: { create: vi.fn(), findFirst: vi.fn() },
+  marketingMetaAccount: { findFirst: vi.fn() },
+  marketingMetaPublicationAttempt: { deleteMany: vi.fn() },
   marketingAsset: { count: vi.fn() },
 }));
 vi.mock("@/lib/db/prisma", () => ({ prisma: db }));
@@ -101,5 +103,24 @@ describe("marketing content commands", () => {
     expect(await runContentCommand(member, record)).toMatchObject({ ok: true });
     expect(await runContentCommand(member, { ...record, url: "https://example.org/other" })).toMatchObject({ ok: false });
     expect(db.marketingPublication.update).toHaveBeenCalledTimes(1);
+  });
+
+  it("allows admins to cancel safe image preparation after disconnect but protects ambiguous sends", async () => {
+    const attempt = { revision: 2, remotePostId: null, canResumePreparation: true, startedAt: new Date() };
+    const connected = { ...publication, destinationAccountId: "meta:account", decisions: [decision] };
+    db.marketingPublication.findFirst.mockResolvedValueOnce({
+      ...connected, metaAttempt: { ...attempt, canResumePreparation: false },
+    }).mockResolvedValueOnce({ ...connected, metaAttempt: attempt });
+    db.marketingMetaAccount.findFirst.mockResolvedValue({ platform: "instagram" });
+    db.marketingContentVersion.findFirst.mockResolvedValue({ id: "latest-version" });
+    const cancel = { kind: "resolveMeta", publicationId: "pub", revision: 2, resolution: "cancelPreparation", url: "", confirm: "yes" };
+    expect(await runContentCommand(member, cancel)).toMatchObject({ ok: false });
+    expect(await runContentCommand(admin, cancel)).toMatchObject({ ok: false });
+    expect(db.marketingMetaPublicationAttempt.deleteMany).not.toHaveBeenCalled();
+    expect(await runContentCommand(admin, cancel)).toMatchObject({ ok: true });
+    expect(db.marketingPublication.update).toHaveBeenCalledWith({
+      where: { id: "pub", workspaceId: admin.workspaceId },
+      data: { versionId: "latest-version", revision: { increment: 1 }, submitted: false },
+    });
   });
 });
