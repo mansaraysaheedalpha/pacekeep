@@ -1563,7 +1563,7 @@ model MarketingAsset {
   status      MarketingAssetStatus @default(ready)
   uploadedBy  String               @map("uploaded_by")
   createdAt   DateTime             @default(now()) @map("created_at")
-  workspace   Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  workspace   Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   versions    MarketingVersionAsset[]
 
   @@index([workspaceId, createdAt])
@@ -1819,4 +1819,12 @@ model MarketingAssetUpload {
 
   @@index([expiresAt, id])
   @@map("marketing_asset_uploads")
+}
+
+model MarketingAssetDeletion {
+  objectKey String   @id @map("object_key")
+  retryAt   DateTime @map("retry_at")
+
+  @@index([retryAt, objectKey])
+  @@map("marketing_asset_deletions")
 }

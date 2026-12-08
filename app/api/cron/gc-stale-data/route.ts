@@ -23,6 +23,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { timingSafeEqual } from "crypto";
 
+import { cleanDeletedWorkspaceAssets } from "@/lib/marketing/assets/workspace-cleanup";
 import { cleanExpiredAssetUploads } from "@/lib/marketing/assets/cleanup";
 import { prisma } from "@/lib/db/prisma";
 
@@ -65,7 +66,7 @@ export async function GET(req: NextRequest) {
   // long-running open transaction blocks the delete), the other still
   // runs. Promise.allSettled to surface partial outcomes; the response
   // reports counts and any error code.
-  const [applied, tokens, assets] = await Promise.allSettled([
+  const [applied, tokens, assets, deletedWorkspaceAssets] = await Promise.allSettled([
     prisma.appliedMutation.deleteMany({
       where: { createdAt: { lt: appliedMutationsCutoff } },
     }),
@@ -73,6 +74,7 @@ export async function GET(req: NextRequest) {
       where: { createdAt: { lt: passwordResetCutoff } },
     }),
     cleanExpiredAssetUploads(now),
+    cleanDeletedWorkspaceAssets(now),
   ]);
 
   return NextResponse.json({
@@ -85,6 +87,7 @@ export async function GET(req: NextRequest) {
             ttlDays: APPLIED_MUTATIONS_TTL_DAYS,
           }
         : { error: String(applied.reason) },
+    deletedWorkspaceAssets: deletedWorkspaceAssets.status === "fulfilled" ? deletedWorkspaceAssets.value : { error: "Deleted workspace asset cleanup did not finish." },
     assetUploads: assets.status === "fulfilled" ? assets.value : { error: "Asset cleanup did not finish." },
     passwordResetTokens:
       tokens.status === "fulfilled"
