@@ -5,6 +5,7 @@ import { matchesApprovedTarget } from "@/lib/marketing/content-approval";
 import { contentWorkspaceView } from "@/lib/marketing/content-service";
 import { metaDestination, metaDestinationPrefix } from "@/lib/marketing/meta/accounts";
 import { ContentForm } from "@/components/marketing/content-form";
+import { MetaPostInsights } from "@/components/marketing/meta-post-insights";
 import { card, field, primary, textLink } from "@/components/marketing/styles";
 
 type View = Awaited<ReturnType<typeof contentWorkspaceView>>;
@@ -113,6 +114,7 @@ function PublicationCard({ publication: p, versionNumbers, canEdit, admin, canPu
       {p.publishedAt && p.publishedUrl && (
         <p className="text-sm"><a className={textLink} href={p.publishedUrl} target="_blank" rel="noreferrer">View published post</a> · {dateLabel.format(p.publishedAt)} UTC</p>
       )}
+      {connected && p.publishedAt && p.metaAttempt?.remotePostId && <MetaPostInsights publicationId={p.id} />}
       {admin && !p.publishedAt && p.metaAttempt && !p.metaAttempt.remotePostId
         && Date.now() - p.metaAttempt.startedAt.getTime() >= 600_000 && (
           <ContentForm>
