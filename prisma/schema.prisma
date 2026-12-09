@@ -12,6 +12,8 @@ datasource db {
 }
 
 model User {
+  landingPagesAuthored  LandingPage[] @relation("LandingPageAuthor")
+  landingPagesPublished LandingPage[] @relation("LandingPagePublisher")
   id           String   @id @default(cuid())
   email        String   @unique
   passwordHash String   @map("password_hash")
@@ -66,6 +68,7 @@ model User {
 }
 
 model Workspace {
+  landingPages LandingPage[]
   marketingAssets MarketingAsset[]
   marketingBrandKit MarketingBrandKit?
   creativeBriefs CreativeBrief[]
@@ -1482,6 +1485,7 @@ enum TouchpointEvidence {
 }
 
 model Campaign {
+  landingPages LandingPage[]
   creativeBriefs CreativeBrief[]
   marketingPlanId String? @map("marketing_plan_id")
   marketingPlan MarketingPlan? @relation(fields: [marketingPlanId], references: [id], onDelete: SetNull)
@@ -1977,4 +1981,73 @@ model CreativeBriefAsset {
   @@id([briefId, assetId, kind, round])
   @@index([assetId])
   @@map("creative_brief_assets")
+}
+
+// Stage 4: landing pages written in Pacekeep and shown by the website at /lp/{slug}.
+// Draft fields are edited freely; the published* columns and published sections
+// are a snapshot copied on Publish and are the only thing the public API serves.
+model LandingPage {
+  id          String   @id @default(cuid())
+  workspaceId String   @map("workspace_id")
+  campaignId  String?  @map("campaign_id")
+  slug        String   @db.VarChar(80)
+  title       String   @db.VarChar(70)
+  description String   @db.VarChar(160)
+  headline    String   @db.VarChar(120)
+  intro       String   @db.VarChar(600)
+  ctaLabel    String   @map("cta_label") @db.VarChar(40)
+  ctaHref     String   @map("cta_href") @db.VarChar(200)
+  authorId    String?  @map("author_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  publishedSlug         String?   @map("published_slug") @db.VarChar(80)
+  publishedTitle        String?   @map("published_title") @db.VarChar(70)
+  publishedDescription  String?   @map("published_description") @db.VarChar(160)
+  publishedHeadline     String?   @map("published_headline") @db.VarChar(120)
+  publishedIntro        String?   @map("published_intro") @db.VarChar(600)
+  publishedCtaLabel     String?   @map("published_cta_label") @db.VarChar(40)
+  publishedCtaHref      String?   @map("published_cta_href") @db.VarChar(200)
+  publishedCampaignId   String?   @map("published_campaign_id")
+  publishedCampaignCode String?   @map("published_campaign_code")
+  publishedAt           DateTime? @map("published_at")
+  publishedBy           String?   @map("published_by")
+
+  workspace         Workspace                     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  campaign          Campaign?                     @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  author            User?                         @relation("LandingPageAuthor", fields: [authorId], references: [id], onDelete: SetNull)
+  publisher         User?                         @relation("LandingPagePublisher", fields: [publishedBy], references: [id], onDelete: SetNull)
+  sections          LandingPageSection[]
+  publishedSections LandingPagePublishedSection[]
+
+  @@unique([workspaceId, slug])
+  @@unique([workspaceId, publishedSlug])
+  @@index([workspaceId, campaignId])
+  @@map("landing_pages")
+}
+
+model LandingPageSection {
+  id            String @id @default(cuid())
+  landingPageId String @map("landing_page_id")
+  position      Int
+  heading       String @db.VarChar(120)
+  body          String @db.VarChar(2000)
+
+  landingPage LandingPage @relation(fields: [landingPageId], references: [id], onDelete: Cascade)
+
+  @@unique([landingPageId, position])
+  @@map("landing_page_sections")
+}
+
+model LandingPagePublishedSection {
+  id            String @id @default(cuid())
+  landingPageId String @map("landing_page_id")
+  position      Int
+  heading       String @db.VarChar(120)
+  body          String @db.VarChar(2000)
+
+  landingPage LandingPage @relation(fields: [landingPageId], references: [id], onDelete: Cascade)
+
+  @@unique([landingPageId, position])
+  @@map("landing_page_published_sections")
 }
