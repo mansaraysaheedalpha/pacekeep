@@ -1,10 +1,15 @@
 import "server-only";
 import { z } from "zod";
+import { insightMetricNames, normalizePostInsights, type InsightsPlatform } from "./insights-logic";
 
 const graphVersion = "v27.0";
 const graphBase = `https://graph.facebook.com/${graphVersion}/`;
 const objectId = z.string().regex(/^\d+(?:_\d+)?$/);
 const idResponse = z.object({ id: objectId });
+const postInsightsResponse = z.object({ data: z.array(z.object({
+  name: z.string(), period: z.string(), values: z.array(z.object({ value: z.unknown() })).optional(),
+  total_value: z.object({ value: z.unknown() }).optional(),
+})) });
 const pageResponse = z.object({
   data: z.array(z.object({
     id: objectId,
@@ -109,4 +114,11 @@ export async function getMetaPostUrl(platform: "facebook" | "instagram", postId:
     const domain = platform === "facebook" ? "facebook.com" : "instagram.com";
     return !url.username && !url.password && (url.hostname === domain || url.hostname.endsWith("." + domain));
   }).parse(result[field]);
+}
+
+export async function getMetaPostInsights(platform: InsightsPlatform, postId: string, token: string) {
+  const query = new URLSearchParams({ metric: insightMetricNames(platform).join(",") });
+  if (platform === "facebook") query.set("period", "lifetime");
+  const result = await graphRequest(`${objectId.parse(postId)}/insights`, token, postInsightsResponse, { query });
+  return normalizePostInsights(platform, result.data);
 }

@@ -5,6 +5,7 @@ import { matchesApprovedTarget } from "@/lib/marketing/content-approval";
 import { contentWorkspaceView } from "@/lib/marketing/content-service";
 import { metaDestination, metaDestinationPrefix } from "@/lib/marketing/meta/accounts";
 import { ContentForm } from "@/components/marketing/content-form";
+import { MetaPostInsights } from "@/components/marketing/meta-post-insights";
 import { card, field, primary, textLink } from "@/components/marketing/styles";
 
 type View = Awaited<ReturnType<typeof contentWorkspaceView>>;
@@ -120,6 +121,7 @@ function PublicationCard({ publication: p, versionNumbers, canEdit, admin, canPu
           <button className={primary}>Refresh post link</button>
         </ContentForm>
       )}
+      {connected && p.publishedAt && p.metaAttempt?.remotePostId && <MetaPostInsights publicationId={p.id} />}
       {admin && !p.publishedAt && p.metaAttempt && !p.metaAttempt.remotePostId && !p.metaAttempt.canResumePreparation
         && Date.now() - p.metaAttempt.startedAt.getTime() >= 600_000 && (
           <ContentForm>

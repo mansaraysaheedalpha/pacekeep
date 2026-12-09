@@ -1628,6 +1628,7 @@ model MarketingMetaAccount {
   remoteId      String                @map("remote_id")
   label         String
   encryptedToken String?              @map("encrypted_token")
+  encryptedInsightsToken String?      @map("encrypted_insights_token")
   updatedAt     DateTime              @updatedAt @map("updated_at")
   workspace     Workspace             @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 

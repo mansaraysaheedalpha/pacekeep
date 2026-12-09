@@ -32,4 +32,10 @@ Set the server-side values from `.env.example` in Vercel. Register the same HTTP
 
 ## Later work
 
-Automatic posting needs a frequent scheduler. Confirm Vercel Pro or an external scheduler before enabling it. Insights, additional media formats and LinkedIn follow the first publishing slice. Live Meta testing depends on credentials and permissions for the dedicated accounts.
+Automatic posting needs a frequent scheduler. Confirm Vercel Pro or an external scheduler before enabling it. Additional media formats, account-level analytics and LinkedIn are follow-up work. Live Meta testing depends on credentials and permissions for the dedicated accounts.
+
+## Connected post insights
+
+Add `read_insights` and `instagram_manage_insights` to the Meta login configuration. The person connecting the Facebook Page must have its Analyze permission as well as publishing access. Existing connections need to authorize again after the configuration is updated. Pacekeep uses the Page token for Facebook and the separately encrypted user token for Instagram insights. The admin can reconnect the same account to renew access. Disconnecting clears both tokens. See [Facebook Page insights](https://developers.facebook.com/docs/graph-api/reference/insights/) and [Instagram insights](https://developers.facebook.com/documentation/instagram-platform/insights).
+
+In the publishing queue, published posts sent through Pacekeep offer **View post insights**. Pacekeep reads totals on demand and shows the time they were checked. An unavailable metric is shown separately from a zero, and platform totals are displayed independently. Facebook documents a 100-Page-like minimum for Page Insights. Use a qualifying dedicated test Page for a live numeric check.

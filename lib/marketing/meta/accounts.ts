@@ -41,10 +41,13 @@ export async function connectMetaPage(ctx: CurrentSession, token: string, input:
     for (const { platform, remoteId, label } of destinations) {
       const identity = { workspaceId: ctx.workspaceId, platform, remoteId };
       const encryptedToken = sealMetaCredential(page.access_token, metaAccountContext(ctx.workspaceId, platform, remoteId));
+      const encryptedInsightsToken = platform === "instagram"
+        ? sealMetaCredential(token, metaAccountContext(ctx.workspaceId, "instagram-insights", remoteId))
+        : null;
       await tx.marketingMetaAccount.upsert({
         where: { workspaceId_platform_remoteId: identity },
-        create: { ...identity, label, encryptedToken },
-        update: { label, encryptedToken },
+        create: { ...identity, label, encryptedToken, encryptedInsightsToken },
+        update: { label, encryptedToken, encryptedInsightsToken },
       });
     }
     return true;
@@ -56,7 +59,7 @@ export async function disconnectMetaAccount(ctx: CurrentSession, input: unknown)
   if (ctx.role !== "admin" || !id.success) return false;
   const result = await prisma.marketingMetaAccount.updateMany({
     where: { workspaceId: ctx.workspaceId, id: id.data, encryptedToken: { not: null } },
-    data: { encryptedToken: null },
+    data: { encryptedToken: null, encryptedInsightsToken: null },
   });
   return result.count === 1;
 }
