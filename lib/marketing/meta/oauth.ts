@@ -7,6 +7,7 @@ const tokenSchema = z.object({ access_token: z.string().min(1) });
 export const metaStateCookie = "pacekeep-meta-state";
 export const metaGrantCookie = "pacekeep-meta-grant";
 const flowLifetime = 600;
+export type MetaFlowPurpose = "state" | "grant" | "linkedin-state" | "linkedin-grant";
 
 export function metaConfig() {
   const { META_APP_ID, META_APP_SECRET, META_LOGIN_CONFIG_ID, META_CALLBACK_URL, META_TOKEN_ENCRYPTION_KEY } = process.env;
@@ -25,11 +26,11 @@ function context(ctx: CurrentSession, purpose: string) {
   return JSON.stringify(["meta-login", purpose, ctx.workspaceId, ctx.userId]);
 }
 
-export function protectMetaFlow(ctx: CurrentSession, purpose: "state" | "grant", value: string) {
+export function protectMetaFlow(ctx: CurrentSession, purpose: MetaFlowPurpose, value: string) {
   return sealMetaCredential(JSON.stringify({ value, expiresAt: Date.now() + flowLifetime * 1000 }), context(ctx, purpose));
 }
 
-export function readMetaFlow(ctx: CurrentSession, purpose: "state" | "grant", cookie?: string) {
+export function readMetaFlow(ctx: CurrentSession, purpose: MetaFlowPurpose, cookie?: string) {
   if (!cookie || ctx.role !== "admin") return null;
   try {
     const raw = JSON.parse(openMetaCredential(cookie, context(ctx, purpose)));

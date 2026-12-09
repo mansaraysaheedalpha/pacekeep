@@ -1617,6 +1617,7 @@ model MarketingPublication {
 enum MarketingMetaPlatform {
   facebook
   instagram
+  linkedin
 
   @@map("marketing_meta_platform")
 }
@@ -1629,6 +1630,7 @@ model MarketingMetaAccount {
   label         String
   encryptedToken String?              @map("encrypted_token")
   encryptedInsightsToken String?      @map("encrypted_insights_token")
+  tokenExpiresAt DateTime?            @map("token_expires_at")
   updatedAt     DateTime              @updatedAt @map("updated_at")
   workspace     Workspace             @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 

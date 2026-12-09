@@ -12,7 +12,7 @@ export async function listConnectedMetaAccounts(workspaceId: string) {
   return prisma.marketingMetaAccount.findMany({
     where: { workspaceId, encryptedToken: { not: null } },
     orderBy: [{ platform: "asc" }, { label: "asc" }],
-    select: { id: true, platform: true, label: true },
+    select: { id: true, platform: true, label: true, tokenExpiresAt: true },
   });
 }
 
@@ -59,7 +59,7 @@ export async function disconnectMetaAccount(ctx: CurrentSession, input: unknown)
   if (ctx.role !== "admin" || !id.success) return false;
   const result = await prisma.marketingMetaAccount.updateMany({
     where: { workspaceId: ctx.workspaceId, id: id.data, encryptedToken: { not: null } },
-    data: { encryptedToken: null, encryptedInsightsToken: null },
+    data: { encryptedToken: null, encryptedInsightsToken: null, tokenExpiresAt: null },
   });
   return result.count === 1;
 }

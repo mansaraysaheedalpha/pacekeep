@@ -59,8 +59,8 @@ function VersionAssets({ assets }: { assets: { asset: { id: string; name: string
 
 function destinationLabel(value: string, accounts: View["metaAccounts"]) {
   const account = accounts.find(({ id }) => metaDestination(id) === value);
-  if (account) return `${account.platform === "facebook" ? "Facebook" : "Instagram"} · ${account.label}`;
-  return value.startsWith(metaDestinationPrefix) ? "Meta account unavailable" : value;
+  if (account) return `${{ facebook: "Facebook", instagram: "Instagram", linkedin: "LinkedIn" }[account.platform]} · ${account.label}`;
+  return value.startsWith(metaDestinationPrefix) ? "Connected account unavailable" : value;
 }
 
 function PlanFields({ contentId, publication, accounts }: {
@@ -121,7 +121,7 @@ function PublicationCard({ publication: p, versionNumbers, canEdit, admin, canPu
           <button className={primary}>Refresh post link</button>
         </ContentForm>
       )}
-      {connected && p.publishedAt && p.metaAttempt?.remotePostId && <MetaPostInsights publicationId={p.id} />}
+      {connected && account?.platform !== "linkedin" && p.publishedAt && p.metaAttempt?.remotePostId && <MetaPostInsights publicationId={p.id} />}
       {admin && !p.publishedAt && p.metaAttempt && !p.metaAttempt.remotePostId && !p.metaAttempt.canResumePreparation
         && Date.now() - p.metaAttempt.startedAt.getTime() >= 600_000 && (
           <ContentForm>
@@ -179,7 +179,7 @@ function PublicationCard({ publication: p, versionNumbers, canEdit, admin, canPu
               <ContentForm>
                 <Hidden values={{ kind: "publishMeta", publicationId: p.id, revision: p.revision }} />
                 <button className={primary}>{p.metaAttempt?.canResumePreparation ? "Check Instagram image"
-                  : p.metaAttempt ? "Refresh post link" : "Publish to Meta"}</button>
+                  : p.metaAttempt ? "Refresh post link" : account?.platform === "linkedin" ? "Publish to LinkedIn" : "Publish to Meta"}</button>
               </ContentForm>
             )
         ) : (

@@ -7,6 +7,8 @@ import { hasExactPublicationApproval } from "../content-approval";
 import { metaDestinationPrefix } from "./accounts";
 import { createInstagramImage, getMetaPostUrl, getInstagramContainerStatus, MetaRequestError, publishFacebookText, publishInstagramImage } from "./client";
 import { metaAccountContext, openMetaCredential } from "./credentials";
+import { publishLinkedInText } from "../linkedin/client";
+import { linkedInCommentaryLimit, linkedInPostUrl } from "../linkedin/logic";
 
 const failure = (error: string) => ({ ok: false as const, error });
 const success = { ok: true as const, data: null };
@@ -67,6 +69,13 @@ export async function publishToMeta(ctx: CurrentSession, publicationId: string, 
         return failure("Save the publication schedule to submit the latest version for approval.");
       }
       if (platform === "facebook" && assets.length) return failure("Connected Facebook publishing currently supports text posts.");
+      if (platform === "linkedin" && assets.length) return failure("Connected LinkedIn publishing currently supports text posts.");
+      if (platform === "linkedin" && [...publication.version.body].length > linkedInCommentaryLimit) {
+        return failure("LinkedIn posts can have up to 3,000 characters.");
+      }
+      if (platform === "linkedin" && account.tokenExpiresAt && account.tokenExpiresAt <= new Date()) {
+        return failure("Reconnect this LinkedIn organization before publishing.");
+      }
       if (platform === "instagram" && (assets.length !== 1 || image.contentType !== "image/jpeg"
         || image.status !== "ready" || image.workspaceId !== workspaceId || image.sizeBytes > 8_000_000)) {
         return failure("Connected Instagram publishing requires one ready JPEG image up to 8 MB.");
@@ -123,6 +132,10 @@ export async function publishToMeta(ctx: CurrentSession, publicationId: string, 
         await confirmSendingAllowed(claim.accountId);
         sentPublicationRequest = true;
         postId = await publishFacebookText(claim.remoteId, claim.token, claim.body);
+      } else if (claim.platform === "linkedin") {
+        await confirmSendingAllowed(claim.accountId);
+        sentPublicationRequest = true;
+        postId = await publishLinkedInText(claim.remoteId, claim.token, claim.body);
       } else {
         if (!containerId) {
           const storage = r2Storage();
@@ -178,7 +191,8 @@ export async function publishToMeta(ctx: CurrentSession, publicationId: string, 
   }
 
   try {
-    const publishedUrl = await getMetaPostUrl(claim.platform, postId, claim.token);
+    const publishedUrl = claim.platform === "linkedin" ? linkedInPostUrl(postId)
+      : await getMetaPostUrl(claim.platform, postId, claim.token);
     await prisma.marketingPublication.updateMany({
       where: { id: publicationId, workspaceId, revision, publishedUrl: null, metaAttempt: { remotePostId: postId } },
       data: { publishedUrl },
