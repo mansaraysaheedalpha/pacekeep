@@ -46,6 +46,7 @@ export default async function MarketingPage({
         <Link href="/marketing/social" className={textLink}>Social accounts</Link>
         <Link href="/marketing/brand" className={textLink}>Brand</Link>
         <Link href="/marketing/assets" className={textLink}>Assets</Link>
+        <Link href="/marketing/landing-pages" className={textLink}>Landing pages</Link>
         <Link href="/marketing/content?tab=queue" className={textLink}>Publishing queue</Link>
         <Link href="/marketing/content?tab=calendar" className={textLink}>Calendar</Link>
       </nav>
