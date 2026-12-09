@@ -170,7 +170,7 @@ export async function runContentCommand(ctx: CurrentSession, input: unknown) {
         if (data.resolution === "found") {
           if (!data.url) return failure("Enter the public post link.");
           const host = new URL(data.url).hostname;
-          const platformDomain = account.platform === "facebook" ? "facebook.com" : "instagram.com";
+          const platformDomain = { facebook: "facebook.com", instagram: "instagram.com", linkedin: "linkedin.com" }[account.platform];
           if (host !== platformDomain && !host.endsWith("." + platformDomain)) {
             return failure("Enter a link from the approved platform.");
           }

@@ -27,6 +27,7 @@ export async function readMetaPostInsights(ctx: CurrentSession, input: unknown) 
   });
   if (!account) return reconnect;
   const { platform, remoteId } = account;
+  if (platform === "linkedin") return { ok: false as const, error: "LinkedIn post insights are not available yet." };
   const credential = platform === "instagram" ? account.encryptedInsightsToken : account.encryptedToken;
   if (!credential) return reconnect;
   try {

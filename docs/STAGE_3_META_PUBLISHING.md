@@ -39,3 +39,19 @@ Automatic posting needs a frequent scheduler. Confirm Vercel Pro or an external 
 Add `read_insights` and `instagram_manage_insights` to the Meta login configuration. The person connecting the Facebook Page must have its Analyze permission as well as publishing access. Existing connections need to authorize again after the configuration is updated. Pacekeep uses the Page token for Facebook and the separately encrypted user token for Instagram insights. The admin can reconnect the same account to renew access. Disconnecting clears both tokens. See [Facebook Page insights](https://developers.facebook.com/docs/graph-api/reference/insights/) and [Instagram insights](https://developers.facebook.com/documentation/instagram-platform/insights).
 
 In the publishing queue, published posts sent through Pacekeep offer **View post insights**. Pacekeep reads totals on demand and shows the time they were checked. An unavailable metric is shown separately from a zero, and platform totals are displayed independently. Facebook documents a 100-Page-like minimum for Page Insights. Use a qualifying dedicated test Page for a live numeric check.
+
+## LinkedIn organization publishing
+
+LinkedIn company pages use the same connected-account record, approval checks, publishing attempt and outcome handling as Meta. An admin connects an organization in **Social accounts → Connect LinkedIn**. Only organizations where the admin's role is Administrator, Content admin or Direct sponsored content poster are offered. The first version publishes text posts up to 3,000 characters. Reserved LinkedIn text characters are escaped so the approved copy appears exactly. Images, video and LinkedIn post statistics are follow-up work.
+
+LinkedIn access lasts 60 days and LinkedIn issues refresh tokens only to approved partners. Social accounts shows the reconnect date, and publishing stops with a reconnect message once access expires.
+
+Configuration: request the Community Management API product for the LinkedIn app with the scopes `w_organization_social`, `r_organization_social` and `rw_organization_admin`. Register `https://pacekeep-tawny.vercel.app/api/marketing/linkedin/callback` as an authorized redirect URL and set `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET` and `LINKEDIN_CALLBACK_URL` in Vercel. Tokens are encrypted with `META_TOKEN_ENCRYPTION_KEY`. Requests use LinkedIn API version `202611`. See [Posts API](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/posts-api) and [Organization access control](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/organizations/organization-access-control-by-role).
+
+### LinkedIn live test checklist
+
+1. On desktop in the dedicated test workspace, open **Marketing → Social accounts → Connect LinkedIn**, sign in at LinkedIn and allow access. Choose the dedicated test company page and click **Connect selected organization**. It appears as `LinkedIn · <page name>` with a reconnect date about 60 days ahead.
+2. In **Content**, create `ZZ LinkedIn publishing` with text that includes `@`, `#` and brackets. Plan it for the LinkedIn page a few minutes ahead, then submit and approve it.
+3. After the approved time, click **Publish to LinkedIn**. The card becomes **Published** and **View published post** opens the post on the test page with the text exactly as approved. Reload and confirm there is no second publish action.
+4. Repeat steps 2 and 3 in a 390 px mobile viewport and check the forms fit without sideways scrolling.
+5. Delete the ZZ posts on LinkedIn, delete the ZZ content items in Pacekeep, and disconnect the test LinkedIn page.
