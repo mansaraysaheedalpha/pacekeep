@@ -5,7 +5,7 @@ import { prisma } from "@/lib/db/prisma";
 import { r2Storage, signAssetDownload } from "../assets/r2";
 import { hasExactPublicationApproval } from "../content-approval";
 import { metaDestinationPrefix } from "./accounts";
-import { createInstagramImage, getMetaPostUrl, instagramImageReady, MetaRequestError, publishFacebookText, publishInstagramImage } from "./client";
+import { createInstagramImage, getMetaPostUrl, getInstagramContainerStatus, MetaRequestError, publishFacebookText, publishInstagramImage } from "./client";
 import { metaAccountContext, openMetaCredential } from "./credentials";
 
 const failure = (error: string) => ({ ok: false as const, error });
@@ -23,7 +23,7 @@ export async function publishToMeta(ctx: CurrentSession, publicationId: string, 
     if (membership.workspace.marketingPublishingPaused) return failure("Publishing is paused for this workspace.");
 
     const publication = await tx.marketingPublication.findFirst({
-      where: { id: publicationId, workspaceId, publishedAt: null, content: { workspaceId } },
+      where: { id: publicationId, workspaceId, publishedUrl: null, content: { workspaceId } },
       include: {
         decisions: { where: { revision }, take: 1 },
         metaAttempt: true,
@@ -33,9 +33,15 @@ export async function publishToMeta(ctx: CurrentSession, publicationId: string, 
     if (!publication || !hasExactPublicationApproval(revision, publication.decisions[0] ?? null, publication)) {
       return failure("The current version, account and schedule need approval.");
     }
+    if (publication.publishedAt && !publication.metaAttempt?.remotePostId) return failure("This item is already published.");
     if (!publication.destinationAccountId.startsWith(metaDestinationPrefix)) return failure("Choose a connected Meta account.");
     if (publication.scheduledAt > new Date()) return failure("Wait until the approved publication time.");
-    if (publication.metaAttempt && !publication.metaAttempt.remotePostId) return failure(checkPlatform);
+    if (publication.metaAttempt && !publication.metaAttempt.remotePostId && !publication.metaAttempt.canResumePreparation) {
+      return failure(checkPlatform);
+    }
+    if (publication.metaAttempt?.canResumePreparation && Date.now() - publication.metaAttempt.startedAt.getTime() < 60_000) {
+      return failure("Wait one minute between Instagram image checks.");
+    }
 
     const account = await tx.marketingMetaAccount.findFirst({
       where: { workspaceId, id: publication.destinationAccountId.slice(metaDestinationPrefix.length), encryptedToken: { not: null } },
@@ -44,12 +50,22 @@ export async function publishToMeta(ctx: CurrentSession, publicationId: string, 
     const { platform, remoteId } = account;
     const assets = publication.version.assets.map(({ asset }) => asset);
     const [image] = assets;
-    if (!publication.metaAttempt) {
+    if (!publication.metaAttempt?.remotePostId) {
       const latest = await tx.marketingContentVersion.findFirst({
         where: { contentId: publication.contentId, content: { workspaceId } },
         orderBy: { number: "desc" }, select: { id: true },
       });
-      if (latest?.id !== publication.versionId) return failure("Save the publication schedule to submit the latest version for approval.");
+      if (latest?.id !== publication.versionId) {
+        if (publication.metaAttempt?.canResumePreparation && latest) {
+          await tx.marketingMetaPublicationAttempt.delete({ where: { publicationId } });
+          await tx.marketingPublication.update({
+            where: { id: publicationId, workspaceId },
+            data: { versionId: latest.id, revision: { increment: 1 }, submitted: false },
+          });
+          return failure("The content changed. Submit its new version for approval.");
+        }
+        return failure("Save the publication schedule to submit the latest version for approval.");
+      }
       if (platform === "facebook" && assets.length) return failure("Connected Facebook publishing currently supports text posts.");
       if (platform === "instagram" && (assets.length !== 1 || image.contentType !== "image/jpeg"
         || image.status !== "ready" || image.workspaceId !== workspaceId || image.sizeBytes > 8_000_000)) {
@@ -63,10 +79,17 @@ export async function publishToMeta(ctx: CurrentSession, publicationId: string, 
     const token = openMetaCredential(account.encryptedToken, metaAccountContext(workspaceId, platform, remoteId));
     if (!publication.metaAttempt) {
       await tx.marketingMetaPublicationAttempt.create({ data: { publicationId, revision, publisherId: userId } });
+    } else if (publication.metaAttempt.canResumePreparation) {
+      await tx.marketingMetaPublicationAttempt.update({
+        where: { publicationId, canResumePreparation: true },
+        data: { canResumePreparation: false, startedAt: new Date(), publisherId: userId },
+      });
     }
     return {
       ok: true as const, accountId: account.id, platform, remoteId, token, image, body: publication.version.body,
-      postId: publication.metaAttempt?.remotePostId, publisherId: publication.metaAttempt?.publisherId ?? userId,
+      postId: publication.metaAttempt?.remotePostId,
+      publisherId: publication.metaAttempt?.remotePostId ? publication.metaAttempt.publisherId : userId,
+      containerId: publication.metaAttempt?.remoteContainerId ?? null,
     };
   }, { isolationLevel: "Serializable" }).catch((error: unknown) => {
     if (error instanceof Prisma.PrismaClientKnownRequestError && ["P2002", "P2034"].includes(error.code)) {
@@ -80,6 +103,7 @@ export async function publishToMeta(ctx: CurrentSession, publicationId: string, 
   let postId = claim.postId;
   if (!postId) {
     let sentPublicationRequest = false;
+    let containerId = claim.containerId;
     async function confirmSendingAllowed(accountId: string) {
       const [membership, connected] = await Promise.all([
         prisma.workspaceMember.findUnique({
@@ -100,21 +124,37 @@ export async function publishToMeta(ctx: CurrentSession, publicationId: string, 
         sentPublicationRequest = true;
         postId = await publishFacebookText(claim.remoteId, claim.token, claim.body);
       } else {
-        const storage = r2Storage();
-        if (!storage) throw new Error("Storage unavailable.");
-        const imageUrl = await signAssetDownload(storage, claim.image.objectKey);
-        const containerId = await createInstagramImage(claim.remoteId, claim.token, imageUrl, claim.body);
-        let ready = await instagramImageReady(containerId, claim.token);
-        for (let check = 0; !ready && check < 2; check++) {
-          await new Promise((resolve) => setTimeout(resolve, 1000));
-          ready = await instagramImageReady(containerId, claim.token);
+        if (!containerId) {
+          const storage = r2Storage();
+          if (!storage) throw new Error("Storage unavailable.");
+          const imageUrl = await signAssetDownload(storage, claim.image.objectKey);
+          containerId = await createInstagramImage(claim.remoteId, claim.token, imageUrl, claim.body);
+          const saved = await prisma.marketingMetaPublicationAttempt.updateMany({
+            where: attempt, data: { remoteContainerId: containerId },
+          });
+          if (saved.count !== 1) return failure(checkPlatform);
         }
-        if (!ready) throw new Error("Instagram is still processing the image.");
+        const status = await getInstagramContainerStatus(containerId, claim.token);
+        if (status === "IN_PROGRESS") {
+          await prisma.marketingMetaPublicationAttempt.updateMany({ where: attempt, data: { canResumePreparation: true } });
+          return failure("Instagram is still processing the image. Use Check Instagram image after one minute.");
+        }
+        if (status === "ERROR" || status === "EXPIRED") {
+          containerId = null;
+          throw new Error("Instagram could not prepare the image.");
+        }
+        if (status !== "FINISHED") return failure(checkPlatform);
         await confirmSendingAllowed(claim.accountId);
         sentPublicationRequest = true;
         postId = await publishInstagramImage(claim.remoteId, claim.token, containerId);
       }
     } catch (error) {
+      if (!sentPublicationRequest && containerId) {
+        await prisma.marketingMetaPublicationAttempt.updateMany({
+          where: attempt, data: { remoteContainerId: containerId, canResumePreparation: true },
+        });
+        return failure("Could not check the Instagram image. Check the account or try again shortly.");
+      }
       if (!sentPublicationRequest || (error instanceof MetaRequestError && error.outcome === "rejected")) {
         await prisma.marketingMetaPublicationAttempt.deleteMany({ where: { ...attempt, remotePostId: null } });
         return failure("Meta did not publish this post. Check the content and account before retrying.");
@@ -122,10 +162,16 @@ export async function publishToMeta(ctx: CurrentSession, publicationId: string, 
       return failure(checkPlatform);
     }
     try {
-      const saved = await prisma.marketingMetaPublicationAttempt.updateMany({
-        where: attempt, data: { remotePostId: postId },
+      await prisma.$transaction(async (tx) => {
+        const saved = await tx.marketingMetaPublicationAttempt.updateMany({
+          where: attempt, data: { remotePostId: postId },
+        });
+        if (saved.count !== 1) throw new Error("Missing publication attempt.");
+        await tx.marketingPublication.update({
+          where: { id: publicationId, workspaceId, revision, publishedAt: null },
+          data: { publishedAt: new Date(), publishedBy: claim.publisherId },
+        });
       });
-      if (saved.count !== 1) return failure(checkPlatform);
     } catch {
       return failure(checkPlatform);
     }
@@ -134,8 +180,8 @@ export async function publishToMeta(ctx: CurrentSession, publicationId: string, 
   try {
     const publishedUrl = await getMetaPostUrl(claim.platform, postId, claim.token);
     await prisma.marketingPublication.updateMany({
-      where: { id: publicationId, workspaceId, revision, publishedAt: null, metaAttempt: { remotePostId: postId } },
-      data: { publishedAt: new Date(), publishedUrl, publishedBy: claim.publisherId },
+      where: { id: publicationId, workspaceId, revision, publishedUrl: null, metaAttempt: { remotePostId: postId } },
+      data: { publishedUrl },
     });
     return success;
   } catch {

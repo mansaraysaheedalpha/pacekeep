@@ -18,7 +18,8 @@ export async function listConnectedMetaAccounts(workspaceId: string) {
 
 export async function availableMetaPages(ctx: CurrentSession, token: string) {
   if (ctx.role !== "admin") return [];
-  return (await listMetaPages(token)).filter((page) => page.tasks?.includes("CREATE_CONTENT"));
+  return (await listMetaPages(token)).filter((page) =>
+    page.tasks?.some((task) => task === "CREATE_CONTENT" || task === "PROFILE_PLUS_CREATE_CONTENT"));
 }
 
 export async function connectMetaPage(ctx: CurrentSession, token: string, input: unknown) {

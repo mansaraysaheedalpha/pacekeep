@@ -98,10 +98,10 @@ export async function publishInstagramImage(accountId: string, token: string, co
   return result.id;
 }
 
-export async function instagramImageReady(containerId: string, token: string) {
+export async function getInstagramContainerStatus(containerId: string, token: string) {
   const query = new URLSearchParams({ fields: "status_code" });
   const result = await graphRequest(objectId.parse(containerId), token, z.object({ status_code: z.string() }), { query });
-  return result.status_code === "FINISHED";
+  return result.status_code;
 }
 
 export async function getMetaPostUrl(platform: "facebook" | "instagram", postId: string, token: string) {
