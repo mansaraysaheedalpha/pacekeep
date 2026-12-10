@@ -124,6 +124,18 @@ describe("landing page commands", () => {
     expect(db.landingPagePublishedSection.deleteMany).not.toHaveBeenCalled();
   });
 
+  it("passes only database columns when creating and updating drafts", async () => {
+    const columns = ["slug", "title", "description", "headline", "intro", "ctaLabel", "ctaHref",
+      "workspaceId", "campaignId", "authorId", "sections"];
+    expect(await runLandingCommand(admin, saveInput)).toMatchObject({ ok: true });
+    const created = db.landingPage.create.mock.calls[0][0].data;
+    expect(Object.keys(created).filter((key) => !columns.includes(key))).toEqual([]);
+    db.landingPage.findFirst.mockResolvedValue({ id: "lp1" });
+    expect(await runLandingCommand(admin, { ...saveInput, pageId: "lp1" })).toMatchObject({ ok: true });
+    const updated = db.landingPage.update.mock.calls[0][0].data;
+    expect(Object.keys(updated).filter((key) => !columns.includes(key))).toEqual([]);
+  });
+
   it("rejects a campaign from another workspace", async () => {
     db.campaign.findFirst.mockResolvedValue(null);
     expect(await runLandingCommand(admin, { ...saveInput, campaignId: "other" })).toMatchObject({ ok: false });
