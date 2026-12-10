@@ -35,7 +35,7 @@ export async function runLandingCommand(ctx: CurrentSession, input: unknown) {
   try {
     return await prisma.$transaction(async (tx) => {
       if (data.kind === "save") {
-        const { pageId, campaignId, sections, ...fields } = data;
+        const { kind: _kind, pageId, campaignId, sections, ...fields } = data;
         if (campaignId && !await tx.campaign.findFirst({ where: { id: campaignId, workspaceId }, select: { id: true } })) {
           return inaccessible();
         }
