@@ -76,6 +76,12 @@ export async function createCampaignLink(ctx: CurrentSession, data: z.output<typ
   return fail("Could not create a unique link code. Try again.");
 }
 
+// Site-relative landing paths (e.g. "/lp/web?x=1") keep only the path.
+function sitePath(value: string): string | null {
+  if (!value.startsWith("/") || value.startsWith("//") || value.startsWith("/\\")) return null;
+  return value.split(/[?#]/)[0];
+}
+
 type Enquiry = {
   pkCode?: string | null;
   utmSource?: string | null;
@@ -95,6 +101,7 @@ export async function recordWebsiteTouch(
   inboundLeadId: string,
   enquiry: Enquiry,
   isNewLead: boolean,
+  kind: "website_enquiry" | "booking" = "website_enquiry",
 ) {
   const code = enquiry.pkCode;
   const link = code ? await tx.campaignLink.findFirst({
@@ -104,14 +111,14 @@ export async function recordWebsiteTouch(
   let landingUrl = null;
   if (enquiry.landingUrl) {
     try {
-      landingUrl = destinationWebsite(enquiry.landingUrl);
+      landingUrl = sitePath(enquiry.landingUrl) ?? destinationWebsite(enquiry.landingUrl);
     } catch {
       // Attribution metadata is optional and must not block the enquiry.
     }
   }
   const row = await tx.touchpoint.create({
     data: {
-      workspaceId, leadId, inboundLeadId, kind: "website_enquiry", landingUrl,
+      workspaceId, leadId, inboundLeadId, kind, landingUrl,
       occurredAt: enquiry.createdAt ?? new Date(),
       ...(touch ?? { evidence: enquiry.selfReportedSource ? "self_reported" : null }),
     },

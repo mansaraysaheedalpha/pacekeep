@@ -442,6 +442,12 @@ export async function receiveCalBooking(
         });
       }
 
+      // Same Touchpoint/first-touch path as website enquiries. Only new
+      // bookings are touches; an existing lead keeps its first touch.
+      if (b.event === "created") {
+        await recordWebsiteTouch(tx, workspaceId, lead.id, mapping.id, { ...b.attribution, createdAt: null }, created, "booking");
+      }
+
       const isBooking = b.event !== "cancelled";
       await tx.leadActivity.create({
         data: {
