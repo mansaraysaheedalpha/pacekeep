@@ -56,6 +56,7 @@ The website's "Book a call" link adds the visitor's stored first touch as `metad
 - A new booking records a "Booking" touch through the same code website enquiries use. A new lead gets it as its first touch and campaign. An existing lead keeps its first touch; only its latest touch moves.
 - Reschedules and cancellations add no touch. The same webhook sent twice still makes one lead and one touch.
 - The lead shows its campaign in the CRM in the same place as website leads.
+- Campaign results and the Analytics funnel show a separate "Bookings" figure next to "Enquiries". Tracked links count both as responses.
 
 ### Live test checklist (click only)
 

@@ -74,7 +74,7 @@ export default async function MarketingPage({
         <div className="mt-4 overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead className="text-xs text-gray-500">
-              <tr>{["Source", "Enquiries", "Qualified", "Won", "Cash collected"].map((label) => (
+              <tr>{["Source", "Enquiries", "Bookings", "Qualified", "Won", "Cash collected"].map((label) => (
                 <th key={label} scope="col" className="px-2 py-2 font-medium">{label}</th>
               ))}</tr>
             </thead>
@@ -83,6 +83,7 @@ export default async function MarketingPage({
                 <tr key={label} className="border-t border-gray-100 align-top">
                   <th scope="row" className="px-2 py-2 font-medium">{label}</th>
                   <td className="px-2 py-2">{row.enquiries}</td>
+                  <td className="px-2 py-2">{row.bookings}</td>
                   <td className="px-2 py-2">{row.qualified}</td>
                   <td className="px-2 py-2">{row.won}</td>
                   <td className="px-2 py-2">{cashText(row.cash)}</td>

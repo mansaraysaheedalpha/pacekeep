@@ -71,7 +71,7 @@ export default async function CampaignPage({
         {links.map((link) => (
           <article key={link.id} className={card}>
             <h2 className="font-semibold">{link.label}</h2>
-            <p className="text-sm capitalize text-gray-500">{link.channel} · {link._count.touchpoints} {link._count.touchpoints === 1 ? "enquiry" : "enquiries"}</p>
+            <p className="text-sm capitalize text-gray-500">{link.channel} · {link._count.touchpoints} {link._count.touchpoints === 1 ? "response" : "responses"} (enquiries and bookings)</p>
             <CopyCampaignLink url={fullUrl(link)} />
             {session.role === "admin" && <div className="mt-3"><DeleteMarketingButton campaignId={id} linkId={link.id} /></div>}
           </article>

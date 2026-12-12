@@ -108,10 +108,12 @@ export function summarizeFunnel(
   enquiries: number,
   payments: readonly FunnelPayment[],
   window: FunnelWindow | null,
+  bookings = 0,
 ) {
   const inPeriod = (date: Date | null) => date !== null && (!window || (date >= window.gte && date < window.lt));
   return {
     enquiries,
+    bookings,
     leads: leads.filter((lead) => inPeriod(lead.createdAt)).length,
     qualified: leads.filter((lead) => inPeriod(lead.attributionLockedAt)).length,
     won: leads.filter((lead) => lead.stage === "won" && inPeriod(lead.closedAt)).length,
