@@ -68,6 +68,9 @@ model User {
 }
 
 model Workspace {
+  webAnalyticsSettings MarketingWebAnalyticsSettings?
+  webTrafficDays MarketingWebTrafficDay[]
+  searchDays MarketingSearchDay[]
   landingPages LandingPage[]
   marketingAssets MarketingAsset[]
   marketingBrandKit MarketingBrandKit?
@@ -2050,4 +2053,55 @@ model LandingPagePublishedSection {
 
   @@unique([landingPageId, position])
   @@map("landing_page_published_sections")
+}
+
+// Stage 4: GA4 + Search Console daily import. One settings row per workspace.
+model MarketingWebAnalyticsSettings {
+  workspaceId          String    @id @map("workspace_id")
+  ga4PropertyId        String?   @map("ga4_property_id")
+  searchConsoleSiteUrl String?   @map("search_console_site_url")
+  lastSyncAt           DateTime? @map("last_sync_at")
+  lastSyncError        String?   @map("last_sync_error")
+  updatedAt            DateTime  @updatedAt @map("updated_at")
+  workspace            Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@map("marketing_web_analytics_settings")
+}
+
+// GA4 sessions per day. At most WEB_ROWS_PER_DAY (2,000) rows per workspace per day.
+model MarketingWebTrafficDay {
+  id                  String    @id @default(cuid())
+  workspaceId         String    @map("workspace_id")
+  date                DateTime  @db.Date
+  sessionSource       String    @map("session_source")
+  sessionMedium       String    @map("session_medium")
+  sessionCampaignName String    @map("session_campaign_name")
+  landingPage         String    @map("landing_page")
+  sessions            Int
+  totalUsers          Int       @map("total_users")
+  engagedSessions     Int       @map("engaged_sessions")
+  keyEvents           Float     @map("key_events")
+  workspace           Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, date, sessionSource, sessionMedium, sessionCampaignName, landingPage])
+  @@index([workspaceId, date])
+  @@map("marketing_web_traffic_days")
+}
+
+// Search Console clicks per day. At most SEARCH_ROWS_PER_DAY (2,000) rows per workspace per day.
+model MarketingSearchDay {
+  id          String    @id @default(cuid())
+  workspaceId String    @map("workspace_id")
+  date        DateTime  @db.Date
+  query       String
+  page        String
+  clicks      Int
+  impressions Int
+  ctr         Float
+  position    Float
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, date, query, page])
+  @@index([workspaceId, date])
+  @@map("marketing_search_days")
 }

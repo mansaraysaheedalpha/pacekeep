@@ -6,6 +6,7 @@ import { campaignFormOptions, campaignLinks, campaignReport, getCampaign } from 
 import { fullUrl } from "@/lib/marketing/logic";
 import { CampaignForm, CampaignLinkForm, CopyCampaignLink } from "@/components/marketing/campaign-forms";
 import { CampaignMetrics } from "@/components/marketing/results";
+import { campaignVisits } from "@/lib/marketing/web-analytics/service";
 import { DeleteMarketingButton } from "@/components/marketing/delete-marketing-button";
 import { card, textLink } from "@/components/marketing/styles";
 import { STAGE_LABEL } from "@/lib/crm/constants";
@@ -79,12 +80,12 @@ export default async function CampaignPage({
       </div>
     );
   } else {
-    const report = await campaignReport(session.workspaceId, null, id);
+    const [report, visits] = await Promise.all([campaignReport(session.workspaceId, null, id), campaignVisits(session.workspaceId, null)]);
     content = (
       <div className="space-y-3">
         <section className={card}>
           <h2 className="font-semibold">Results</h2>
-          <CampaignMetrics totals={report.totals} showEnquiries />
+          <CampaignMetrics totals={report.totals} showEnquiries visits={visits.forCampaign(id)} />
         </section>
         <section className={card}>
           <h2 className="font-semibold">Credited leads</h2>

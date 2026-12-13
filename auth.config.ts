@@ -23,6 +23,9 @@ export const authConfig = {
       // Published landing pages for the website: authenticated by the
       // LANDING_PAGES_API_TOKEN bearer header inside the route.
       if (path.startsWith("/api/public/landing-pages/")) return true;
+      // Vercel Cron routes: no session; each route requires the CRON_SECRET
+      // bearer header (constant-time compare, fails closed when unset).
+      if (path.startsWith("/api/cron/")) return true;
       // Background AI job steps: server-to-server, authenticated by an HMAC
       // of the job id (lib/ai/jobs/logic.ts). No session.
       if (/^\/api\/ai\/jobs\/[^/]+\/step$/.test(path)) return true;
