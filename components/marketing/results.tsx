@@ -8,7 +8,7 @@ export function cashText(cash: Totals["cash"]) {
 
 export function CampaignMetrics({ totals, showEnquiries = false }: { totals: Totals; showEnquiries?: boolean }) {
   const metrics = [
-    ...(showEnquiries ? [["Enquiries", totals.enquiries]] : []),
+    ...(showEnquiries ? [["Enquiries", totals.enquiries], ["Bookings", totals.bookings]] : []),
     ["Leads credited", totals.leads],
     ["Qualified", totals.qualified],
     ["Won", totals.won],

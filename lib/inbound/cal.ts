@@ -34,6 +34,7 @@ const envelopeSchema = z.object({
       fromReschedule: s,
       originalRescheduledBooking: s,
       cancellationReason: s,
+      metadata: s,
     })
     .passthrough()
     .optional()
@@ -54,7 +55,46 @@ export type ParsedCalBooking = {
   location: string | null;
   previousUid: string | null;
   cancellationReason: string | null;
+  attribution: CalAttribution;
 };
+
+// Campaign attribution sent by the website as booking-link
+// `metadata[key]=value` params; Cal.com returns them as payload.metadata.
+export type CalAttribution = {
+  pkCode?: string;
+  utmSource?: string;
+  utmMedium?: string;
+  utmCampaign?: string;
+  utmContent?: string;
+  utmTerm?: string;
+  landingUrl?: string;
+};
+
+export const PK_CODE_PATTERN = /^[A-Za-z0-9_-]+$/;
+const UTM_KEYS = ["utmSource", "utmMedium", "utmCampaign", "utmContent", "utmTerm"] as const;
+
+// Each key is validated on its own; a bad value is dropped, never fatal.
+export function parseCalAttribution(meta: unknown): CalAttribution {
+  if (!meta || typeof meta !== "object" || Array.isArray(meta)) return {};
+  const m = meta as Record<string, unknown>;
+  const val = (v: unknown, max: number) => {
+    if (typeof v !== "string") return null;
+    const t = v.trim();
+    return t && t.length <= max ? t : null;
+  };
+  const out: CalAttribution = {};
+  const code = val(m.pkCode, 64);
+  if (code && PK_CODE_PATTERN.test(code)) out.pkCode = code;
+  for (const k of UTM_KEYS) {
+    const v = val(m[k], 160);
+    if (v) out[k] = v;
+  }
+  const landing = val(m.landingUrl, 2000);
+  if (landing && landing.startsWith("/") && !landing.startsWith("//") && !landing.startsWith("/\\") && !/\s/.test(landing)) {
+    out.landingUrl = landing;
+  }
+  return out;
+}
 
 export type CalParseResult =
   | { ok: true; data: ParsedCalBooking }
@@ -135,6 +175,7 @@ export function parseCalBooking(body: unknown): CalParseResult {
       location: loc && !loc.startsWith("integrations:") ? loc : loc ? loc.replace("integrations:", "").replace(/_/g, " ") : null,
       previousUid: previousUid && previousUid !== uid ? previousUid : null,
       cancellationReason: str(p.cancellationReason, 2000),
+      attribution: parseCalAttribution(p.metadata),
     },
   };
 }

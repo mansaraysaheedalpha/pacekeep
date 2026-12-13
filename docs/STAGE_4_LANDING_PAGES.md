@@ -47,3 +47,21 @@ Use the dedicated test workspace, signed in as its admin. Every test record star
 
 - A preview of the draft as the website will show it.
 - Choosing a specific tracked link when a campaign has several (today the first link is used).
+
+## Cal.com bookings carry the campaign
+
+The website's "Book a call" link adds the visitor's stored first touch as `metadata[pkCode]`, `metadata[utmSource]`, `metadata[utmMedium]`, `metadata[utmCampaign]`, `metadata[utmContent]`, `metadata[utmTerm]` and `metadata[landingUrl]`. Cal.com saves these on the booking and sends them to `/api/inbound/cal-booking` as `payload.metadata` (see https://cal.com/help/embedding/prefill-booking-form-embed).
+
+- Each value is checked on its own, with the same limits as website enquiries. A bad value is dropped; the booking is still saved.
+- A new booking records a "Booking" touch through the same code website enquiries use. A new lead gets it as its first touch and campaign. An existing lead keeps its first touch; only its latest touch moves.
+- Reschedules and cancellations add no touch. The same webhook sent twice still makes one lead and one touch.
+- The lead shows its campaign in the CRM in the same place as website leads.
+- Campaign results and the Analytics funnel show a separate "Bookings" figure next to "Enquiries". Tracked links count both as responses.
+
+### Live test checklist (click only)
+
+1. Open a tracked campaign link to the website (one with a `pk_c` code), then click "Book a call".
+2. Check the Cal.com page address contains `metadata[pkCode]=...`.
+3. Book a slot as "ZZ Booking Test" with a ZZ test email you control.
+4. In Pacekeep, open Sales, find the lead "ZZ Booking Test" and check its source shows "Booking" and the campaign.
+5. Clean up: cancel the booking from the Cal.com confirmation email or Cal.com Bookings, then delete the ZZ Booking Test lead in Pacekeep.

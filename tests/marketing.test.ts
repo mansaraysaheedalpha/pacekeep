@@ -238,6 +238,24 @@ describe("funnel", () => {
     }));
   });
 
+  it("counts bookings alongside enquiries, separately, per campaign and in totals", async () => {
+    db.lead.findMany.mockResolvedValue([]);
+    db.payment.findMany.mockResolvedValue([]);
+    db.touchpoint.groupBy.mockResolvedValue([
+      { campaignId: "campaign-a", kind: "website_enquiry", _count: { _all: 2 } },
+      { campaignId: "campaign-a", kind: "booking", _count: { _all: 3 } },
+      { campaignId: null, kind: "booking", _count: { _all: 1 } },
+    ]);
+    const report = await campaignReport(workspaceId, null);
+    expect(db.touchpoint.groupBy).toHaveBeenCalledWith(expect.objectContaining({
+      by: ["campaignId", "kind"],
+      where: expect.objectContaining({ kind: { in: ["website_enquiry", "booking"] } }),
+    }));
+    expect(report.forCampaign("campaign-a")).toMatchObject({ enquiries: 2, bookings: 3 });
+    expect(report.forCampaign(null)).toMatchObject({ enquiries: 0, bookings: 1 });
+    expect(report.totals).toMatchObject({ enquiries: 2, bookings: 4 });
+  });
+
   it("counts events by date and keeps payments in separate currencies", () => {
     const from = new Date("2026-12-01");
     const result = summarizeFunnel([], 0, [

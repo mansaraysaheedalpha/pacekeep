@@ -76,6 +76,12 @@ export async function createCampaignLink(ctx: CurrentSession, data: z.output<typ
   return fail("Could not create a unique link code. Try again.");
 }
 
+// Site-relative landing paths (e.g. "/lp/web?x=1") keep only the path.
+function sitePath(value: string): string | null {
+  if (!value.startsWith("/") || value.startsWith("//") || value.startsWith("/\\")) return null;
+  return value.split(/[?#]/)[0];
+}
+
 type Enquiry = {
   pkCode?: string | null;
   utmSource?: string | null;
@@ -95,6 +101,7 @@ export async function recordWebsiteTouch(
   inboundLeadId: string,
   enquiry: Enquiry,
   isNewLead: boolean,
+  kind: "website_enquiry" | "booking" = "website_enquiry",
 ) {
   const code = enquiry.pkCode;
   const link = code ? await tx.campaignLink.findFirst({
@@ -104,14 +111,14 @@ export async function recordWebsiteTouch(
   let landingUrl = null;
   if (enquiry.landingUrl) {
     try {
-      landingUrl = destinationWebsite(enquiry.landingUrl);
+      landingUrl = sitePath(enquiry.landingUrl) ?? destinationWebsite(enquiry.landingUrl);
     } catch {
       // Attribution metadata is optional and must not block the enquiry.
     }
   }
   const row = await tx.touchpoint.create({
     data: {
-      workspaceId, leadId, inboundLeadId, kind: "website_enquiry", landingUrl,
+      workspaceId, leadId, inboundLeadId, kind, landingUrl,
       occurredAt: enquiry.createdAt ?? new Date(),
       ...(touch ?? { evidence: enquiry.selfReportedSource ? "self_reported" : null }),
     },
@@ -236,11 +243,14 @@ export async function campaignFormOptions(workspaceId: string) {
   };
 }
 
+// Touch kinds counted per campaign and link: enquiries and Cal.com bookings.
+export const RESPONSE_KINDS = ["website_enquiry", "booking"] as const;
+
 export async function campaignLinks(workspaceId: string, campaignId: string) {
   const [links, branding] = await Promise.all([
     prisma.campaignLink.findMany({
       where: { workspaceId, campaignId }, orderBy: { createdAt: "desc" },
-      include: { _count: { select: { touchpoints: { where: { workspaceId, kind: "website_enquiry" } } } } },
+      include: { _count: { select: { touchpoints: { where: { workspaceId, kind: { in: [...RESPONSE_KINDS] } } } } } },
     }),
     prisma.workspaceBranding.findUnique({ where: { workspaceId }, select: { website: true } }),
   ]);
@@ -283,8 +293,8 @@ export async function campaignReport(workspaceId: string, window: FunnelWindow |
   const dateFilter = window ?? undefined;
   const credit = { workspaceId, attributedCampaignId: campaignId };
   const enquiryCounts = prisma.touchpoint.groupBy({
-    by: ["campaignId"],
-    where: { workspaceId, kind: "website_enquiry", occurredAt: dateFilter, campaignId },
+    by: ["campaignId", "kind"],
+    where: { workspaceId, kind: { in: [...RESPONSE_KINDS] }, occurredAt: dateFilter, campaignId },
     _count: { _all: true },
   });
   const [leads, enquiries, payments] = await prisma.$transaction([
@@ -299,24 +309,35 @@ export async function campaignReport(workspaceId: string, window: FunnelWindow |
     }),
   ], { isolationLevel: "RepeatableRead" });
 
-  type Group = { leads: typeof leads; enquiries: number; payments: typeof payments };
+  type Group = { leads: typeof leads; enquiries: number; bookings: number; payments: typeof payments };
   const groups = new Map<string | null, Group>();
   function group(id: string | null) {
     const existing = groups.get(id);
     if (existing) return existing;
-    const created: Group = { leads: [], enquiries: 0, payments: [] };
+    const created: Group = { leads: [], enquiries: 0, bookings: 0, payments: [] };
     groups.set(id, created);
     return created;
   }
   for (const lead of leads) group(lead.attributedCampaignId).leads.push(lead);
-  for (const row of enquiries) group(row.campaignId).enquiries = row._count._all;
+  let enquiryTotal = 0;
+  let bookingTotal = 0;
+  for (const row of enquiries) {
+    const g = group(row.campaignId);
+    if (row.kind === "booking") {
+      g.bookings += row._count._all;
+      bookingTotal += row._count._all;
+    } else {
+      g.enquiries += row._count._all;
+      enquiryTotal += row._count._all;
+    }
+  }
   for (const payment of payments) group(payment.lead.attributedCampaignId).payments.push(payment);
   return {
     leads,
-    totals: summarizeFunnel(leads, enquiries.reduce((sum, row) => sum + row._count._all, 0), payments, window),
+    totals: summarizeFunnel(leads, enquiryTotal, payments, window, bookingTotal),
     forCampaign(id: string | null) {
       const row = group(id);
-      return summarizeFunnel(row.leads, row.enquiries, row.payments, window);
+      return summarizeFunnel(row.leads, row.enquiries, row.payments, window, row.bookings);
     },
   };
 }
