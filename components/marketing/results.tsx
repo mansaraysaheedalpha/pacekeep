@@ -6,8 +6,9 @@ export function cashText(cash: Totals["cash"]) {
   return cash.length ? cash.map(({ currency, total }) => `${currency} ${total.toLocaleString()}`).join(" · ") : "—";
 }
 
-export function CampaignMetrics({ totals, showEnquiries = false }: { totals: Totals; showEnquiries?: boolean }) {
+export function CampaignMetrics({ totals, showEnquiries = false, visits }: { totals: Totals; showEnquiries?: boolean; visits?: number }) {
   const metrics = [
+    ...(visits === undefined ? [] : [["Visits", visits.toLocaleString()]]),
     ...(showEnquiries ? [["Enquiries", totals.enquiries], ["Bookings", totals.bookings]] : []),
     ["Leads credited", totals.leads],
     ["Qualified", totals.qualified],

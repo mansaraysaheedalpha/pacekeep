@@ -3,6 +3,7 @@ import Link from "next/link";
 import { getCurrentSession } from "@/lib/auth/session";
 import { FUNNEL_PERIODS, funnelWindow, type FunnelPeriod } from "@/lib/marketing/logic";
 import { campaignReport, listCampaigns } from "@/lib/marketing/service";
+import { campaignVisits } from "@/lib/marketing/web-analytics/service";
 import { CampaignMetrics, cashText } from "@/components/marketing/results";
 import { card, field, primary, textLink } from "@/components/marketing/styles";
 
@@ -23,15 +24,17 @@ export default async function MarketingPage({
   const filterCampaigns = campaigns.filter(({ status }) => includeArchived || status !== "archived");
   const selected = filterCampaigns.find(({ id }) => id === requestedCampaign);
   const overviewResults = campaignReport(workspaceId, null);
-  const [report, overview] = await Promise.all([
+  const [report, overview, visits, allVisits] = await Promise.all([
     period === "all" && !selected ? overviewResults : campaignReport(workspaceId, funnelWindow(period), selected?.id),
     overviewResults,
+    campaignVisits(workspaceId, funnelWindow(period)),
+    campaignVisits(workspaceId, null),
   ]);
   const active = campaigns.filter(({ status }) => status === "active");
   const other = campaigns.filter(({ status }) => status !== "active");
   const funnel = [
-    [selected?.name ?? "All campaigns and Unknown", report.totals] as const,
-    ...(!selected ? [["Unknown", report.forCampaign(null)] as const] : []),
+    [selected?.name ?? "All campaigns and Unknown", report.totals, selected ? visits.forCampaign(selected.id) : visits.total] as const,
+    ...(!selected ? [["Unknown", report.forCampaign(null), visits.forCampaign(null)] as const] : []),
   ];
 
   return (
@@ -41,6 +44,7 @@ export default async function MarketingPage({
         {role === "admin" && <Link href="/marketing/campaigns/new" className={primary}>Create campaign</Link>}
       </header>
       <nav aria-label="Marketing tools" className="flex flex-wrap gap-4">
+        <Link href="/marketing/analytics" className={textLink}>Analytics</Link>
         <Link href="/marketing/strategy" className={textLink}>Strategy</Link>
         <Link href="/marketing/content" className={textLink}>Content</Link>
         <Link href="/marketing/social" className={textLink}>Social accounts</Link>
@@ -74,14 +78,15 @@ export default async function MarketingPage({
         <div className="mt-4 overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead className="text-xs text-gray-500">
-              <tr>{["Source", "Enquiries", "Bookings", "Qualified", "Won", "Cash collected"].map((label) => (
+              <tr>{["Source", "Visits", "Enquiries", "Bookings", "Qualified", "Won", "Cash collected"].map((label) => (
                 <th key={label} scope="col" className="px-2 py-2 font-medium">{label}</th>
               ))}</tr>
             </thead>
             <tbody>
-              {funnel.map(([label, row]) => (
+              {funnel.map(([label, row, rowVisits]) => (
                 <tr key={label} className="border-t border-gray-100 align-top">
                   <th scope="row" className="px-2 py-2 font-medium">{label}</th>
+                  <td className="px-2 py-2">{rowVisits.toLocaleString()}</td>
                   <td className="px-2 py-2">{row.enquiries}</td>
                   <td className="px-2 py-2">{row.bookings}</td>
                   <td className="px-2 py-2">{row.qualified}</td>
@@ -92,7 +97,7 @@ export default async function MarketingPage({
             </tbody>
           </table>
         </div>
-        <p className="mt-3 text-xs text-gray-500">Enquiries count where they came from. Qualification, wins and payments follow the campaign credited on the lead.</p>
+        <p className="mt-3 text-xs text-gray-500">Visits are website sessions from GA4, matched to campaigns by their tracked-link UTM values; unmatched visits show under Unknown (see Analytics for Unattributed by source). Enquiries count where they came from. Qualification, wins and payments follow the campaign credited on the lead.</p>
       </section>
 
       <section aria-labelledby="active-heading" className="space-y-3">
@@ -101,7 +106,7 @@ export default async function MarketingPage({
         {active.map(({ id, name }) => (
           <article key={id} className={card}>
             <Link href={`/marketing/campaigns/${id}`} className={`${textLink} wrap-anywhere`}>{name}</Link>
-            <CampaignMetrics totals={overview.forCampaign(id)} />
+            <CampaignMetrics totals={overview.forCampaign(id)} visits={allVisits.forCampaign(id)} />
           </article>
         ))}
       </section>

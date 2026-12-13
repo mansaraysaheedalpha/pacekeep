@@ -54,6 +54,7 @@ Stages (each one in real use before the next):
 - Stage 2 live retest passed, as confirmed by the owner. Stage 3 starts with [Facebook and Instagram connected publishing](STAGE_3_META_PUBLISHING.md). Meta business verification is waiting for the COO's documents. LinkedIn's Development Tier request has been submitted and is awaiting LinkedIn's review.
 - Stage 3 connected post insights build on the publishing queue. Implementation and automated checks continue while Meta and LinkedIn access and live verification are pending.
 - Stage 4 starts with [landing pages](STAGE_4_LANDING_PAGES.md): written in Marketing → Landing pages, published by the Marketing lead, read by tabempa.com through a token-protected public API.
+- Stage 4 [GA4 and Search Console import](STAGE_4_ANALYTICS.md): daily cron at 04:00 UTC re-imports the last 3 days per workspace; Marketing → Analytics holds settings, totals and top lists; Visits lead the campaign funnel. Needs GOOGLE_SERVICE_ACCOUNT_JSON in Vercel.
 - New payments still default to SLE instead of the workspace currency.
 - Notifications for assigned targets ignore notification preferences.
 - Proposal accepted value is the one-off total plus one month of recurring fees. Confirm with the owner.
