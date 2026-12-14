@@ -3,6 +3,7 @@ import Link from "next/link";
 import { getCurrentSession } from "@/lib/auth/session";
 import { RANGE_OPTIONS, parseRange } from "@/lib/marketing/web-analytics/logic";
 import { getWebAnalyticsSettings, serviceAccountEmail, webAnalyticsReport } from "@/lib/marketing/web-analytics/service";
+import { googleOAuthConfig } from "@/lib/marketing/google/oauth";
 import { WebAnalyticsSettings } from "@/components/marketing/web-analytics-settings";
 import { card, textLink } from "@/components/marketing/styles";
 
@@ -37,9 +38,11 @@ function Table({ caption, head, rows }: { caption: string; head: string[]; rows:
   );
 }
 
-export default async function MarketingAnalyticsPage({ searchParams }: { searchParams: Promise<{ days?: string }> }) {
+export default async function MarketingAnalyticsPage({ searchParams }: { searchParams: Promise<{ days?: string; google?: string }> }) {
   const { workspaceId, role } = await getCurrentSession();
-  const days = parseRange((await searchParams).days);
+  const params = await searchParams;
+  const days = parseRange(params.days);
+  const googleResult = params.google === "connected" || params.google === "failed" ? params.google : null;
   const [settings, report] = await Promise.all([getWebAnalyticsSettings(workspaceId), webAnalyticsReport(workspaceId, days)]);
   const configured = !!(settings?.ga4PropertyId || settings?.searchConsoleSiteUrl);
 
@@ -61,7 +64,7 @@ export default async function MarketingAnalyticsPage({ searchParams }: { searchP
       </nav>
 
       {!configured ? (
-        <section className={card}><p className="text-sm text-gray-600">Website analytics are not set up yet. {role === "admin" ? "Add the IDs below." : "Ask the workspace admin to add them."}</p></section>
+        <section className={card}><p className="text-sm text-gray-600">Website analytics are not set up yet. {role === "admin" ? "Connect Google and add the IDs below." : "Ask the workspace admin to add them."}</p></section>
       ) : !report.hasWeb && !report.hasSearch ? (
         <section className={card}><p className="text-sm text-gray-600">No data yet. The first import runs at 04:00 UTC, or the admin can use “Backfill last 30 days” below.</p></section>
       ) : (
@@ -91,6 +94,7 @@ export default async function MarketingAnalyticsPage({ searchParams }: { searchP
 
       <WebAnalyticsSettings
         isAdmin={role === "admin"}
+        google={{ connectedAt: settings?.googleConnectedAt?.toISOString() ?? null, available: !!googleOAuthConfig(), result: googleResult }}
         clientEmail={serviceAccountEmail()}
         settings={settings && {
           ga4PropertyId: settings.ga4PropertyId, searchConsoleSiteUrl: settings.searchConsoleSiteUrl,

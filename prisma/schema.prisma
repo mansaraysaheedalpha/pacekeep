@@ -2060,6 +2060,9 @@ model MarketingWebAnalyticsSettings {
   workspaceId          String    @id @map("workspace_id")
   ga4PropertyId        String?   @map("ga4_property_id")
   searchConsoleSiteUrl String?   @map("search_console_site_url")
+  // Google OAuth refresh token (read-only GA4 + Search Console), AES-GCM sealed.
+  encryptedGoogleRefreshToken String? @map("encrypted_google_refresh_token")
+  googleConnectedAt    DateTime? @map("google_connected_at")
   lastSyncAt           DateTime? @map("last_sync_at")
   lastSyncError        String?   @map("last_sync_error")
   updatedAt            DateTime  @updatedAt @map("updated_at")
