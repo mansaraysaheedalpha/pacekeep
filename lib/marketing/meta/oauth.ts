@@ -7,7 +7,7 @@ const tokenSchema = z.object({ access_token: z.string().min(1) });
 export const metaStateCookie = "pacekeep-meta-state";
 export const metaGrantCookie = "pacekeep-meta-grant";
 const flowLifetime = 600;
-export type MetaFlowPurpose = "state" | "grant" | "linkedin-state" | "linkedin-grant";
+export type MetaFlowPurpose = "state" | "grant" | "linkedin-state" | "linkedin-grant" | "google-state";
 
 export function metaConfig() {
   const { META_APP_ID, META_APP_SECRET, META_LOGIN_CONFIG_ID, META_CALLBACK_URL, META_TOKEN_ENCRYPTION_KEY } = process.env;

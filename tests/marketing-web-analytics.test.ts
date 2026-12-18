@@ -10,6 +10,11 @@ import {
   backfillWebAnalytics, campaignVisits, importWorkspaceDays, saveWebAnalyticsSettings, testWebAnalyticsConnection,
 } from "@/lib/marketing/web-analytics/service";
 import { GET as cronGET } from "@/app/api/cron/web-analytics/route";
+import {
+  exchangeGoogleCode, googleAuthorizationUrl, googleOAuthConfig, openGoogleRefreshToken, refreshGoogleAccessToken,
+  sealGoogleRefreshToken,
+} from "@/lib/marketing/google/oauth";
+import { connectGoogleAccount, disconnectGoogleAccount } from "@/lib/marketing/web-analytics/service";
 
 vi.mock("server-only", () => ({}));
 const db = vi.hoisted(() => {
@@ -26,7 +31,7 @@ const db = vi.hoisted(() => {
     store,
     marketingWebTrafficDay: table("web"),
     marketingSearchDay: table("search"),
-    marketingWebAnalyticsSettings: { findUnique: vi.fn(), findMany: vi.fn(), upsert: vi.fn(), update: vi.fn(async () => ({})) },
+    marketingWebAnalyticsSettings: { findUnique: vi.fn(), findMany: vi.fn(), upsert: vi.fn(), update: vi.fn(async () => ({})), updateMany: vi.fn(async () => ({})) },
     campaignLink: { findMany: vi.fn(async (_args: { where: unknown }) => []) },
     $transaction: vi.fn(),
   };
@@ -263,5 +268,81 @@ describe("cron auth", () => {
     const response = await call("Bearer s3cret");
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ ok: true, workspaces: 0 });
+  });
+});
+
+describe("Connect Google (OAuth)", () => {
+  const oauth = { clientId: "client-1", secret: "secret-1", callback: "https://pacekeep.test/api/marketing/google/callback" };
+  const scopes = "https://www.googleapis.com/auth/analytics.readonly https://www.googleapis.com/auth/webmasters.readonly";
+  beforeEach(() => { vi.stubEnv("META_TOKEN_ENCRYPTION_KEY", "a".repeat(64)); });
+  afterEach(() => { vi.unstubAllEnvs(); });
+
+  it("needs all three variables and an https callback", () => {
+    vi.stubEnv("GOOGLE_OAUTH_CLIENT_ID", "c");
+    vi.stubEnv("GOOGLE_OAUTH_CLIENT_SECRET", "s");
+    vi.stubEnv("GOOGLE_OAUTH_CALLBACK_URL", "http://insecure.test/cb");
+    expect(googleOAuthConfig()).toBeNull();
+    vi.stubEnv("GOOGLE_OAUTH_CALLBACK_URL", oauth.callback);
+    expect(googleOAuthConfig()).toEqual({ clientId: "c", secret: "s", callback: oauth.callback });
+  });
+
+  it("asks for offline, read-only access with the state nonce", () => {
+    const url = new URL(googleAuthorizationUrl(oauth, "nonce-1"));
+    expect(url.origin + url.pathname).toBe("https://accounts.google.com/o/oauth2/v2/auth");
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({
+      state: "nonce-1", access_type: "offline", prompt: "consent", redirect_uri: oauth.callback, scope: scopes,
+    });
+  });
+
+  it("exchanges the code and rejects a partial grant", async () => {
+    const reply = (body: unknown) => vi.fn(async () => new Response(JSON.stringify(body))) as unknown as typeof fetch;
+    await expect(exchangeGoogleCode(oauth, "code", reply({ access_token: "a", refresh_token: "1//r", scope: scopes }))).resolves.toBe("1//r");
+    await expect(exchangeGoogleCode(oauth, "code", reply({ access_token: "a", refresh_token: "1//r", scope: scopes.split(" ")[0] })))
+      .rejects.toThrow("Allow both");
+    await expect(exchangeGoogleCode(oauth, "code", reply({ access_token: "a" }))).rejects.toThrow("refresh token");
+  });
+
+  it("explains an expired or revoked sign-in", async () => {
+    const fetcher = vi.fn(async () => new Response(JSON.stringify({ error: "invalid_grant" }), { status: 400 })) as unknown as typeof fetch;
+    await expect(refreshGoogleAccessToken(oauth, "1//r", fetcher)).rejects.toThrow("Connect Google");
+  });
+
+  it("seals the refresh token per workspace", () => {
+    const sealed = sealGoogleRefreshToken("ws-a", "1//r");
+    expect(sealed).not.toContain("1//r");
+    expect(openGoogleRefreshToken("ws-a", sealed)).toBe("1//r");
+    expect(() => openGoogleRefreshToken("ws-b", sealed)).toThrow();
+  });
+
+  it("stores the sealed token for admins only", async () => {
+    const fetcher = vi.fn(async () => new Response(JSON.stringify({ refresh_token: "1//r", scope: scopes }))) as unknown as typeof fetch;
+    expect((await connectGoogleAccount(member, oauth, "code", fetcher)).ok).toBe(false);
+    expect(db.marketingWebAnalyticsSettings.upsert).not.toHaveBeenCalled();
+    expect(await connectGoogleAccount(admin, oauth, "code", fetcher)).toEqual({ ok: true, data: null });
+    const saved = db.marketingWebAnalyticsSettings.upsert.mock.calls[0]![0];
+    expect(saved.where).toEqual({ workspaceId: "ws-a" });
+    expect(JSON.stringify(saved)).not.toContain("1//r");
+    expect(openGoogleRefreshToken("ws-a", saved.create.encryptedGoogleRefreshToken)).toBe("1//r");
+    expect((await disconnectGoogleAccount(member)).ok).toBe(false);
+    await disconnectGoogleAccount(admin);
+    expect(db.marketingWebAnalyticsSettings.updateMany).toHaveBeenCalledWith({
+      where: { workspaceId: "ws-a" }, data: { encryptedGoogleRefreshToken: null, googleConnectedAt: null },
+    });
+  });
+
+  it("imports with the stored sign-in instead of a service account", async () => {
+    const fetcher = fakeGoogle();
+    const stored = { ...config, encryptedGoogleRefreshToken: sealGoogleRefreshToken("ws-a", "1//r") };
+    const result = await importWorkspaceDays(stored, ["2026-12-10"], { oauth, fetcher });
+    expect(result).toEqual({ ok: true, data: { days: 1 } });
+    const tokenCall = (fetcher as unknown as { mock: { calls: [string, RequestInit][] } }).mock.calls[0]!;
+    expect(String(tokenCall[1].body)).toContain("grant_type=refresh_token");
+    expect(db.store.web.length).toBe(1);
+  });
+
+  it("reports missing OAuth variables when a sign-in is stored", async () => {
+    const stored = { ...config, encryptedGoogleRefreshToken: sealGoogleRefreshToken("ws-a", "1//r") };
+    const result = await importWorkspaceDays(stored, ["2026-12-10"], { oauth: null, fetcher: fakeGoogle() });
+    expect(result).toEqual({ ok: false, error: expect.stringContaining("GOOGLE_OAUTH_CLIENT_ID") });
   });
 });

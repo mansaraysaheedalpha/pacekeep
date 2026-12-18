@@ -5,6 +5,10 @@ import { prisma } from "@/lib/db/prisma";
 import {
   GA4_SCOPE, GoogleApiError, SEARCH_CONSOLE_SCOPE, getAccessToken, googleFetch, readServiceAccount, type ServiceAccount,
 } from "@/lib/marketing/google/auth";
+import {
+  exchangeGoogleCode, googleOAuthConfig, openGoogleRefreshToken, refreshGoogleAccessToken, sealGoogleRefreshToken,
+  type GoogleOAuthConfig,
+} from "@/lib/marketing/google/oauth";
 import type { FunnelWindow } from "@/lib/marketing/logic";
 import {
   BACKFILL_DAYS, campaignMatcher, DAILY_IMPORT_DAYS, analyticsSettingsInput, ga4ReportUrl, ga4RequestBody, parseGa4Response,
@@ -15,9 +19,11 @@ import {
 type Result<T = null> = { ok: true; data: T } | { ok: false; error: string };
 const failure = (error: string) => ({ ok: false as const, error });
 const adminOnly = () => failure("Only the workspace admin can change website analytics.");
-const notSetUp = "Google access is not set up yet. Add GOOGLE_SERVICE_ACCOUNT_JSON in Vercel (see docs/STAGE_4_ANALYTICS.md).";
+const notSetUp = "Google is not connected yet. Click “Connect Google” (see docs/STAGE_4_ANALYTICS.md).";
 
-export type ImportDeps = { fetcher?: typeof fetch; account?: ServiceAccount | null };
+// account: a service account, used only when given here (tests) or when no
+// Google sign-in is stored and GOOGLE_SERVICE_ACCOUNT_JSON is set.
+export type ImportDeps = { fetcher?: typeof fetch; account?: ServiceAccount | null; oauth?: GoogleOAuthConfig | null };
 
 const dayDate = (day: string) => new Date(`${day}T00:00:00.000Z`);
 
@@ -45,10 +51,46 @@ export async function saveWebAnalyticsSettings(ctx: CurrentSession, input: unkno
   return { ok: true, data: null };
 }
 
-type Config = { workspaceId: string; ga4PropertyId: string | null; searchConsoleSiteUrl: string | null };
+type Config = {
+  workspaceId: string; ga4PropertyId: string | null; searchConsoleSiteUrl: string | null;
+  encryptedGoogleRefreshToken?: string | null;
+};
 
-async function accessToken(account: ServiceAccount, fetcher?: typeof fetch) {
-  return getAccessToken(account, [GA4_SCOPE, SEARCH_CONSOLE_SCOPE], fetcher);
+// Stores the refresh token from the Connect Google callback. Admin only.
+export async function connectGoogleAccount(ctx: CurrentSession, config: GoogleOAuthConfig, code: string, fetcher?: typeof fetch): Promise<Result> {
+  if (ctx.role !== "admin") return adminOnly();
+  try {
+    const refreshToken = await exchangeGoogleCode(config, code, fetcher);
+    const data = { encryptedGoogleRefreshToken: sealGoogleRefreshToken(ctx.workspaceId, refreshToken), googleConnectedAt: new Date() };
+    await prisma.marketingWebAnalyticsSettings.upsert({
+      where: { workspaceId: ctx.workspaceId }, create: { workspaceId: ctx.workspaceId, ...data }, update: { ...data, lastSyncError: null },
+    });
+    return { ok: true, data: null };
+  } catch (error) {
+    return failure(safeErrorMessage(error));
+  }
+}
+
+// Forgets the stored Google sign-in. The user can also revoke it at myaccount.google.com.
+export async function disconnectGoogleAccount(ctx: CurrentSession): Promise<Result> {
+  if (ctx.role !== "admin") return adminOnly();
+  await prisma.marketingWebAnalyticsSettings.updateMany({
+    where: { workspaceId: ctx.workspaceId }, data: { encryptedGoogleRefreshToken: null, googleConnectedAt: null },
+  });
+  return { ok: true, data: null };
+}
+
+// Google sign-in first, then the service account fallback.
+async function accessToken(config: Config, deps: ImportDeps) {
+  if (deps.account === undefined && config.encryptedGoogleRefreshToken) {
+    const oauth = deps.oauth === undefined ? googleOAuthConfig() : deps.oauth;
+    if (!oauth) throw new Error("Google sign-in settings are missing in Vercel (GOOGLE_OAUTH_CLIENT_ID and secret).");
+    const refreshToken = openGoogleRefreshToken(config.workspaceId, config.encryptedGoogleRefreshToken);
+    return refreshGoogleAccessToken(oauth, refreshToken, deps.fetcher);
+  }
+  const account = deps.account === undefined ? readServiceAccount() : deps.account;
+  if (!account) throw new Error(notSetUp);
+  return getAccessToken(account, [GA4_SCOPE, SEARCH_CONSOLE_SCOPE], deps.fetcher);
 }
 
 async function fetchDay(config: Config, day: string, token: string, fetcher?: typeof fetch) {
@@ -71,12 +113,10 @@ async function fetchDay(config: Config, day: string, token: string, fetcher?: ty
 // re-running a day is idempotent. Records last sync time or last error.
 export async function importWorkspaceDays(config: Config, days: readonly string[], deps: ImportDeps = {}): Promise<Result<{ days: number }>> {
   const { workspaceId } = config;
-  const account = deps.account === undefined ? readServiceAccount() : deps.account;
   let imported = 0;
   try {
-    if (!account) throw new Error(notSetUp);
     if (!config.ga4PropertyId && !config.searchConsoleSiteUrl) throw new Error("Add a GA4 property ID or a Search Console property first.");
-    const token = await accessToken(account, deps.fetcher);
+    const token = await accessToken(config, deps);
     for (const day of days) {
       const { web, search } = await fetchDay(config, day, token, deps.fetcher);
       const date = dayDate(day);
@@ -112,7 +152,7 @@ export async function backfillWebAnalytics(ctx: CurrentSession, deps: ImportDeps
 export async function runDailyWebAnalyticsImport(now = new Date(), deps: ImportDeps = {}) {
   const configs = await prisma.marketingWebAnalyticsSettings.findMany({
     where: { OR: [{ ga4PropertyId: { not: null } }, { searchConsoleSiteUrl: { not: null } }] },
-    select: { workspaceId: true, ga4PropertyId: true, searchConsoleSiteUrl: true },
+    select: { workspaceId: true, ga4PropertyId: true, searchConsoleSiteUrl: true, encryptedGoogleRefreshToken: true },
   });
   const days = recentDays(DAILY_IMPORT_DAYS, now);
   let succeeded = 0;
@@ -127,14 +167,12 @@ export async function runDailyWebAnalyticsImport(now = new Date(), deps: ImportD
 // Test connection: one tiny request to each configured API. Nothing is stored.
 export async function testWebAnalyticsConnection(ctx: CurrentSession, deps: ImportDeps = {}): Promise<Result<string[]>> {
   if (ctx.role !== "admin") return adminOnly();
-  const account = deps.account === undefined ? readServiceAccount() : deps.account;
-  if (!account) return failure(notSetUp);
   const config = await getWebAnalyticsSettings(ctx.workspaceId);
   if (!config?.ga4PropertyId && !config?.searchConsoleSiteUrl) return failure("Save the GA4 and Search Console IDs first.");
   const [day] = recentDays(1);
   const lines: string[] = [];
   try {
-    const token = await accessToken(account, deps.fetcher);
+    const token = await accessToken(config, deps);
     const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
     for (const [label, url, body] of [
       ["GA4", config.ga4PropertyId && ga4ReportUrl(config.ga4PropertyId), { ...ga4RequestBody(day), limit: "1" }],
