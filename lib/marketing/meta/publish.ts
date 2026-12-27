@@ -2,14 +2,14 @@ import "server-only";
 import { Prisma } from "@prisma/client";
 import type { CurrentSession } from "@/lib/auth/session";
 import { prisma } from "@/lib/db/prisma";
-import { r2Storage, readAsset, signAssetDownload } from "../assets/r2";
+import { r2Storage, readAsset, readAssetRange, signAssetDownload } from "../assets/r2";
 import { hasExactPublicationApproval } from "../content-approval";
 import { normalizeLineBreaks } from "../line-breaks";
 import { metaDestinationPrefix } from "./accounts";
 import { createInstagramImage, getMetaPostUrl, getInstagramContainerStatus, MetaRequestError, publishFacebookText, publishInstagramImage } from "./client";
 import { metaAccountContext, openMetaCredential } from "./credentials";
-import { publishLinkedInPost, uploadLinkedInImage } from "../linkedin/client";
-import { linkedInCommentaryLimit, linkedInImageBytes, linkedInImageTypes, linkedInPostUrl } from "../linkedin/logic";
+import { publishLinkedInPost, uploadLinkedInImage, uploadLinkedInVideo, waitForLinkedInVideo } from "../linkedin/client";
+import { linkedInCommentaryLimit, linkedInMediaKind, linkedInPostUrl } from "../linkedin/logic";
 
 const failure = (error: string) => ({ ok: false as const, error });
 const success = { ok: true as const, data: null };
@@ -43,7 +43,7 @@ export async function publishToMeta(ctx: CurrentSession, publicationId: string, 
       return failure(checkPlatform);
     }
     if (publication.metaAttempt?.canResumePreparation && Date.now() - publication.metaAttempt.startedAt.getTime() < 60_000) {
-      return failure("Wait one minute between Instagram image checks.");
+      return failure("Wait one minute between checks.");
     }
 
     const account = await tx.marketingMetaAccount.findFirst({
@@ -71,9 +71,9 @@ export async function publishToMeta(ctx: CurrentSession, publicationId: string, 
         return failure("Save the publication schedule to submit the latest version for approval.");
       }
       if (platform === "facebook" && assets.length) return failure("Connected Facebook publishing currently supports text posts.");
-      if (platform === "linkedin" && assets.length && (assets.length !== 1 || !linkedInImageTypes.includes(image.contentType)
-        || image.status !== "ready" || image.workspaceId !== workspaceId || image.sizeBytes > linkedInImageBytes)) {
-        return failure("Connected LinkedIn publishing supports text with one ready JPEG or PNG image up to 8 MB.");
+      if (platform === "linkedin" && assets.length && (assets.length !== 1 || !linkedInMediaKind(image)
+        || image.status !== "ready" || image.workspaceId !== workspaceId)) {
+        return failure("Connected LinkedIn publishing supports text with one ready file: a JPEG or PNG image up to 8 MB, or an MP4 video from 75 KB to 200 MB.");
       }
       if (platform === "linkedin" && [...body].length > linkedInCommentaryLimit) {
         return failure("LinkedIn posts can have up to 3,000 characters.");
@@ -138,16 +138,38 @@ export async function publishToMeta(ctx: CurrentSession, publicationId: string, 
         sentPublicationRequest = true;
         postId = await publishFacebookText(claim.remoteId, claim.token, claim.body);
       } else if (claim.platform === "linkedin") {
-        let image: string | undefined;
-        if (claim.image) {
+        const file = claim.image;
+        let media: string | undefined;
+        if (file && !containerId) {
           const storage = r2Storage();
           if (!storage) throw new Error("Storage unavailable.");
           await confirmSendingAllowed(claim.accountId);
-          image = await uploadLinkedInImage(claim.remoteId, claim.token, await readAsset(storage, claim.image), claim.image.contentType);
+          if (linkedInMediaKind(file) === "video") {
+            containerId = await uploadLinkedInVideo(claim.remoteId, claim.token, file.sizeBytes,
+              (firstByte, lastByte) => readAssetRange(storage, file.objectKey, firstByte, lastByte));
+            const saved = await prisma.marketingMetaPublicationAttempt.updateMany({
+              where: attempt, data: { remoteContainerId: containerId },
+            });
+            if (saved.count !== 1) return failure(checkPlatform);
+          } else {
+            media = await uploadLinkedInImage(claim.remoteId, claim.token, await readAsset(storage, file), file.contentType);
+          }
+        }
+        if (containerId) {
+          const status = await waitForLinkedInVideo(containerId, claim.token);
+          if (status === "processing") {
+            await prisma.marketingMetaPublicationAttempt.updateMany({ where: attempt, data: { canResumePreparation: true } });
+            return failure("LinkedIn is still processing the video. Nothing is posted yet. Use Check LinkedIn video after one minute.");
+          }
+          if (status === "failed") {
+            containerId = null;
+            throw new Error("LinkedIn could not process the video.");
+          }
+          media = containerId;
         }
         await confirmSendingAllowed(claim.accountId);
         sentPublicationRequest = true;
-        postId = await publishLinkedInPost(claim.remoteId, claim.token, claim.body, image);
+        postId = await publishLinkedInPost(claim.remoteId, claim.token, claim.body, media);
       } else {
         if (!containerId) {
           const storage = r2Storage();
@@ -178,13 +200,15 @@ export async function publishToMeta(ctx: CurrentSession, publicationId: string, 
         await prisma.marketingMetaPublicationAttempt.updateMany({
           where: attempt, data: { remoteContainerId: containerId, canResumePreparation: true },
         });
-        return failure("Could not check the Instagram image. Check the account or try again shortly.");
+        return failure(claim.platform === "linkedin"
+          ? "Could not check the LinkedIn video. Nothing is posted yet. Check the account or try again in a minute."
+          : "Could not check the Instagram image. Check the account or try again shortly.");
       }
       if (!sentPublicationRequest || (error instanceof MetaRequestError && error.outcome === "rejected")) {
         await prisma.marketingMetaPublicationAttempt.deleteMany({ where: { ...attempt, remotePostId: null } });
         if (claim.platform === "linkedin") {
           return failure(!sentPublicationRequest && claim.image
-            ? "LinkedIn could not prepare the image, so nothing was posted. Check the image and account, then try again."
+            ? "LinkedIn could not prepare the image or video, so nothing was posted. Check the file and account, then try again."
             : "LinkedIn did not publish this post. Check the content and account before retrying.");
         }
         return failure("Meta did not publish this post. Check the content and account before retrying.");

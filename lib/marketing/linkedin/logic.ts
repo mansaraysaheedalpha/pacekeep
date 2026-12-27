@@ -5,6 +5,14 @@ export const linkedInCommentaryLimit = 3000;
 
 export const linkedInImageBytes = 8_000_000;
 export const linkedInImageTypes = ["image/jpeg", "image/png"];
+export const linkedInVideoBytes = { min: 75_000, max: 200_000_000 };
+
+/** The one file a LinkedIn post can carry, or null when LinkedIn or Pacekeep cannot send it. */
+export function linkedInMediaKind(asset: { contentType: string; sizeBytes: number }) {
+  if (linkedInImageTypes.includes(asset.contentType)) return asset.sizeBytes <= linkedInImageBytes ? "image" : null;
+  if (asset.contentType !== "video/mp4") return null;
+  return asset.sizeBytes >= linkedInVideoBytes.min && asset.sizeBytes <= linkedInVideoBytes.max ? "video" : null;
+}
 
 // A whole word after "#" that contains a letter. Skips URL fragments and words with underscores.
 const hashtag = /(?<![\p{L}\p{N}\p{M}_&/#=?.-])#(?=[\p{N}\p{M}]*\p{L})([\p{L}\p{N}\p{M}]+)(?![\p{L}\p{N}\p{M}_])/gu;
