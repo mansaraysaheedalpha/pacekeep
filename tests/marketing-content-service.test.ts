@@ -63,6 +63,13 @@ describe("marketing content commands", () => {
     });
   });
 
+  it("saves form line breaks as single breaks", async () => {
+    db.marketingContent.findFirst.mockResolvedValue({ campaignId: null, versions: [{ title: "Old", body: "Old", number: 1, assets: [] }] });
+    db.marketingContentVersion.create.mockResolvedValue({ id: "version-2" });
+    await runContentCommand(member, { kind: "save", contentId: "content", campaignId: "", title: "New", body: "One\r\n\r\nTwo" });
+    expect(db.marketingContentVersion.create).toHaveBeenCalledWith({ data: expect.objectContaining({ body: "One\n\nTwo" }) });
+  });
+
   it("validates attachment workspace and invalidates approval for an attachment-only edit", async () => {
     const assetId = "3dd7efb2-4a8a-4c32-ae92-0d18e3c9fed9";
     const edit = { kind: "save", contentId: "content", campaignId: "", title: "Copy", body: "Copy", assetIds: [assetId] };

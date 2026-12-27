@@ -6,6 +6,7 @@ import type { CurrentSession } from "@/lib/auth/session";
 import { prisma } from "@/lib/db/prisma";
 import { hasExactPublicationApproval, matchesApprovedTarget } from "./content-approval";
 import { appendContentVersion } from "./content-version";
+import { normalizeLineBreaks } from "./line-breaks";
 import { sameAssetSet } from "./assets/logic";
 import { metaDestination, metaDestinationPrefix } from "./meta/accounts";
 import { publishToMeta } from "./meta/publish";
@@ -27,7 +28,7 @@ const slot = {
 const command = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("save"), contentId: optionalId, campaignId: optionalId,
-    title: z.string().trim().min(1).max(160), body: z.string().trim().min(1).max(10_000),
+    title: z.string().trim().min(1).max(160), body: z.string().transform(normalizeLineBreaks).pipe(z.string().trim().min(1).max(10_000)),
     assetIds: z.array(z.uuid()).max(25).transform((ids) => [...new Set(ids)]).optional(),
   }),
   z.object({ kind: z.literal("plan"), contentId: id, publicationId: optionalId, ...slot }),
