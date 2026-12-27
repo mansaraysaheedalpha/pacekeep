@@ -42,7 +42,7 @@ In the publishing queue, published posts sent through Pacekeep offer **View post
 
 ## LinkedIn organization publishing
 
-LinkedIn company pages use the same connected-account record, approval checks, publishing attempt and outcome handling as Meta. An admin connects an organization in **Social accounts → Connect LinkedIn**. Only organizations where the admin's role is Administrator, Content admin or Direct sponsored content poster are offered. The first version publishes text posts up to 3,000 characters. Reserved LinkedIn text characters are escaped so the approved copy appears exactly. Images, video and LinkedIn post statistics are follow-up work.
+LinkedIn company pages use the same connected-account record, approval checks, publishing attempt and outcome handling as Meta. An admin connects an organization in **Social accounts → Connect LinkedIn**. Only organizations where the admin's role is Administrator, Content admin or Direct sponsored content poster are offered. Posts can have up to 3,000 characters and one JPEG or PNG image up to 8 MB. Pacekeep uploads the image and waits up to 30 seconds for LinkedIn to process it. If that fails, nothing is posted and the publisher can try again. Reserved LinkedIn text characters are escaped so the approved copy appears exactly, and hashtags are sent as links. Several images, image descriptions, video and LinkedIn post statistics are follow-up work.
 
 LinkedIn access lasts 60 days and LinkedIn issues refresh tokens only to approved partners. Social accounts shows the reconnect date, and publishing stops with a reconnect message once access expires.
 
@@ -53,5 +53,6 @@ Configuration: request the Community Management API product for the LinkedIn app
 1. On desktop in the dedicated test workspace, open **Marketing → Social accounts → Connect LinkedIn**, sign in at LinkedIn and allow access. Choose the dedicated test company page and click **Connect selected organization**. It appears as `LinkedIn · <page name>` with a reconnect date about 60 days ahead.
 2. In **Content**, create `ZZ LinkedIn publishing` with text that includes `@`, `#` and brackets. Plan it for the LinkedIn page a few minutes ahead, then submit and approve it.
 3. After the approved time, click **Publish to LinkedIn**. The card becomes **Published** and **View published post** opens the post on the test page with the text exactly as approved. Reload and confirm there is no second publish action.
-4. Repeat steps 2 and 3 in a 390 px mobile viewport and check the forms fit without sideways scrolling.
-5. Delete the ZZ posts on LinkedIn, delete the ZZ content items in Pacekeep, and disconnect the test LinkedIn page.
+4. Create `ZZ LinkedIn image` with one JPEG or PNG and a hashtag, then plan, approve and publish it. The post shows the image, and the hashtag is a link.
+5. Repeat steps 2 and 3 in a 390 px mobile viewport and check the forms fit without sideways scrolling.
+6. Delete the ZZ posts on LinkedIn, delete the ZZ content items in Pacekeep, and disconnect the test LinkedIn page.

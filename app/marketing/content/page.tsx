@@ -8,6 +8,8 @@ import { ContentForm } from "@/components/marketing/content-form";
 import { MetaPostInsights } from "@/components/marketing/meta-post-insights";
 import { card, field, primary, textLink } from "@/components/marketing/styles";
 
+export const maxDuration = 120; // Publishing a LinkedIn image waits for LinkedIn to process it.
+
 type View = Awaited<ReturnType<typeof contentWorkspaceView>>;
 type Publication = View["publications"][number];
 const tabs = { content: "Content", queue: "Publishing queue", calendar: "Calendar", settings: "Publishing settings" } as const;

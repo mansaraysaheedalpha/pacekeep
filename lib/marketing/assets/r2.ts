@@ -57,6 +57,17 @@ export function signAssetDownload(storage: Storage, key: string) {
   }), { expiresIn: DOWNLOAD_URL_SECONDS });
 }
 
+export async function readAsset(storage: Storage, asset: { objectKey: string; sizeBytes: number }) {
+  const file = await storage.client.send(new GetObjectCommand({ Bucket: storage.bucket, Key: asset.objectKey }), {
+    abortSignal: AbortSignal.timeout(30_000),
+  });
+  if (!file.Body || file.ContentLength !== asset.sizeBytes) {
+    await file.Body?.transformToWebStream().cancel();
+    throw new Error("The stored file does not match its record.");
+  }
+  return new Uint8Array(await file.Body.transformToByteArray());
+}
+
 export function removeAsset(storage: Storage, key: string) {
   return storage.client.send(new DeleteObjectCommand({ Bucket: storage.bucket, Key: key }), {
     abortSignal: AbortSignal.timeout(10_000),

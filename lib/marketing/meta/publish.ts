@@ -2,17 +2,17 @@ import "server-only";
 import { Prisma } from "@prisma/client";
 import type { CurrentSession } from "@/lib/auth/session";
 import { prisma } from "@/lib/db/prisma";
-import { r2Storage, signAssetDownload } from "../assets/r2";
+import { r2Storage, readAsset, signAssetDownload } from "../assets/r2";
 import { hasExactPublicationApproval } from "../content-approval";
 import { metaDestinationPrefix } from "./accounts";
 import { createInstagramImage, getMetaPostUrl, getInstagramContainerStatus, MetaRequestError, publishFacebookText, publishInstagramImage } from "./client";
 import { metaAccountContext, openMetaCredential } from "./credentials";
-import { publishLinkedInText } from "../linkedin/client";
-import { linkedInCommentaryLimit, linkedInPostUrl } from "../linkedin/logic";
+import { publishLinkedInPost, uploadLinkedInImage } from "../linkedin/client";
+import { linkedInCommentaryLimit, linkedInImageBytes, linkedInImageTypes, linkedInPostUrl } from "../linkedin/logic";
 
 const failure = (error: string) => ({ ok: false as const, error });
 const success = { ok: true as const, data: null };
-const checkPlatform = "Meta did not confirm the result. Check the destination account before publishing this post again.";
+const checkPlatform = "The platform did not confirm the result. Check the destination account before publishing this post again.";
 
 export async function publishToMeta(ctx: CurrentSession, publicationId: string, revision: number) {
   const { workspaceId, userId } = ctx;
@@ -69,7 +69,10 @@ export async function publishToMeta(ctx: CurrentSession, publicationId: string, 
         return failure("Save the publication schedule to submit the latest version for approval.");
       }
       if (platform === "facebook" && assets.length) return failure("Connected Facebook publishing currently supports text posts.");
-      if (platform === "linkedin" && assets.length) return failure("Connected LinkedIn publishing currently supports text posts.");
+      if (platform === "linkedin" && assets.length && (assets.length !== 1 || !linkedInImageTypes.includes(image.contentType)
+        || image.status !== "ready" || image.workspaceId !== workspaceId || image.sizeBytes > linkedInImageBytes)) {
+        return failure("Connected LinkedIn publishing supports text with one ready JPEG or PNG image up to 8 MB.");
+      }
       if (platform === "linkedin" && [...publication.version.body].length > linkedInCommentaryLimit) {
         return failure("LinkedIn posts can have up to 3,000 characters.");
       }
@@ -133,9 +136,16 @@ export async function publishToMeta(ctx: CurrentSession, publicationId: string, 
         sentPublicationRequest = true;
         postId = await publishFacebookText(claim.remoteId, claim.token, claim.body);
       } else if (claim.platform === "linkedin") {
+        let image: string | undefined;
+        if (claim.image) {
+          const storage = r2Storage();
+          if (!storage) throw new Error("Storage unavailable.");
+          await confirmSendingAllowed(claim.accountId);
+          image = await uploadLinkedInImage(claim.remoteId, claim.token, await readAsset(storage, claim.image), claim.image.contentType);
+        }
         await confirmSendingAllowed(claim.accountId);
         sentPublicationRequest = true;
-        postId = await publishLinkedInText(claim.remoteId, claim.token, claim.body);
+        postId = await publishLinkedInPost(claim.remoteId, claim.token, claim.body, image);
       } else {
         if (!containerId) {
           const storage = r2Storage();
@@ -170,6 +180,11 @@ export async function publishToMeta(ctx: CurrentSession, publicationId: string, 
       }
       if (!sentPublicationRequest || (error instanceof MetaRequestError && error.outcome === "rejected")) {
         await prisma.marketingMetaPublicationAttempt.deleteMany({ where: { ...attempt, remotePostId: null } });
+        if (claim.platform === "linkedin") {
+          return failure(!sentPublicationRequest && claim.image
+            ? "LinkedIn could not prepare the image, so nothing was posted. Check the image and account, then try again."
+            : "LinkedIn did not publish this post. Check the content and account before retrying.");
+        }
         return failure("Meta did not publish this post. Check the content and account before retrying.");
       }
       return failure(checkPlatform);
