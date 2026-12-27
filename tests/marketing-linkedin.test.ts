@@ -97,6 +97,12 @@ describe("connected LinkedIn publishing", () => {
     expect(publishLinkedInPost).not.toHaveBeenCalled();
   });
 
+  it("sends one line break for each line break in the form text", async () => {
+    db.marketingPublication.findFirst.mockResolvedValue({ ...publication, version: { body: "One\r\n\r\nTwo", assets: [] } });
+    expect(await publishToMeta(ctx, "publication", 2)).toMatchObject({ ok: true });
+    expect(publishLinkedInPost).toHaveBeenCalledWith("123", "token", "One\n\nTwo", undefined);
+  });
+
   it("uploads the approved image before posting it", async () => {
     db.marketingPublication.findFirst.mockResolvedValue({ ...publication, version: { body: "x", assets: [{ asset: image }] } });
     vi.mocked(uploadLinkedInImage).mockResolvedValue("urn:li:image:abc");

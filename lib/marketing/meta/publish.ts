@@ -4,6 +4,7 @@ import type { CurrentSession } from "@/lib/auth/session";
 import { prisma } from "@/lib/db/prisma";
 import { r2Storage, readAsset, signAssetDownload } from "../assets/r2";
 import { hasExactPublicationApproval } from "../content-approval";
+import { normalizeLineBreaks } from "../line-breaks";
 import { metaDestinationPrefix } from "./accounts";
 import { createInstagramImage, getMetaPostUrl, getInstagramContainerStatus, MetaRequestError, publishFacebookText, publishInstagramImage } from "./client";
 import { metaAccountContext, openMetaCredential } from "./credentials";
@@ -52,6 +53,7 @@ export async function publishToMeta(ctx: CurrentSession, publicationId: string, 
     const { platform, remoteId } = account;
     const assets = publication.version.assets.map(({ asset }) => asset);
     const [image] = assets;
+    const body = normalizeLineBreaks(publication.version.body); // Versions saved before the save-time fix still hold "\r\n".
     if (!publication.metaAttempt?.remotePostId) {
       const latest = await tx.marketingContentVersion.findFirst({
         where: { contentId: publication.contentId, content: { workspaceId } },
@@ -73,7 +75,7 @@ export async function publishToMeta(ctx: CurrentSession, publicationId: string, 
         || image.status !== "ready" || image.workspaceId !== workspaceId || image.sizeBytes > linkedInImageBytes)) {
         return failure("Connected LinkedIn publishing supports text with one ready JPEG or PNG image up to 8 MB.");
       }
-      if (platform === "linkedin" && [...publication.version.body].length > linkedInCommentaryLimit) {
+      if (platform === "linkedin" && [...body].length > linkedInCommentaryLimit) {
         return failure("LinkedIn posts can have up to 3,000 characters.");
       }
       if (platform === "linkedin" && account.tokenExpiresAt && account.tokenExpiresAt <= new Date()) {
@@ -83,7 +85,7 @@ export async function publishToMeta(ctx: CurrentSession, publicationId: string, 
         || image.status !== "ready" || image.workspaceId !== workspaceId || image.sizeBytes > 8_000_000)) {
         return failure("Connected Instagram publishing requires one ready JPEG image up to 8 MB.");
       }
-      if (platform === "instagram" && [...publication.version.body].length > 2200) {
+      if (platform === "instagram" && [...body].length > 2200) {
         return failure("Instagram captions can have up to 2,200 characters.");
       }
     }
@@ -98,7 +100,7 @@ export async function publishToMeta(ctx: CurrentSession, publicationId: string, 
       });
     }
     return {
-      ok: true as const, accountId: account.id, platform, remoteId, token, image, body: publication.version.body,
+      ok: true as const, accountId: account.id, platform, remoteId, token, image, body,
       postId: publication.metaAttempt?.remotePostId,
       publisherId: publication.metaAttempt?.remotePostId ? publication.metaAttempt.publisherId : userId,
       containerId: publication.metaAttempt?.remoteContainerId ?? null,
