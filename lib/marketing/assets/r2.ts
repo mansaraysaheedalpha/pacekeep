@@ -68,6 +68,17 @@ export async function readAsset(storage: Storage, asset: { objectKey: string; si
   return new Uint8Array(await file.Body.transformToByteArray());
 }
 
+export async function readAssetRange(storage: Storage, key: string, firstByte: number, lastByte: number) {
+  const part = await storage.client.send(new GetObjectCommand({
+    Bucket: storage.bucket, Key: key, Range: `bytes=${firstByte}-${lastByte}`,
+  }), { abortSignal: AbortSignal.timeout(30_000) });
+  if (!part.Body || part.ContentLength !== lastByte - firstByte + 1) {
+    await part.Body?.transformToWebStream().cancel();
+    throw new Error("The stored file does not match its record.");
+  }
+  return new Uint8Array(await part.Body.transformToByteArray());
+}
+
 export function removeAsset(storage: Storage, key: string) {
   return storage.client.send(new DeleteObjectCommand({ Bucket: storage.bucket, Key: key }), {
     abortSignal: AbortSignal.timeout(10_000),

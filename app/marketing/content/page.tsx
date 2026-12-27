@@ -8,7 +8,7 @@ import { ContentForm } from "@/components/marketing/content-form";
 import { MetaPostInsights } from "@/components/marketing/meta-post-insights";
 import { card, field, primary, textLink } from "@/components/marketing/styles";
 
-export const maxDuration = 120; // Publishing a LinkedIn image waits for LinkedIn to process it.
+export const maxDuration = 300; // Publishing uploads the image or video to LinkedIn and waits for it to be processed.
 
 type View = Awaited<ReturnType<typeof contentWorkspaceView>>;
 type Publication = View["publications"][number];
@@ -102,8 +102,9 @@ function PublicationCard({ publication: p, versionNumbers, canEdit, admin, canPu
   const awaitingReview = p.submitted && !decision;
   const connected = p.destinationAccountId.startsWith(metaDestinationPrefix);
   const account = accounts.find(({ id }) => metaDestination(id) === p.destinationAccountId);
+  const preparing = account?.platform === "linkedin" ? "LinkedIn video" : "Instagram image";
   const status = p.metaAttempt?.remotePostId && !p.publishedUrl ? "Published · Link pending" : p.publishedAt ? "Published"
-    : p.metaAttempt?.canResumePreparation ? "Instagram image processing"
+    : p.metaAttempt?.canResumePreparation ? `${preparing} processing`
     : p.metaAttempt ? "Check destination" : approved ? "Approved" : awaitingReview ? "Awaiting approval" : decision ? "Declined" : "Needs submission";
   return (
     <article className={`${card} min-w-0 space-y-3 wrap-anywhere`}>
@@ -142,7 +143,7 @@ function PublicationCard({ publication: p, versionNumbers, canEdit, admin, canPu
       )}
       {admin && !p.publishedAt && p.metaAttempt?.canResumePreparation && (
         <details>
-          <summary className="cursor-pointer font-medium">Cancel Instagram image preparation</summary>
+          <summary className="cursor-pointer font-medium">Cancel {preparing} preparation</summary>
           <ContentForm>
             <Hidden values={{ kind: "resolveMeta", publicationId: p.id, revision: p.revision, resolution: "cancelPreparation", url: "" }} />
             <label className="block"><input type="checkbox" name="confirm" value="yes" required /> Cancel this preparation and require a new approval.</label>
@@ -180,7 +181,7 @@ function PublicationCard({ publication: p, versionNumbers, canEdit, admin, canPu
             : p.scheduledAt > new Date() ? <p className="text-sm">Publishing opens at the approved time.</p> : (
               <ContentForm>
                 <Hidden values={{ kind: "publishMeta", publicationId: p.id, revision: p.revision }} />
-                <button className={primary}>{p.metaAttempt?.canResumePreparation ? "Check Instagram image"
+                <button className={primary}>{p.metaAttempt?.canResumePreparation ? `Check ${preparing}`
                   : p.metaAttempt ? "Refresh post link" : account?.platform === "linkedin" ? "Publish to LinkedIn" : "Publish to Meta"}</button>
               </ContentForm>
             )

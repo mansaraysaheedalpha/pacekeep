@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { publishLinkedInPost, uploadLinkedInImage } from "@/lib/marketing/linkedin/client";
+import { publishLinkedInPost, uploadLinkedInImage, uploadLinkedInVideo, waitForLinkedInVideo } from "@/lib/marketing/linkedin/client";
 
 vi.mock("server-only", () => ({}));
 
@@ -43,6 +43,56 @@ describe("LinkedIn image upload", () => {
     await vi.runAllTimersAsync();
     await slow;
   });
+});
+
+describe("LinkedIn video upload", () => {
+  const video = "urn:li:video:C5505AQH-oV1qvnFtKA";
+  const part = (firstByte: number, lastByte: number, host = "www.linkedin.com") => ({ uploadUrl: `https://${host}/dms-uploads/${firstByte}`, firstByte, lastByte });
+  const begin = (uploadInstructions: unknown[]) => Response.json({ value: { video, uploadToken: "session", uploadInstructions } });
+  const readPart = vi.fn(async (first: number, last: number) => new Uint8Array(last - first + 1));
+  beforeEach(() => readPart.mockClear());
+
+  it("sends each part without the access token and finishes with the part ids in order", async () => {
+    let failures = 1;
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.endsWith("initializeUpload")) return begin([part(0, 3), part(4, 7), part(8, 9)]);
+      if (url.endsWith("finalizeUpload")) return new Response(null, { status: 200 });
+      if (url.endsWith("/4") && failures-- > 0) return new Response(null, { status: 500 });
+      return new Response(null, { status: 200, headers: { etag: `/id${url.slice(url.lastIndexOf("/"))}.bin` } });
+    });
+    expect(await uploadLinkedInVideo("123", "token", 10, readPart)).toBe(video);
+    expect(readPart.mock.calls).toEqual([[0, 3], [4, 7], [8, 9]]);
+    const puts = fetchMock.mock.calls.filter(([, init]) => init.method === "PUT");
+    expect(puts).toHaveLength(4);
+    for (const [, init] of puts) expect(init.headers).toEqual({ "Content-Type": "application/octet-stream" });
+    expect(JSON.parse(fetchMock.mock.calls.at(-1)![1].body)).toEqual({ finalizeUploadRequest: {
+      video, uploadToken: "session", uploadedPartIds: ["/id/0.bin", "/id/4.bin", "/id/8.bin"],
+    } });
+  });
+
+  it.each([
+    ["another host", [part(0, 9, "evil.example")]], ["a gap", [part(0, 3), part(5, 9)]], ["a missing end", [part(0, 8)]],
+  ])("sends no file data when LinkedIn's instructions have %s", async (_, instructions) => {
+    fetchMock.mockResolvedValueOnce(begin(instructions));
+    await expect(uploadLinkedInVideo("123", "token", 10, readPart)).rejects.toThrow();
+    expect(readPart).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not finish the upload when a part keeps failing", async () => {
+    fetchMock.mockResolvedValueOnce(begin([part(0, 9)])).mockImplementation(async () => new Response(null, { status: 500 }));
+    await expect(uploadLinkedInVideo("123", "token", 10, readPart)).rejects.toThrow("did not accept");
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([["AVAILABLE", "ready"], ["PROCESSING_FAILED", "failed"], ["PROCESSING", "processing"]])(
+    "reports %s as %s", async (status, expected) => {
+      fetchMock.mockImplementation(async () => Response.json({ status }));
+      const result = waitForLinkedInVideo(video, "token");
+      await vi.runAllTimersAsync();
+      expect(await result).toBe(expected);
+      expect(fetchMock.mock.calls[0][0]).toBe(`https://api.linkedin.com/rest/videos/${encodeURIComponent(video)}`);
+    });
 });
 
 describe("LinkedIn posts", () => {

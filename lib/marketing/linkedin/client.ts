@@ -48,12 +48,17 @@ export async function listLinkedInOrganizations(token: string) {
 }
 
 const imageUrn = z.string().regex(/^urn:li:image:[\w-]{1,200}$/);
-const uploadTarget = z.object({ value: z.object({
-  image: imageUrn,
-  // The upload carries the access token, so it may only go to LinkedIn.
-  uploadUrl: z.url({ protocol: /^https$/, hostname: /(?:^|\.)linkedin\.com$/ }),
+const videoUrn = z.string().regex(/^urn:li:video:[\w-]{1,200}$/);
+// Uploads carry the access token or the customer's file, so they may only go to LinkedIn.
+const linkedInUploadUrl = z.url({ protocol: /^https$/, hostname: /(?:^|\.)linkedin\.com$/ });
+const uploadTarget = z.object({ value: z.object({ image: imageUrn, uploadUrl: linkedInUploadUrl }) });
+const videoUploadTarget = z.object({ value: z.object({
+  video: videoUrn, uploadToken: z.string(),
+  uploadInstructions: z.array(z.object({
+    uploadUrl: linkedInUploadUrl, firstByte: z.number().int().nonnegative(), lastByte: z.number().int().positive(),
+  })).min(1).max(200),
 }) });
-const imageStatus = z.object({ status: z.string() });
+const mediaStatus = z.object({ status: z.string() });
 const imageWaitMs = 30_000;
 
 /** Uploads an image and waits until LinkedIn can show it. Nothing is posted by this call. */
@@ -71,7 +76,7 @@ export async function uploadLinkedInImage(organizationId: string, token: string,
   const deadline = Date.now() + imageWaitMs;
   do {
     const response = await linkedInRequest(`images/${encodeURIComponent(value.image)}`, token);
-    const { status } = imageStatus.parse(await response.json());
+    const { status } = mediaStatus.parse(await response.json());
     if (status === "AVAILABLE") return value.image;
     if (status === "PROCESSING_FAILED") break;
     await new Promise((resolve) => setTimeout(resolve, 1_500));
@@ -79,14 +84,86 @@ export async function uploadLinkedInImage(organizationId: string, token: string,
   throw new Error("LinkedIn could not prepare the image.");
 }
 
-export async function publishLinkedInPost(organizationId: string, token: string, text: string, image?: string) {
+const videoPartBytes = 16 * 1024 * 1024;
+const videoUploadMs = 180_000;
+const videoWaitMs = 30_000;
+
+/** Sends a video to LinkedIn in the parts it asks for. LinkedIn then processes it; nothing is posted by this call. */
+export async function uploadLinkedInVideo(
+  organizationId: string, token: string, sizeBytes: number,
+  readPart: (firstByte: number, lastByte: number) => Promise<Uint8Array<ArrayBuffer>>,
+) {
+  const failed = new AbortController();
+  const deadline = AbortSignal.any([failed.signal, AbortSignal.timeout(videoUploadMs)]);
+  const started = await linkedInRequest("videos?action=initializeUpload", token, {
+    json: { initializeUploadRequest: {
+      owner: organizationUrn(orgId.parse(organizationId)), fileSizeBytes: sizeBytes, uploadCaptions: false, uploadThumbnail: false,
+    } },
+  });
+  const { value } = videoUploadTarget.parse(await started.json());
+  const parts = value.uploadInstructions;
+  const coversFile = parts.every((part, i) => part.firstByte === (i ? parts[i - 1].lastByte + 1 : 0)
+    && part.lastByte >= part.firstByte && part.lastByte - part.firstByte < videoPartBytes)
+    && parts[parts.length - 1].lastByte === sizeBytes - 1;
+  if (!coversFile) throw new Error("LinkedIn asked for unexpected video parts.");
+
+  const uploadedPartIds: string[] = [];
+  async function sendPart(index: number) {
+    const { uploadUrl, firstByte, lastByte } = parts[index];
+    const body = await readPart(firstByte, lastByte);
+    for (let attempt = 1; ; attempt++) {
+      deadline.throwIfAborted();
+      // The address is already signed. LinkedIn does not expect the access token here.
+      const response = await fetch(uploadUrl, {
+        method: "PUT", headers: { "Content-Type": "application/octet-stream" }, body,
+        redirect: "error", cache: "no-store", signal: AbortSignal.any([deadline, AbortSignal.timeout(45_000)]),
+      }).catch(() => null);
+      const partId = response?.ok && response.headers.get("etag");
+      if (partId) {
+        uploadedPartIds[index] = partId;
+        return;
+      }
+      if (attempt === 2) throw new Error("LinkedIn did not accept the video.");
+    }
+  }
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(4, parts.length) }, async () => {
+    while (next < parts.length) {
+      deadline.throwIfAborted();
+      await sendPart(next++);
+    }
+  })).catch((error: unknown) => {
+    failed.abort(); // Stop the other parts as soon as one cannot be sent.
+    throw error;
+  });
+
+  await linkedInRequest("videos?action=finalizeUpload", token, {
+    json: { finalizeUploadRequest: { video: value.video, uploadToken: value.uploadToken, uploadedPartIds } },
+  });
+  return value.video;
+}
+
+/** Waits briefly for a video so short clips publish in one step. "processing" means check again later. */
+export async function waitForLinkedInVideo(video: string, token: string): Promise<"ready" | "processing" | "failed"> {
+  const deadline = Date.now() + videoWaitMs;
+  for (;;) {
+    const response = await linkedInRequest(`videos/${encodeURIComponent(videoUrn.parse(video))}`, token);
+    const { status } = mediaStatus.parse(await response.json());
+    if (status === "AVAILABLE") return "ready";
+    if (status === "PROCESSING_FAILED") return "failed";
+    if (Date.now() >= deadline) return "processing";
+    await new Promise((resolve) => setTimeout(resolve, 3_000));
+  }
+}
+
+export async function publishLinkedInPost(organizationId: string, token: string, text: string, media?: string) {
   const response = await linkedInRequest("posts", token, {
     json: {
       author: organizationUrn(orgId.parse(organizationId)),
       commentary: escapeLinkedInCommentary(text),
       visibility: "PUBLIC",
       distribution: { feedDistribution: "MAIN_FEED", targetEntities: [], thirdPartyDistributionChannels: [] },
-      ...(image ? { content: { media: { id: imageUrn.parse(image) } } } : {}),
+      ...(media ? { content: { media: { id: z.union([imageUrn, videoUrn]).parse(media) } } } : {}),
       lifecycleState: "PUBLISHED",
       isReshareDisabledByAuthor: false,
     },
