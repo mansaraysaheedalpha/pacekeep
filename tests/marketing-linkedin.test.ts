@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { escapeLinkedInCommentary, linkedInPostUrl, postingOrganizationIds } from "@/lib/marketing/linkedin/logic";
-import { publishLinkedInText } from "@/lib/marketing/linkedin/client";
+import { publishLinkedInPost, uploadLinkedInImage } from "@/lib/marketing/linkedin/client";
 import { MetaRequestError } from "@/lib/marketing/meta/client";
 import { publishToMeta } from "@/lib/marketing/meta/publish";
 
@@ -10,9 +10,9 @@ vi.mock("@/lib/marketing/meta/client", () => ({
   publishFacebookText: vi.fn(), getMetaPostUrl: vi.fn(), createInstagramImage: vi.fn(),
   getInstagramContainerStatus: vi.fn(), publishInstagramImage: vi.fn(),
 }));
-vi.mock("@/lib/marketing/linkedin/client", () => ({ publishLinkedInText: vi.fn() }));
+vi.mock("@/lib/marketing/linkedin/client", () => ({ publishLinkedInPost: vi.fn(), uploadLinkedInImage: vi.fn() }));
 vi.mock("@/lib/marketing/meta/credentials", () => ({ openMetaCredential: () => "token", metaAccountContext: vi.fn() }));
-vi.mock("@/lib/marketing/assets/r2", () => ({ r2Storage: () => ({}), signAssetDownload: async () => "" }));
+vi.mock("@/lib/marketing/assets/r2", () => ({ r2Storage: () => ({}), signAssetDownload: async () => "", readAsset: async () => new Uint8Array([1]) }));
 
 const db = vi.hoisted(() => ({
   $transaction: vi.fn(),
@@ -30,12 +30,18 @@ const publication = {
   ...target, contentId: "content", metaAttempt: null,
   version: { body: "ZZ LinkedIn post", assets: [] }, decisions: [{ ...target, approved: true }],
 };
+const image = { objectKey: "key", contentType: "image/png", sizeBytes: 1, status: "ready", workspaceId: "workspace" };
 const account = { id: "account", platform: "linkedin", remoteId: "123", encryptedToken: "ciphertext", tokenExpiresAt: new Date(Date.now() + 86_400_000) };
 
 describe("LinkedIn text rules", () => {
   it("escapes reserved little-text characters so copy is posted literally", () => {
     expect(escapeLinkedInCommentary("Hi @team (#1) [x] {y} <z> a_b*c~d|e\\f"))
       .toBe("Hi \\@team \\(\\#1\\) \\[x\\] \\{y\\} \\<z\\> a\\_b\\*c\\~d\\|e\\\\f");
+  });
+  it("sends whole-word hashtags as links and leaves other # signs literal", () => {
+    expect(escapeLinkedInCommentary("#Hospitality (#SierraLeone)")).toBe("{hashtag|\\#|Hospitality} \\({hashtag|\\#|SierraLeone}\\)");
+    expect(escapeLinkedInCommentary("#2026goals")).toBe("{hashtag|\\#|2026goals}");
+    expect(escapeLinkedInCommentary("No. #1, C#, https://x.com/a#top #a_b")).toBe("No. \\#1, C\\#, https://x.com/a\\#top \\#a\\_b");
   });
   it("builds view links only for LinkedIn post identifiers", () => {
     expect(linkedInPostUrl("urn:li:share:6844785523593134080")).toBe("https://www.linkedin.com/feed/update/urn:li:share:6844785523593134080/");
@@ -62,36 +68,69 @@ describe("connected LinkedIn publishing", () => {
     db.marketingContentVersion.findFirst.mockResolvedValue({ id: "version" });
     db.marketingMetaPublicationAttempt.updateMany.mockResolvedValue({ count: 1 });
     db.marketingPublication.updateMany.mockResolvedValue({ count: 1 });
-    vi.mocked(publishLinkedInText).mockResolvedValue("urn:li:share:42");
+    vi.mocked(publishLinkedInPost).mockResolvedValue("urn:li:share:42");
   });
 
   it("records the attempt first, then saves the post and its link", async () => {
     expect(await publishToMeta(ctx, "publication", 2)).toMatchObject({ ok: true });
-    expect(db.marketingMetaPublicationAttempt.create).toHaveBeenCalledBefore(vi.mocked(publishLinkedInText));
-    expect(publishLinkedInText).toHaveBeenCalledWith("123", "token", "ZZ LinkedIn post");
+    expect(db.marketingMetaPublicationAttempt.create).toHaveBeenCalledBefore(vi.mocked(publishLinkedInPost));
+    expect(publishLinkedInPost).toHaveBeenCalledWith("123", "token", "ZZ LinkedIn post", undefined);
     expect(db.marketingPublication.updateMany).toHaveBeenCalledWith(expect.objectContaining({
       data: { publishedUrl: "https://www.linkedin.com/feed/update/urn:li:share:42/" },
     }));
   });
 
-  it("refuses images, long posts and expired access without calling LinkedIn", async () => {
-    db.marketingPublication.findFirst.mockResolvedValueOnce({ ...publication, version: { body: "x", assets: [{ asset: {} }] } });
-    expect(await publishToMeta(ctx, "publication", 2)).toMatchObject({ ok: false });
+  it("refuses unsupported files, long posts and expired access without calling LinkedIn", async () => {
+    const unsupported = [
+      [{ asset: { ...image, contentType: "video/mp4" } }], [{ asset: { ...image, sizeBytes: 8_000_001 } }],
+      [{ asset: { ...image, status: "pending" } }], [{ asset: { ...image, workspaceId: "other" } }], [{ asset: image }, { asset: image }],
+    ];
+    for (const assets of unsupported) {
+      db.marketingPublication.findFirst.mockResolvedValueOnce({ ...publication, version: { body: "x", assets } });
+      expect(await publishToMeta(ctx, "publication", 2)).toMatchObject({ ok: false, error: expect.stringContaining("one ready JPEG or PNG") });
+    }
+    expect(uploadLinkedInImage).not.toHaveBeenCalled();
     db.marketingPublication.findFirst.mockResolvedValueOnce({ ...publication, version: { body: "x".repeat(3001), assets: [] } });
     expect(await publishToMeta(ctx, "publication", 2)).toMatchObject({ ok: false });
     db.marketingMetaAccount.findFirst.mockResolvedValueOnce({ ...account, tokenExpiresAt: new Date(0) });
     expect(await publishToMeta(ctx, "publication", 2)).toMatchObject({ ok: false, error: expect.stringContaining("Reconnect") });
-    expect(publishLinkedInText).not.toHaveBeenCalled();
+    expect(publishLinkedInPost).not.toHaveBeenCalled();
+  });
+
+  it("uploads the approved image before posting it", async () => {
+    db.marketingPublication.findFirst.mockResolvedValue({ ...publication, version: { body: "x", assets: [{ asset: image }] } });
+    vi.mocked(uploadLinkedInImage).mockResolvedValue("urn:li:image:abc");
+    expect(await publishToMeta(ctx, "publication", 2)).toMatchObject({ ok: true });
+    expect(uploadLinkedInImage).toHaveBeenCalledWith("123", "token", new Uint8Array([1]), "image/png");
+    expect(publishLinkedInPost).toHaveBeenCalledWith("123", "token", "x", "urn:li:image:abc");
+  });
+
+  it("posts nothing and allows a retry when the image fails", async () => {
+    db.marketingPublication.findFirst.mockResolvedValue({ ...publication, version: { body: "x", assets: [{ asset: image }] } });
+    vi.mocked(uploadLinkedInImage).mockRejectedValue(new MetaRequestError("unknown"));
+    expect(await publishToMeta(ctx, "publication", 2)).toMatchObject({ ok: false, error: expect.stringContaining("nothing was posted") });
+    expect(publishLinkedInPost).not.toHaveBeenCalled();
+    expect(db.marketingMetaPublicationAttempt.deleteMany).toHaveBeenCalled();
+  });
+
+  it("does not post when publishing is paused during the upload", async () => {
+    db.marketingPublication.findFirst.mockResolvedValue({ ...publication, version: { body: "x", assets: [{ asset: image }] } });
+    vi.mocked(uploadLinkedInImage).mockImplementation(async () => {
+      db.workspaceMember.findUnique.mockResolvedValue({ canPublishMarketing: true, workspace: { marketingPublishingPaused: true } });
+      return "urn:li:image:abc";
+    });
+    expect(await publishToMeta(ctx, "publication", 2)).toMatchObject({ ok: false });
+    expect(publishLinkedInPost).not.toHaveBeenCalled();
   });
 
   it("keeps the attempt when LinkedIn's answer is unknown so nothing is sent twice", async () => {
-    vi.mocked(publishLinkedInText).mockRejectedValue(new MetaRequestError("unknown"));
+    vi.mocked(publishLinkedInPost).mockRejectedValue(new MetaRequestError("unknown"));
     expect(await publishToMeta(ctx, "publication", 2)).toMatchObject({ ok: false, error: expect.stringContaining("did not confirm") });
     expect(db.marketingMetaPublicationAttempt.deleteMany).not.toHaveBeenCalled();
   });
 
   it("clears the attempt when LinkedIn clearly rejects the post", async () => {
-    vi.mocked(publishLinkedInText).mockRejectedValue(new MetaRequestError("rejected"));
+    vi.mocked(publishLinkedInPost).mockRejectedValue(new MetaRequestError("rejected"));
     expect(await publishToMeta(ctx, "publication", 2)).toMatchObject({ ok: false });
     expect(db.marketingMetaPublicationAttempt.deleteMany).toHaveBeenCalled();
   });

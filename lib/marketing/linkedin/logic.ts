@@ -3,8 +3,22 @@ const reserved = /[\\|{}@[\]()<>#*_~]/g;
 
 export const linkedInCommentaryLimit = 3000;
 
+export const linkedInImageBytes = 8_000_000;
+export const linkedInImageTypes = ["image/jpeg", "image/png"];
+
+// A whole word after "#" that contains a letter. Skips URL fragments and words with underscores.
+const hashtag = /(?<![\p{L}\p{N}\p{M}_&/#=?.-])#(?=[\p{N}\p{M}]*\p{L})([\p{L}\p{N}\p{M}]+)(?![\p{L}\p{N}\p{M}_])/gu;
+
+const escapeText = (text: string) => text.replace(reserved, (char) => "\\" + char);
+
 export function escapeLinkedInCommentary(text: string) {
-  return text.replace(reserved, (char) => "\\" + char);
+  let result = "";
+  let end = 0;
+  for (const match of text.matchAll(hashtag)) {
+    result += `${escapeText(text.slice(end, match.index))}{hashtag|\\#|${match[1]}}`;
+    end = match.index + match[0].length;
+  }
+  return result + escapeText(text.slice(end));
 }
 
 export const organizationUrn = (id: string) => `urn:li:organization:${id}`;
